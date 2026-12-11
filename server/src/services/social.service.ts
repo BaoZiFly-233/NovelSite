@@ -14,17 +14,19 @@ function authorBrief(id: string) {
     name: string
     handle: string
     hue: number
+    avatar_url: string | null
     role: string
     bio: string
     badges: string
     exp: number
-  }>('SELECT id, name, handle, hue, role, bio, badges, exp FROM users WHERE id = ?', id)
-  if (!row) return { id, name: '已注销用户', handle: 'deleted', hue: 0, role: 'reader', bio: '', badges: [], level: 0 }
+  }>('SELECT id, name, handle, hue, avatar_url, role, bio, badges, exp FROM users WHERE id = ?', id)
+  if (!row) return { id, name: '已注销用户', handle: 'deleted', hue: 0, avatarUrl: null, role: 'reader', bio: '', badges: [], level: 0 }
   return {
     id: row.id,
     name: row.name,
     handle: row.handle,
     hue: Number(row.hue),
+    avatarUrl: row.avatar_url,
     role: row.role,
     bio: row.bio,
     badges: jsonArray(row.badges),

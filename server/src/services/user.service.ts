@@ -140,10 +140,17 @@ export function listUsers(opts: {
 }
 
 export function updateProfile(user: AuthUser, patch: Record<string, unknown>): PublicAuthor & { email?: string | null } {
-  const allowed = ['name', 'bio', 'hue', 'location', 'email'] as const
+  const allowed = {
+    name: 'name',
+    bio: 'bio',
+    hue: 'hue',
+    location: 'location',
+    email: 'email',
+    avatarUrl: 'avatar_url',
+  } as const
   const fields: string[] = []
   const params: unknown[] = []
-  for (const key of allowed) {
+  for (const [key, column] of Object.entries(allowed)) {
     if (!(key in patch)) continue
     let value = patch[key]
     if (key === 'name') {
@@ -167,7 +174,13 @@ export function updateProfile(user: AuthUser, patch: Record<string, unknown>): P
       if (exists) throw new HttpError(409, '邮箱已被使用', 'EMAIL_TAKEN')
       value = String(value)
     }
-    fields.push(`${key} = ?`)
+    if (key === 'avatarUrl' && value) {
+      const url = String(value)
+      if (!/^(https?:\/\/|\/uploads\/|\/hero\/)/.test(url)) {
+        throw new HttpError(400, '头像地址必须是 http(s) 或站内 /uploads/ 路径', 'INVALID_AVATAR_URL')
+      }
+    }
+    fields.push(`${column} = ?`)
     params.push(value ?? null)
   }
   if (fields.length) {

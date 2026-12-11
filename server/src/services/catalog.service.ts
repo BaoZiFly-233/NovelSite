@@ -44,6 +44,7 @@ export interface PublicAuthor {
   handle: string
   role: string
   hue: number
+  avatarUrl?: string | null
   bio: string
   badges: string[]
   followers: number
@@ -59,6 +60,7 @@ export function authorDto(row: {
   handle: string
   role: string
   hue: number
+  avatar_url?: string | null
   bio: string
   badges: string
   followers_count: number
@@ -72,6 +74,7 @@ export function authorDto(row: {
     handle: row.handle,
     role: row.role,
     hue: Number(row.hue),
+    avatarUrl: row.avatar_url ?? null,
     bio: row.bio,
     badges: jsonArray(row.badges),
     followers: Number(row.followers_count),

@@ -31,6 +31,7 @@ export function publicUser(row: DbUserRow | AuthUser): AuthUser {
     email: r.email ?? null,
     role: (r.role ?? 'reader') as Role,
     hue: Number(r.hue ?? 0),
+    avatarUrl: r.avatarUrl ?? (r as DbUserRow).avatar_url ?? null,
     bio: r.bio ?? '',
     badges: Array.isArray(r.badges) ? r.badges : jsonArray(r.badges),
     followers: Number((r as DbUserRow).followers_count ?? r.followers ?? 0),

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { cn } from '@/lib/utils'
@@ -28,12 +29,21 @@ export function BookCover({ book, size = 'md', className, link = false, showAuth
   const ratio = len <= 4 ? 13 : len <= 6 ? 11 : 9
   const fontSize = fluid ? `${ratio}cqw` : Math.round(width * (ratio / 100) * 10) / 10
   const h = book.hue
+  const [imageFailed, setImageFailed] = useState(false)
 
-  if (book.coverUrl) {
+  useEffect(() => setImageFailed(false), [book.coverUrl])
+
+  if (book.coverUrl && !imageFailed) {
     const img = (
       <img
         src={book.coverUrl}
-        alt={book.title}
+        alt={`${book.title} · ${book.author}`}
+        width={fluid ? undefined : width}
+        height={fluid ? undefined : Math.round(width * 1.5)}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onError={() => setImageFailed(true)}
         style={{ width: fluid ? '100%' : width }}
         className={cn(
           'aspect-[2/3] shrink-0 rounded-md border border-black/6 object-cover dark:border-white/8',

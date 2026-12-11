@@ -8,6 +8,7 @@ export interface AuthUser {
   email: string | null
   role: Role
   hue: number
+  avatarUrl: string | null
   bio: string
   badges: string[]
   followers: number
@@ -96,6 +97,7 @@ export interface DbUserRow {
   password_hash: string | null
   password_salt: string | null
   hue: number
+  avatar_url: string | null
   bio: string
   role: string
   badges: string

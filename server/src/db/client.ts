@@ -11,6 +11,16 @@ export const db = new DatabaseSync(config.dbFile)
 
 db.exec(SCHEMA)
 
+/** 轻量向前迁移：只补列，不破坏现有数据。 */
+function ensureColumn(table: string, column: string, definition: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+  if (!columns.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  }
+}
+
+ensureColumn('users', 'avatar_url', 'TEXT')
+
 export type Row = Record<string, unknown>
 
 /** 查询多行 */

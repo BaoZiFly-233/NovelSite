@@ -183,6 +183,16 @@ test('登录 / 个人资料 / 等级 / 签到', async () => {
   assert.equal(me.body.data.id, 'u_me')
   assert.equal(me.body.data.handle, 'banzhan')
 
+  const updated = await api('/api/v1/users/me', {
+    method: 'PATCH',
+    token,
+    body: { avatarUrl: '/uploads/demo/avatar.png' },
+  })
+  assert.equal(updated.status, 200)
+  assert.equal(updated.body.data.avatarUrl, '/uploads/demo/avatar.png')
+  const refreshed = await api('/api/v1/users/u_me')
+  assert.equal(refreshed.body.data.avatarUrl, '/uploads/demo/avatar.png')
+
   const level = await api('/api/v1/me/level', { token })
   assert.equal(level.status, 200)
   assert.ok(level.body.data.level.level >= 1)

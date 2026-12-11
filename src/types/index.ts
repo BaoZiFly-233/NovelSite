@@ -101,6 +101,8 @@ export interface User {
   handle: string
   /** 程序化头像色相 */
   hue: number
+  /** 真实头像地址；没有时使用程序化头像 */
+  avatarUrl?: string
   bio: string
   role: UserRole
   badges: string[]

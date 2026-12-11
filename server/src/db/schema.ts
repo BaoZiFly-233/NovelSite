@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash   TEXT,
   password_salt   TEXT,
   hue             INTEGER NOT NULL DEFAULT 0,
+  avatar_url      TEXT,
   bio             TEXT NOT NULL DEFAULT '',
   role            TEXT NOT NULL DEFAULT 'reader',
   badges          TEXT NOT NULL DEFAULT '[]',
