@@ -491,7 +491,7 @@
   }
   ::view-transition-group(book-cover) {
     animation-duration: 320ms;
-    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
   }
 }
 
@@ -507,4 +507,16 @@
     opacity: 0;
     transform: translateY(8px);
   }
+}
+
+/* 弹层打开动画：给浏览器一帧时间完成挂载/定位，再开始 enter。
+   否则首次打开时 100ms 动画可能在首帧前就结束，看起来只有关闭动画。 */
+[data-slot="popover-content"][data-state="open"],
+[data-slot="dropdown-menu-content"][data-state="open"],
+[data-slot="select-content"][data-state="open"],
+[data-slot="hover-card-content"][data-state="open"] {
+  --tw-animation-delay: 28ms;
+  --tw-animation-duration: 220ms;
+  --tw-animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }

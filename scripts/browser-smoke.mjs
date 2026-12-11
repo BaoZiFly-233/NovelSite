@@ -81,7 +81,23 @@ try {
   if (!avatarSrc || !avatarSrc.includes('/uploads/')) throw new Error(`头像上传失败：${avatarSrc}`)
   console.log('✓ 头像上传', avatarSrc)
 
-  // 3. 原生 View Transition + 封面共享元素
+  // 3. 首次打开弹层的 enter 动画必须真的可感知
+  await page.goto(BASE, { waitUntil: 'networkidle' })
+  await page.locator('[aria-label="外观"]').first().click()
+  const enterTiming = await page.locator('[data-slot="popover-content"]').evaluate((el) => {
+    const anim = el.getAnimations()[0]
+    if (!anim) return null
+    const timing = anim.effect?.getTiming?.()
+    return timing ? { duration: Number(timing.duration), delay: Number(timing.delay), fill: timing.fill } : null
+  })
+  if (!enterTiming || enterTiming.duration < 200 || enterTiming.fill !== 'both') {
+    throw new Error(`弹层打开动画未生效：${JSON.stringify(enterTiming)}`)
+  }
+  console.log(`✓ 首次打开弹层动画 ${enterTiming.duration}ms / delay ${enterTiming.delay}ms / fill ${enterTiming.fill}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+
+  // 4. 原生 View Transition + 封面共享元素
   await page.goto(BASE, { waitUntil: 'networkidle' })
   const hasVT = await page.evaluate(() => typeof document.startViewTransition === 'function')
   if (!hasVT) throw new Error('ego lite 不支持 View Transitions，转场测试无法进行')
