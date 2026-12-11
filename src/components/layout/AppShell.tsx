@@ -44,19 +44,22 @@ export function AppShell() {
   const location = useLocation()
   const theme = useUIStore((s) => s.theme)
   const colorTheme = useUIStore((s) => s.colorTheme)
+  const hydrated = useUIStore((s) => s.hydrated)
   const isReader = location.pathname.startsWith('/read/')
 
   useRealtimeSimulation()
 
   // 主题同步（含「跟随系统」）
   useEffect(() => {
+    // 等 localStorage 持久化完成再应用，首屏主题由 THEME_SCRIPT 提前设置
+    if (!hydrated) return
     applyTheme(theme, colorTheme)
     if (theme !== 'system') return
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = () => applyTheme('system', colorTheme)
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
-  }, [theme, colorTheme])
+  }, [theme, colorTheme, hydrated])
 
   // 路由切换回顶部；有锚点时滚到锚点
   useEffect(() => {

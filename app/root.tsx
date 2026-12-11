@@ -5,6 +5,7 @@ import { ViewTransitions } from '@/components/layout/ViewTransitions'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SITE } from '@/config/site'
+import { THEME_SCRIPT } from './lib/theme-script'
 import { apiMe, getApiToken } from '@/lib/api'
 import { resolveDark, useUIStore } from '@/services/ui.service'
 import { useBookService } from '@/services/book.service'
@@ -20,19 +21,27 @@ import '../src/index.css'
 function HydrateStores() {
   useEffect(() => {
     document.documentElement.dataset.hydrated = 'true'
-    void useBookService.persist.rehydrate()
-    void useLevelService.persist.rehydrate()
-    void useNotificationService.persist.rehydrate()
-    void useReaderService.persist.rehydrate()
-    void useSocialService.persist.rehydrate()
-    void useUIStore.persist.rehydrate()
-    void useUserService.persist.rehydrate()
+    let cancelled = false
+    Promise.all([
+      Promise.resolve(useBookService.persist.rehydrate()),
+      Promise.resolve(useLevelService.persist.rehydrate()),
+      Promise.resolve(useNotificationService.persist.rehydrate()),
+      Promise.resolve(useReaderService.persist.rehydrate()),
+      Promise.resolve(useSocialService.persist.rehydrate()),
+      Promise.resolve(useUIStore.persist.rehydrate()),
+      Promise.resolve(useUserService.persist.rehydrate()),
+    ]).finally(() => {
+      if (!cancelled) useUIStore.getState().setHydrated(true)
+    })
     if (getApiToken()) {
       void apiMe()
         .then((user) => {
           if (user) useUserService.getState().upsertApiUser(user)
         })
         .catch(() => {})
+    }
+    return () => {
+      cancelled = true
     }
   }, [])
   return null
@@ -46,6 +55,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
         <meta name="theme-color" content="#ffffff" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <Meta />
         <Links />
       </head>

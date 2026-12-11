@@ -29,6 +29,8 @@ interface UIState {
   authOpen: boolean
   mobileNavOpen: boolean
   searchHistory: string[]
+  /** 持久化是否已经水合完成（SSR 首屏为 false） */
+  hydrated: boolean
   setTheme: (theme: ThemeMode) => void
   toggleTheme: () => void
   setColorTheme: (color: ColorTheme) => void
@@ -37,6 +39,7 @@ interface UIState {
   setMobileNavOpen: (open: boolean) => void
   addSearch: (q: string) => void
   clearSearch: () => void
+  setHydrated: (hydrated: boolean) => void
 }
 
 export function resolveDark(theme: ThemeMode): boolean {
@@ -60,6 +63,7 @@ export const useUIStore = create<UIState>()(
       authOpen: false,
       mobileNavOpen: false,
       searchHistory: ['青崖白鹿', '深空回信', '段评'],
+      hydrated: false,
       setTheme: (theme) => {
         set({ theme })
         applyTheme(theme, get().colorTheme)
@@ -82,6 +86,7 @@ export const useUIStore = create<UIState>()(
         set((s) => ({ searchHistory: [key, ...s.searchHistory.filter((x) => x !== key)].slice(0, 10) }))
       },
       clearSearch: () => set({ searchHistory: [] }),
+      setHydrated: (hydrated) => set({ hydrated }),
     }),
     {
       name: 'zhiyuan-ui',

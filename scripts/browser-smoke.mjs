@@ -125,6 +125,23 @@ try {
     console.log(`✓ 水合 ${pathname}`)
   }
 
+  // 6. 首屏主题：localStorage 里的 dark + sakura 必须在首次绘制前生效
+  const themePage = await context.newPage()
+  await themePage.addInitScript(() => {
+    localStorage.setItem('zhiyuan-ui', JSON.stringify({ state: { theme: 'dark', colorTheme: 'sakura', searchHistory: [] }, version: 0 }))
+  })
+  await themePage.goto(BASE, { waitUntil: 'domcontentloaded' })
+  const bootTheme = await themePage.evaluate(() => ({
+    dark: document.documentElement.classList.contains('dark'),
+    colorTheme: document.documentElement.dataset.theme,
+    colorScheme: document.documentElement.style.colorScheme,
+  }))
+  if (!bootTheme.dark || bootTheme.colorTheme !== 'sakura' || bootTheme.colorScheme !== 'dark') {
+    throw new Error(`首屏主题闪烁：${JSON.stringify(bootTheme)}`)
+  }
+  await themePage.close()
+  console.log('✓ 首屏主题无闪烁（dark/sakura）')
+
   const hydrationErrors = pageErrors.filter(
     (message) => message.includes('Hydration failed') || message.includes('hydration mismatch') || message.includes('Minified React error #418'),
   )
