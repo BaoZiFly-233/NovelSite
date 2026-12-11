@@ -108,6 +108,26 @@ try {
   await page.locator('[aria-label^="通知"]').first().click()
   const popover = page.locator('[data-slot="popover-content"]')
   await popover.waitFor({ state: 'visible' })
+  const layout = await popover.evaluate((el) => {
+    const scroll = el.querySelector('[data-slot="scroll-area"]')
+    const viewport = el.querySelector('[data-slot="scroll-area-viewport"]')
+    const footer = el.lastElementChild
+    if (!scroll || !viewport || !footer) return null
+    const sr = scroll.getBoundingClientRect()
+    const fr = footer.getBoundingClientRect()
+    return {
+      scrollHeight: scroll.clientHeight,
+      viewportHeight: viewport.clientHeight,
+      contentHeight: viewport.scrollHeight,
+      overflow: getComputedStyle(scroll).overflow,
+      overlap: sr.bottom > fr.top + 1,
+    }
+  })
+  if (!layout) throw new Error('通知面板结构异常')
+  if (layout.overlap) throw new Error(`通知列表溢出到 footer：${JSON.stringify(layout)}`)
+  if (layout.scrollHeight > 400) throw new Error(`通知列表未被 max-height 限制：${JSON.stringify(layout)}`)
+  if (layout.contentHeight <= layout.viewportHeight) throw new Error(`通知列表无法滚动：${JSON.stringify(layout)}`)
+  console.log('✓ 通知面板滚动区域与 footer 不再重叠')
   await popover.locator('[role="button"]').first().click()
   await popover.waitFor({ state: 'detached', timeout: 5000 })
   console.log('✓ 通知跳转后弹层已关闭')
