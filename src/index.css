@@ -533,11 +533,53 @@
   --tw-animation-fill-mode: both;
 }
 
+/* 减少动态时保留一次性短动画，而不是完全不动。
+   Firefox 的 privacy.resistFingerprinting 会把 prefers-reduced-motion 强制成 reduce。 */
 @media (prefers-reduced-motion: reduce) {
   [data-slot="popover-content"],
   [data-slot="dropdown-menu-content"],
   [data-slot="select-content"],
   [data-slot="hover-card-content"] {
-    animation: none !important;
+    --tw-animation-duration: 140ms;
+  }
+}
+
+/* Firefox fallback：不依赖 tw-animate-css 的 @property / CSS 变量，
+   直接写 zoom + slide 关键帧，保留组件原本的打开/关闭动画。 */
+@supports (-moz-appearance: none) {
+  [data-slot="popover-content"][data-state="open"],
+  [data-slot="dropdown-menu-content"][data-state="open"],
+  [data-slot="select-content"][data-state="open"],
+  [data-slot="hover-card-content"][data-state="open"] {
+    animation: firefox-overlay-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) 24ms both !important;
+  }
+
+  [data-slot="popover-content"][data-state="closed"],
+  [data-slot="dropdown-menu-content"][data-state="closed"],
+  [data-slot="select-content"][data-state="closed"],
+  [data-slot="hover-card-content"][data-state="closed"] {
+    animation: firefox-overlay-exit 140ms cubic-bezier(0.4, 0, 1, 1) both !important;
+  }
+}
+
+@keyframes firefox-overlay-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes firefox-overlay-exit {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.95) translateY(-4px);
   }
 }

@@ -187,6 +187,21 @@ try {
   await themePage.close()
   console.log('✓ 首屏主题无闪烁（dark/sakura）')
 
+  // 7. reduced-motion（Firefox 隐私设置可能强制开启）下仍有短动画
+  const reducedPage = await context.newPage()
+  await reducedPage.emulateMedia({ reducedMotion: 'reduce' })
+  await reducedPage.goto(BASE, { waitUntil: 'networkidle' })
+  await reducedPage.waitForFunction(() => document.documentElement.dataset.hydrated === 'true', { timeout: 15000 })
+  await reducedPage.locator('[aria-label="外观"]').first().click()
+  const reducedAnim = await reducedPage.locator('[data-slot="popover-content"]').evaluate((el) => {
+    const anim = el.getAnimations()[0]
+    const timing = anim?.effect?.getTiming?.()
+    return timing ? { duration: Number(timing.duration), fill: timing.fill } : null
+  })
+  if (!reducedAnim || reducedAnim.duration <= 0) throw new Error(`reduced-motion 下动画被完全关闭：${JSON.stringify(reducedAnim)}`)
+  await reducedPage.close()
+  console.log(`✓ reduced-motion 下仍有动画 ${reducedAnim.duration}ms`)
+
   const hydrationErrors = pageErrors.filter(
     (message) => message.includes('Hydration failed') || message.includes('hydration mismatch') || message.includes('Minified React error #418'),
   )
