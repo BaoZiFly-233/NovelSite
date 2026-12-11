@@ -1,0 +1,96 @@
+# 有男不玩ML · 原创作品据点
+
+一个非盈利民间团体的小说站前端。没有广告、没有付费章节；推广位只用于站内作品、活动与共建招募。
+
+纯前端实现（React + TypeScript + Vite），数据保存在浏览器 `localStorage`，可以直接当原型，也可以把 `src/services` 换成真实接口。
+
+## 启动
+
+```bash
+pnpm install
+pnpm dev        # http://localhost:5173
+pnpm build      # 类型检查 + 生产构建到 dist/
+pnpm preview    # 预览生产构建
+```
+
+需要 Node 20+（当前环境 Node 24 / pnpm 12）。
+
+## 做了什么
+
+| 模块 | 内容 |
+| --- | --- |
+| 首页 | 轮播强推、推广位、指标条、热门连载、最近更新、排行榜、最新段评、社区动态 |
+| 展览（书库） | 分类 / 状态 / 字数 / 标签筛选，排序，网格与列表视图，分页 |
+| 书籍页 | 目录、书评、段评精选、相关动态；收藏、推荐票、赞赏、催更、分享卡片（带二维码） |
+| 阅读页 | **点击段落画出虚线并展开段评**（虚线按行跟随文字）、段内热评、章评、章节评价、书签、划线笔记、朗读、弹幕、目录、进度记忆、快捷键 |
+| 社区 | 动态、话题、书单、点赞 / 评论 / 回复 / 转发 |
+| 等级 | B 站官方等级图标 LV0–LV6、签到、每日 / 成长任务、等级权益、经验明细 |
+| 通知 | 未读角标、分类过滤、全部已读、免打扰、类型开关、实时互动模拟 |
+| 创作中心 | 创建作品、写作（自动保存草稿）、发布章节、数据看板、推广位申请 |
+| 其他 | 搜索（⌘K）、书架、书签、笔记、阅读时长统计、个人主页、设置、深浅色 |
+
+## 设计
+
+- 基调是 shadcn/ui（Radix + Tailwind CSS v4），表面与文字保持中性，靠组件密度撑起版面。
+- **主题系统**：8 套主题色（默认 / 樱粉 / 天青 / 堇紫 / 薄荷 / 琥珀 / 靛蓝 / 绯红）× 浅色 / 深色 / 跟随系统。主题只改 `--primary` / `--ring`。默认是天青。
+- 封面没有美术资源也能用：每本书一个 `hue`，封面由「色相底色 + 标题排印 + 首字水印」生成；给了 `coverUrl` 就直接显示真实封面。
+- 首页轮播给 `image` 字段就渲染成图片横幅（示例：`public/hero/spring.svg`）。
+- 没有插画资源，所以二次元感主要落在内容与主题色上，UI 本身保持克制。
+
+### 新增主题色
+
+1. `src/index.css`：加一组 `[data-theme="xxx"]` 与 `.dark[data-theme="xxx"]`（`--primary`、`--primary-foreground`、`--ring`、`--theme-primary-light/dark`）。
+2. `src/services/ui.service.ts`：在 `COLOR_THEMES` 里登记。
+
+### 新增阅读字体
+
+阅读字体全部是开源字体（SIL OFL 1.1），自托管、按 `unicode-range` 分片，选中时才下载。
+
+1. `pnpm add @fontsource/<font>`（或把字体放进 `public/fonts`）。
+2. `src/index.css` 里 `@import` 对应 css。
+3. `src/lib/fonts.ts` 的 `READER_FONTS` 加一项，阅读页会自动出现在字体列表里。
+
+阅读页还支持「导入本地字体」（仅当前会话，不上传）。默认字体是霞鹜文楷；正文用阅读字体，评论与面板保持界面字体。
+
+## 目录
+
+```
+src/
+├─ components/
+│  ├─ ui/          shadcn 组件（button、dialog、item、kbd…）
+│  ├─ common/      封面、Logo、等级徽章、头像、推广位
+│  ├─ layout/      导航、页脚、通知铃铛、搜索、主题切换
+│  ├─ book/        书籍卡片、书评、分享
+│  ├─ reader/      段评面板、阅读设置、目录、弹幕、划线工具
+│  ├─ social/      动态、评论、关注
+│  ├─ notification/ 通知条目与设置
+│  └─ promo/       推广位申请
+├─ pages/          路由页面
+├─ services/       业务服务（见下）
+├─ data/           演示数据（书、章节、用户、动态、推广位）
+├─ config/         站点信息、导航、分类、公告
+└─ lib/            工具函数、字体注册表
+```
+
+## 服务层
+
+| 文件 | 职责 |
+| --- | --- |
+| `social.service.ts` | 关注、动态、评论（段评 / 章评 / 动态 / 书评）、点赞、转发、书评、书单 |
+| `notification.service.ts` | 通知推送、未读、已读、免打扰、类型开关、实时互动模拟 |
+| `level.service.ts` | 经验、等级、签到、任务、升级提醒 |
+| `book.service.ts` | 书库、章节、书架、历史、推荐票、赞赏、创作、推广位申请 |
+| `reader.service.ts` | 阅读偏好、进度、书签、笔记、弹幕、阅读时长 |
+| `user.service.ts` | 账号与资料 |
+| `ui.service.ts` | 外观（明暗 + 主题色）、搜索历史 |
+
+服务之间会互相驱动：发评论 → 等级服务发经验 → 升级时通知服务推送；关注别人 → 对方回关并推送通知。
+
+接后端时，把各 service 的动作（`addComment`、`push`、`toggleFollow`…）换成接口调用即可，组件层不用动。
+
+## 演示数据
+
+- 书目、作者、正文均为虚构，仅用于演示。`《青崖白鹿》《深空回信》《雾岛来信》` 三本有手写章节与段评，其余章节由 `data/generator.ts` 拼出。
+- 所有改动只存在本机浏览器里。「设置 → 数据」可以一键重置。
+- 等级图标用的是 B 站官方 SVG（`public/levels/lv0…lv6.svg`，取自 [BiliLevelSVGParser](https://github.com/ManTouQAQ/BiliLevelSVGParser) 的 assets）。图标加载失败时会回退到自绘 SVG。非盈利不等于获得授权，公开发布前建议先向 B 站确认。
+- 站点名与文案集中在 `src/config/site.ts`。

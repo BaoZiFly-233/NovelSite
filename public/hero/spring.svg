@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38bdf8" />
+      <stop offset="0.55" stop-color="#0ea5e9" />
+      <stop offset="1" stop-color="#0369a1" />
+    </linearGradient>
+    <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0" />
+      <stop offset="1" stop-color="#fff" stop-opacity="0.28" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="600" fill="url(#sky)" />
+  <circle cx="930" cy="150" r="90" fill="#fff" opacity="0.22" />
+  <circle cx="930" cy="150" r="150" fill="#fff" opacity="0.08" />
+  <path d="M0 430 Q200 340 420 410 T860 390 T1200 420 V600 H0Z" fill="#fff" opacity="0.14" />
+  <path d="M0 500 Q260 430 520 490 T1000 470 T1200 500 V600 H0Z" fill="#fff" opacity="0.2" />
+  <rect width="1200" height="600" fill="url(#haze)" />
+  <!-- 纸鸢 -->
+  <g transform="translate(700 250) rotate(-18)">
+    <path d="M0 -90 L58 0 L0 110 L-58 0 Z" fill="#fff" opacity="0.92" />
+    <path d="M0 -90 L0 110 M-58 0 L58 0" stroke="#0284c7" stroke-width="3" opacity="0.5" />
+  </g>
+  <path d="M700 352 q-26 40 -70 52 t-74 46" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7" stroke-dasharray="2 10" />
+</svg>

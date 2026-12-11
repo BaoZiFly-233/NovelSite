@@ -1,0 +1,309 @@
+/**
+ * 全站类型定义
+ * 所有业务实体都集中在这里，服务层（src/services）与组件层共用。
+ */
+
+export type CategoryId =
+  | '玄幻'
+  | '仙侠'
+  | '奇幻'
+  | '科幻'
+  | '悬疑'
+  | '言情'
+  | '历史'
+  | '都市'
+  | '轻小说'
+  | '文学'
+  | '游戏'
+  | '无限流'
+
+export type BookStatus = 'serial' | 'done'
+
+export interface Book {
+  id: string
+  title: string
+  author: string
+  authorId: string
+  category: CategoryId
+  tags: string[]
+  status: BookStatus
+  /** 单位：万字 */
+  wordCount: number
+  chapters: number
+  views: number
+  /** 10 分制 */
+  rating: number
+  ratingCount: number
+  /** 推荐票 */
+  votes: number
+  /** 赞赏（点赞） */
+  likes: number
+  /** 收藏 */
+  followers: number
+  synopsis: string
+  /** 封面色相（0-360），封面由色相 + 标题排印生成 */
+  hue: number
+  updatedAt: string
+  createdAt: string
+  featured?: 'editor' | 'new' | 'promo' | null
+  /** 热度（用于榜单排序） */
+  hot: number
+  /** 榜单名次变化，正数为上升 */
+  trend: number
+  /** 一句话推荐语（站内推广用） */
+  tagline?: string
+  /** 真实封面图地址；有则优先于程序化封面 */
+  coverUrl?: string
+  /** 自动生成演示章节时使用的占位设定 */
+  hero?: string
+  place?: string
+  item?: string
+}
+
+export interface Chapter {
+  id: string
+  bookId: string
+  index: number
+  title: string
+  paragraphs: string[]
+  wordCount: number
+  publishedAt: string
+  /** true = 演示用自动生成文本 */
+  isDemo?: boolean
+  /** 手工配置的段评（段落序号 -> 评论内容） */
+  hot?: Record<number, string[]>
+}
+
+export type CommentTargetType = 'paragraph' | 'chapter' | 'post' | 'review'
+
+export interface Comment {
+  id: string
+  targetType: CommentTargetType
+  /** paragraph: `${chapterId}:${paraIndex}`；其余为对应实体 id */
+  targetId: string
+  authorId: string
+  content: string
+  createdAt: string
+  likes: number
+  /** 回复某条根评论 */
+  replyToId?: string
+  replyToUserId?: string
+  bookId?: string
+  chapterId?: string
+  paraIndex?: number
+}
+
+export type UserRole = 'reader' | 'author' | 'editor' | 'volunteer'
+
+export interface User {
+  id: string
+  name: string
+  handle: string
+  /** 程序化头像色相 */
+  hue: number
+  bio: string
+  role: UserRole
+  badges: string[]
+  followers: number
+  following: number
+  location?: string
+  joinedAt: string
+  exp: number
+}
+
+export interface Post {
+  id: string
+  authorId: string
+  content: string
+  topics: string[]
+  bookId?: string
+  /** 引用书中段落 */
+  quote?: { chapterId: string; paraIndex: number; text: string }
+  createdAt: string
+  likes: number
+  reposts: number
+  repostOf?: string
+}
+
+export interface Review {
+  id: string
+  bookId: string
+  authorId: string
+  title: string
+  content: string
+  /** 1-5 星 */
+  rating: number
+  createdAt: string
+  likes: number
+}
+
+export interface BookList {
+  id: string
+  title: string
+  description: string
+  creatorId: string
+  bookIds: string[]
+  likes: number
+  saves: number
+  createdAt: string
+  tags: string[]
+}
+
+export interface Topic {
+  id: string
+  name: string
+  desc: string
+  posts: number
+  heat: number
+}
+
+export type NotificationType =
+  | 'system'
+  | 'like'
+  | 'comment'
+  | 'follow'
+  | 'update'
+  | 'level'
+  | 'mention'
+
+export interface Notification {
+  id: string
+  type: NotificationType
+  title: string
+  content: string
+  actorId?: string
+  link?: string
+  bookId?: string
+  createdAt: string
+  read: boolean
+}
+
+export interface NotificationPrefs {
+  like: boolean
+  comment: boolean
+  follow: boolean
+  update: boolean
+  system: boolean
+  level: boolean
+  mention: boolean
+  /** 免打扰时段 */
+  quiet: boolean
+  quietStart: string
+  quietEnd: string
+  /** 演示用：模拟站内实时互动 */
+  demoRealtime: boolean
+}
+
+export type ReaderTheme = 'white' | 'sepia' | 'green' | 'gray' | 'night' | 'ink'
+
+export interface ReaderFont {
+  id: string
+  name: string
+  desc: string
+  /** CSS font-family */
+  family: string
+  sample: string
+  license?: string
+  /** 系统字体，无需下载 */
+  system?: boolean
+  /** 用户本地导入 */
+  custom?: boolean
+}
+
+export interface ReaderSettings {
+  fontId: string
+  fontSize: number
+  lineHeight: number
+  paraSpacing: number
+  pageWidth: number
+  theme: ReaderTheme
+  /** 在正文内显示段评热评 */
+  showInlineHot: boolean
+  /** 段落右侧显示评论数 */
+  showParaCount: boolean
+  danmaku: boolean
+  danmakuOpacity: number
+  ttsRate: number
+}
+
+export interface ShelfItem {
+  bookId: string
+  addedAt: string
+  pinned?: boolean
+}
+
+export interface HistoryItem {
+  bookId: string
+  chapterIndex: number
+  chapterTitle: string
+  at: string
+}
+
+export interface ReadProgress {
+  chapterIndex: number
+  percent: number
+  at: string
+}
+
+export interface Bookmark {
+  id: string
+  bookId: string
+  chapterId: string
+  chapterIndex: number
+  chapterTitle: string
+  excerpt: string
+  createdAt: string
+}
+
+export interface Note {
+  id: string
+  bookId: string
+  chapterId: string
+  chapterIndex: number
+  chapterTitle: string
+  paraIndex: number
+  text: string
+  thought: string
+  createdAt: string
+}
+
+export interface Danmaku {
+  id: string
+  chapterId: string
+  paraIndex: number
+  text: string
+  color?: string
+  authorId: string
+  createdAt: string
+}
+
+export type PromoKind = 'activity' | 'book' | 'recruit' | 'notice'
+
+/** 站内推广位（只用于站内作品 / 活动 / 共建，不接广告） */
+export interface Promo {
+  id: string
+  kind: PromoKind
+  badge: string
+  title: string
+  subtitle: string
+  desc?: string
+  cta: string
+  href: string
+  /** lucide 图标名 */
+  icon: string
+  bookId?: string
+  /** 轮播背景图地址；有则渲染为图片横幅 */
+  image?: string
+}
+
+export interface PromoRequest {
+  id: string
+  kind: PromoKind
+  title: string
+  slot: string
+  dateRange: string
+  reason: string
+  contact: string
+  createdAt: string
+  status: 'pending' | 'approved'
+}

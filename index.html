@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="有男不玩ML · 原创 ML 作品据点。一个非盈利的民间团体站点：没有广告，没有付费章节，只有原创作品与同好。" />
+    <title>有男不玩ML · 原创作品据点</title>
+    <script>
+      // 避免首屏闪烁：同步读取外观偏好（明暗模式 + 主题色）
+      ;(function () {
+        try {
+          var raw = localStorage.getItem('zhiyuan-ui')
+          var state = raw ? JSON.parse(raw).state : {}
+          var mode = state.theme || 'light'
+          var dark =
+            mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', dark)
+          document.documentElement.dataset.theme = state.colorTheme || 'sky'
+        } catch (e) {}
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

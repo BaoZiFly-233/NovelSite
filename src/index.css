@@ -1,0 +1,482 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* ── 字体 ───────────────────────────────────────────────────────────────
+   UI：Geist（拉丁/数字）+ 思源黑体（中文）
+   阅读字体：思源宋体 / 霞鹜文楷 / 站酷小薇 / 马善政楷书 / 龙藏体 / 庆科黄油体
+   全部自托管、按 unicode-range 分片，只有阅读页选中时才会被浏览器下载 */
+@import "@fontsource-variable/geist";
+@import "@fontsource/noto-sans-sc/400.css";
+@import "@fontsource/noto-sans-sc/500.css";
+@import "@fontsource/noto-sans-sc/700.css";
+@import "@fontsource/noto-serif-sc/400.css";
+@import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
+@import "@fontsource/zcool-xiaowei/400.css";
+@import "@fontsource/ma-shan-zheng/400.css";
+@import "@fontsource/long-cang/400.css";
+@import "@fontsource/zcool-qingke-huangyou/400.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Geist Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-heading: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+
+  --animate-marquee: marquee var(--duration, 40s) linear infinite;
+
+  @keyframes marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(calc(-100% - var(--gap, 1rem)));
+    }
+  }
+}
+
+/* ── 基础色（shadcn zinc）────────────────────────────────────────────── */
+:root {
+  --background: #ffffff;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --chart-1: #e4e4e7;
+  --chart-2: #a1a1aa;
+  --chart-3: #71717a;
+  --chart-4: #52525b;
+  --chart-5: #27272a;
+  --radius: 0.625rem;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #09090b;
+  --sidebar-primary: #18181b;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #f4f4f5;
+  --sidebar-accent-foreground: #18181b;
+  --sidebar-border: #e4e4e7;
+  --sidebar-ring: #a1a1aa;
+}
+
+.dark {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #0c0c0e;
+  --card-foreground: #fafafa;
+  --popover: #141416;
+  --popover-foreground: #fafafa;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #1c1c1f;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
+  --destructive: #ef4444;
+  --border: #27272a;
+  --input: #27272a;
+  --chart-1: #27272a;
+  --chart-2: #52525b;
+  --chart-3: #71717a;
+  --chart-4: #a1a1aa;
+  --chart-5: #e4e4e7;
+  --sidebar: #0c0c0e;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #fafafa;
+  --sidebar-primary-foreground: #18181b;
+  --sidebar-accent: #27272a;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-ring: #a1a1aa;
+}
+
+/* ── 主题色系统 ─────────────────────────────────────────────────────────
+   每个主题只改 --primary / --ring，其余表面保持中性；
+   --theme-primary-light / --theme-primary-dark 供阅读页在亮 / 暗背景下取色。
+   新增主题：在下面加一组 [data-theme="xxx"] 与 .dark[data-theme="xxx"]，并在
+   src/services/ui.service.ts 的 COLOR_THEMES 里登记。 */
+:root,
+[data-theme="zinc"] {
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --ring: #a1a1aa;
+  --theme-primary-light: #18181b;
+  --theme-primary-light-fg: #fafafa;
+  --theme-primary-dark: #fafafa;
+  --theme-primary-dark-fg: #18181b;
+}
+
+.dark,
+.dark[data-theme="zinc"] {
+  --primary: #fafafa;
+  --primary-foreground: #18181b;
+  --ring: #a1a1aa;
+}
+
+[data-theme="sakura"] {
+  --primary: #db2777;
+  --primary-foreground: #ffffff;
+  --ring: #ec4899;
+  --theme-primary-light: #db2777;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #f472b6;
+  --theme-primary-dark-fg: #2a0a18;
+}
+
+.dark[data-theme="sakura"] {
+  --primary: #f472b6;
+  --primary-foreground: #2a0a18;
+  --ring: #f472b6;
+}
+
+[data-theme="sky"] {
+  --primary: #0284c7;
+  --primary-foreground: #ffffff;
+  --ring: #38bdf8;
+  --theme-primary-light: #0284c7;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #38bdf8;
+  --theme-primary-dark-fg: #082f49;
+}
+
+.dark[data-theme="sky"] {
+  --primary: #38bdf8;
+  --primary-foreground: #082f49;
+  --ring: #38bdf8;
+}
+
+[data-theme="violet"] {
+  --primary: #7c3aed;
+  --primary-foreground: #ffffff;
+  --ring: #a78bfa;
+  --theme-primary-light: #7c3aed;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #a78bfa;
+  --theme-primary-dark-fg: #1e1038;
+}
+
+.dark[data-theme="violet"] {
+  --primary: #a78bfa;
+  --primary-foreground: #1e1038;
+  --ring: #a78bfa;
+}
+
+[data-theme="mint"] {
+  --primary: #059669;
+  --primary-foreground: #ffffff;
+  --ring: #34d399;
+  --theme-primary-light: #059669;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #34d399;
+  --theme-primary-dark-fg: #022c22;
+}
+
+.dark[data-theme="mint"] {
+  --primary: #34d399;
+  --primary-foreground: #022c22;
+  --ring: #34d399;
+}
+
+[data-theme="amber"] {
+  --primary: #d97706;
+  --primary-foreground: #ffffff;
+  --ring: #fbbf24;
+  --theme-primary-light: #d97706;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #fbbf24;
+  --theme-primary-dark-fg: #2a1803;
+}
+
+.dark[data-theme="amber"] {
+  --primary: #fbbf24;
+  --primary-foreground: #2a1803;
+  --ring: #fbbf24;
+}
+
+[data-theme="indigo"] {
+  --primary: #4f46e5;
+  --primary-foreground: #ffffff;
+  --ring: #818cf8;
+  --theme-primary-light: #4f46e5;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #818cf8;
+  --theme-primary-dark-fg: #14123a;
+}
+
+.dark[data-theme="indigo"] {
+  --primary: #818cf8;
+  --primary-foreground: #14123a;
+  --ring: #818cf8;
+}
+
+[data-theme="crimson"] {
+  --primary: #dc2626;
+  --primary-foreground: #ffffff;
+  --ring: #f87171;
+  --theme-primary-light: #dc2626;
+  --theme-primary-light-fg: #ffffff;
+  --theme-primary-dark: #f87171;
+  --theme-primary-dark-fg: #2c0707;
+}
+
+.dark[data-theme="crimson"] {
+  --primary: #f87171;
+  --primary-foreground: #2c0707;
+  --ring: #f87171;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--foreground) 26%, transparent);
+}
+
+/* ── 阅读页 ────────────────────────────────────────────────────────────
+   阅读主题只改背景 / 文字 / 边框，强调色跟随站点主题色。 */
+.reader-root {
+  --reader-bg: #ffffff;
+  --reader-fg: #09090b;
+  --reader-muted: #71717a;
+  --reader-surface: #ffffff;
+  --reader-border: #e4e4e7;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
+
+  /* 把站点主题变量映射到阅读主题，shadcn 组件自动跟随 */
+  --background: var(--reader-bg);
+  --foreground: var(--reader-fg);
+  --card: var(--reader-surface);
+  --card-foreground: var(--reader-fg);
+  --popover: var(--reader-surface);
+  --popover-foreground: var(--reader-fg);
+  --muted: color-mix(in oklab, var(--reader-fg) 6%, var(--reader-bg));
+  --muted-foreground: var(--reader-muted);
+  --secondary: color-mix(in oklab, var(--reader-fg) 8%, var(--reader-bg));
+  --secondary-foreground: var(--reader-fg);
+  --accent: color-mix(in oklab, var(--reader-fg) 9%, var(--reader-bg));
+  --accent-foreground: var(--reader-fg);
+  --border: var(--reader-border);
+  --input: var(--reader-border);
+  --primary: var(--theme-primary-light);
+  --primary-foreground: var(--theme-primary-light-fg);
+  --ring: var(--theme-primary-light);
+}
+
+.reader-root[data-theme="sepia"] {
+  --reader-bg: #faf6ef;
+  --reader-fg: #3b332b;
+  --reader-muted: #8a7f72;
+  --reader-surface: #fffdf8;
+  --reader-border: #e8dfd0;
+}
+
+.reader-root[data-theme="green"] {
+  --reader-bg: #e9f1e1;
+  --reader-fg: #26301f;
+  --reader-muted: #6c7a5c;
+  --reader-surface: #f1f7ea;
+  --reader-border: #d2dfc3;
+}
+
+.reader-root[data-theme="gray"] {
+  --reader-bg: #f4f4f5;
+  --reader-fg: #18181b;
+  --reader-muted: #71717a;
+  --reader-surface: #fafafa;
+  --reader-border: #e4e4e7;
+}
+
+.reader-root[data-theme="night"],
+.reader-root[data-theme="ink"] {
+  --primary: var(--theme-primary-dark);
+  --primary-foreground: var(--theme-primary-dark-fg);
+  --ring: var(--theme-primary-dark);
+}
+
+.reader-root[data-theme="night"] {
+  --reader-bg: #0b0b0c;
+  --reader-fg: #d4d4d8;
+  --reader-muted: #71717a;
+  --reader-surface: #121214;
+  --reader-border: #27272a;
+}
+
+.reader-root[data-theme="ink"] {
+  --reader-bg: #1c1c1e;
+  --reader-fg: #d4d4d8;
+  --reader-muted: #8a8a90;
+  --reader-surface: #242426;
+  --reader-border: #34343a;
+}
+
+/* 段落：点击后「画出」主题色虚线。
+   虚线画在行内文字上：每一行文字多长，虚线就多长，文字结束虚线就停。 */
+.reader-para {
+  position: relative;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.25s ease;
+}
+
+.reader-para-text {
+  padding-bottom: 0.2em;
+  background-image: repeating-linear-gradient(90deg, var(--reader-line, transparent) 0 5px, transparent 5px 10px);
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0% 1.5px;
+}
+
+.reader-para:hover .reader-para-text {
+  --reader-line: color-mix(in oklab, var(--reader-fg) 24%, transparent);
+  background-size: 100% 1.5px;
+}
+
+.reader-para[data-comments="true"] .reader-para-text {
+  --reader-line: color-mix(in oklab, var(--reader-fg) 38%, transparent);
+  background-size: 100% 1.5px;
+}
+
+.reader-para[data-active="true"] {
+  background-color: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+
+.reader-para[data-active="true"] .reader-para-text {
+  --reader-line: var(--primary);
+  background-size: 100% 2px;
+  animation: reader-draw 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes reader-draw {
+  from {
+    background-size: 0% 2px;
+  }
+  to {
+    background-size: 100% 2px;
+  }
+}
+
+.reader-mark {
+  background: color-mix(in oklab, var(--primary) 22%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding-inline: 1px;
+}
+
+/* 弹幕 */
+.danmaku-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.danmaku-item {
+  position: absolute;
+  left: 100%;
+  white-space: nowrap;
+  will-change: transform;
+  animation: danmaku-fly var(--duration, 11s) linear forwards;
+}
+
+@keyframes danmaku-fly {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100vw - 100% - 2rem));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-para[data-active="true"],
+  .danmaku-item,
+  .animate-marquee {
+    animation: none;
+  }
+}

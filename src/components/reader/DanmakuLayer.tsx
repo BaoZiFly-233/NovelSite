@@ -1,0 +1,68 @@
+import { useEffect, useMemo, useState } from 'react'
+
+import { seedChapterDanmaku } from '@/data/comments'
+import { useReaderService } from '@/services/reader.service'
+import type { Chapter } from '@/types'
+
+interface Flying {
+  key: string
+  text: string
+  lane: number
+  duration: number
+}
+
+const LANES = 5
+
+/** 弹幕层：固定在视口上方，pointer-events-none，不影响阅读与点击 */
+export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; enabled: boolean; opacity: number }) {
+  const userDanmaku = useReaderService((s) => s.danmaku)
+  const [items, setItems] = useState<Flying[]>([])
+
+  const list = useMemo(() => {
+    const mine = userDanmaku.filter((d) => d.chapterId === chapter.id)
+    return [...mine, ...seedChapterDanmaku(chapter)]
+  }, [chapter, userDanmaku])
+
+  useEffect(() => {
+    if (!enabled) {
+      setItems([])
+      return
+    }
+    let i = 0
+    const push = () => {
+      const d = list[i]
+      if (!d) return
+      i += 1
+      setItems((prev) => [
+        ...prev.slice(-22),
+        { key: `${d.id}-${Date.now()}-${i}`, text: d.text, lane: Math.floor(Math.random() * LANES), duration: 9 + Math.random() * 5 },
+      ])
+    }
+    push()
+    const timer = window.setInterval(push, 1700)
+    return () => window.clearInterval(timer)
+  }, [enabled, list])
+
+  if (!enabled || items.length === 0) return null
+
+  return (
+    <div className="danmaku-layer fixed inset-x-0 top-12 bottom-0 z-20" style={{ opacity }} aria-hidden="true">
+      {items.map((d) => (
+        <div
+          key={d.key}
+          className="danmaku-item rounded-full px-2 text-sm font-medium"
+          style={
+            {
+              top: `${d.lane * 46 + 12}px`,
+              '--duration': `${d.duration}s`,
+              color: 'var(--reader-fg)',
+              textShadow: '0 0 2px var(--reader-bg), 0 0 3px var(--reader-bg), 0 0 6px var(--reader-bg)',
+            } as React.CSSProperties
+          }
+        >
+          {d.text}
+        </div>
+      ))}
+    </div>
+  )
+}

@@ -1,0 +1,301 @@
+import { BookMarked, History, Library, NotebookPen, Pin, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+
+import { BookCover } from '@/components/common/BookCover'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn, formatMinutes, timeAgo } from '@/lib/utils'
+import { type ChapterMeta, useBookService, useBooks, useChapters } from '@/services/book.service'
+import { recentReading, useReaderService } from '@/services/reader.service'
+import { useUIStore } from '@/services/ui.service'
+import { useCurrentUser } from '@/services/user.service'
+import type { Book, HistoryItem, ShelfItem } from '@/types'
+
+function chapterIdAt(chapters: ChapterMeta[], index: number): string | undefined {
+  return chapters[index]?.id ?? chapters[0]?.id
+}
+
+function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
+  const chapters = useChapters(book.id)
+  const p = useReaderService((s) => s.progress[book.id])
+  const loadedAt = useMemo(() => Date.now(), [])
+  const total = Math.max(1, chapters.length)
+  const pct = p ? Math.min(100, Math.round(((p.chapterIndex + (p.percent ?? 0) / 100) / total) * 100)) : 0
+  const fresh = loadedAt - +new Date(book.updatedAt) < 3 * 86400_000 && (!p || p.chapterIndex < total - 1)
+  const target = chapterIdAt(chapters, p?.chapterIndex ?? 0)
+
+  return (
+    <div className="group flex gap-3 rounded-lg border border-border/70 bg-card p-3 transition-colors hover:border-primary/40">
+      <BookCover book={book} size="sm" link />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-1.5">
+          <Link to={`/book/${book.id}`} className="truncate text-base font-bold hover:text-primary">
+            {book.title}
+          </Link>
+          {fresh && <span className="shrink-0 rounded bg-primary px-1 py-px text-[10px] leading-none text-white">更新</span>}
+        </div>
+        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+          {book.author} · {book.status === 'done' ? '完结' : `连载 ${chapters.length} 章`}
+        </p>
+        <div className="mt-2">
+          <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-primary/80" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">{p ? `读至第 ${p.chapterIndex + 1} 章 · ${pct}%` : '尚未开始'}</p>
+        </div>
+        <div className="mt-auto flex items-center gap-1 pt-2">
+          {target ? (
+            <Button asChild size="xs" variant="outline">
+              <Link to={`/read/${book.id}/${target}`}>{p ? '继续' : '开始'}</Link>
+            </Button>
+          ) : (
+            <Button asChild size="xs" variant="outline">
+              <Link to={`/book/${book.id}`}>查看</Link>
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className={cn('text-muted-foreground', item.pinned && 'text-primary')}
+            onClick={() => useBookService.getState().togglePin(book.id)}
+            aria-label="置顶"
+          >
+            <Pin className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="text-muted-foreground hover:text-destructive"
+            onClick={() => useBookService.getState().toggleShelf(book.id)}
+            aria-label="移出书架"
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+          <span className="ml-auto text-[10px] text-muted-foreground">{timeAgo(book.updatedAt)}更新</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function HistoryRow({ item }: { item: HistoryItem }) {
+  const books = useBooks()
+  const chapters = useChapters(item.bookId)
+  const book = books.find((b) => b.id === item.bookId)
+  if (!book) return null
+  const target = chapterIdAt(chapters, item.chapterIndex)
+  return (
+    <Link
+      to={target ? `/read/${book.id}/${target}` : `/book/${book.id}`}
+      className="flex items-center gap-3 border-b border-border/50 p-3 transition-colors last:border-b-0 hover:bg-muted/40"
+    >
+      <BookCover book={book} size="xs" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-bold">{book.title}</p>
+        <p className="truncate text-xs text-muted-foreground">{item.chapterTitle}</p>
+      </div>
+      <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(item.at)}</span>
+    </Link>
+  )
+}
+
+export default function ShelfPage() {
+  const books = useBooks()
+  const shelf = useBookService((s) => s.shelf)
+  const history = useBookService((s) => s.history)
+  const bookmarks = useReaderService((s) => s.bookmarks)
+  const notes = useReaderService((s) => s.notes)
+  const readingLog = useReaderService((s) => s.readingLog)
+  const me = useCurrentUser()
+  const setAuthOpen = useUIStore((s) => s.setAuthOpen)
+  const [tab, setTab] = useState('shelf')
+
+  const shelfBooks = useMemo(
+    () =>
+      shelf
+        .map((item) => ({ item, book: books.find((b) => b.id === item.bookId) }))
+        .filter((x): x is { item: (typeof shelf)[number]; book: NonNullable<typeof x.book> } => !!x.book)
+        .sort((a, b) => Number(!!b.item.pinned) - Number(!!a.item.pinned)),
+    [shelf, books],
+  )
+  const week = recentReading(readingLog, 7)
+  const total = week.reduce((n, d) => n + d.minutes, 0)
+  const max = Math.max(60, ...week.map((d) => d.minutes))
+  const today = week[week.length - 1]?.minutes ?? 0
+
+  if (!me) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-24 text-center">
+        <Empty className="border border-border/70">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Library className="size-4" />
+            </EmptyMedia>
+            <EmptyTitle>登录后查看你的书架</EmptyTitle>
+            <EmptyDescription>收藏、阅读进度、书签与笔记都会保存在这里</EmptyDescription>
+          </EmptyHeader>
+          <Button onClick={() => setAuthOpen(true)}>登录 / 注册</Button>
+        </Empty>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold sm:text-3xl">我的书架</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {shelfBooks.length} 本收藏 · {bookmarks.length} 个书签 · {notes.length} 条笔记
+          </p>
+        </div>
+      </header>
+
+      {/* 阅读统计 */}
+      <section className="mb-6 grid gap-6 rounded-lg border border-border/70 bg-card p-5 sm:grid-cols-[1fr_auto] sm:items-center">
+        <div>
+          <h2 className="text-base font-bold">本周阅读</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            共 {formatMinutes(total)} · 今日 {formatMinutes(today)}
+          </p>
+          <div className="mt-4 flex h-28 items-end gap-2 sm:max-w-md">
+            {week.map((d) => (
+              <div key={d.date} className="flex flex-1 flex-col items-center gap-1">
+                <div
+                  className={cn('w-full rounded-t-sm transition-all', d.minutes ? 'bg-primary/70 hover:bg-primary' : 'bg-muted')}
+                  style={{ height: Math.max(4, Math.round((d.minutes / max) * 96)) }}
+                  title={`${d.label}：${d.minutes} 分钟`}
+                />
+                <span className="text-[10px] text-muted-foreground">{d.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-6 sm:gap-8">
+          <div>
+            <p className="text-xl font-bold">{shelfBooks.length}</p>
+            <p className="text-[11px] text-muted-foreground">收藏</p>
+          </div>
+          <div>
+            <p className="text-xl font-bold">{bookmarks.length}</p>
+            <p className="text-[11px] text-muted-foreground">书签</p>
+          </div>
+          <div>
+            <p className="text-xl font-bold">{notes.length}</p>
+            <p className="text-[11px] text-muted-foreground">笔记</p>
+          </div>
+        </div>
+      </section>
+
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
+          <TabsTrigger value="shelf" className="gap-1.5">
+            <Library className="size-3.5" />
+            收藏
+          </TabsTrigger>
+          <TabsTrigger value="history" className="gap-1.5">
+            <History className="size-3.5" />
+            历史
+          </TabsTrigger>
+          <TabsTrigger value="bookmarks" className="gap-1.5">
+            <BookMarked className="size-3.5" />
+            书签
+          </TabsTrigger>
+          <TabsTrigger value="notes" className="gap-1.5">
+            <NotebookPen className="size-3.5" />
+            笔记
+          </TabsTrigger>
+        </TabsList>
+
+        {/* 收藏 */}
+        <TabsContent value="shelf" className="mt-4">
+          {shelfBooks.length === 0 ? (
+            <Empty className="border border-border/70 py-16">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Library className="size-4" />
+                </EmptyMedia>
+                <EmptyTitle>书架还是空的</EmptyTitle>
+                <EmptyDescription>去书库逛逛，把喜欢的作品加进来</EmptyDescription>
+              </EmptyHeader>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/browse">去书库</Link>
+              </Button>
+            </Empty>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {shelfBooks.map(({ item, book }) => (
+                <ShelfCard key={book.id} item={item} book={book} />
+              ))}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 历史 */}
+        <TabsContent value="history" className="mt-4">
+          {history.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有阅读记录</p>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
+              {history.map((h) => (
+                <HistoryRow key={h.bookId} item={h} />
+              ))}
+              <div className="p-2">
+                <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => useBookService.getState().clearHistory()}>
+                  清空阅读历史
+                </Button>
+              </div>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 书签 */}
+        <TabsContent value="bookmarks" className="mt-4 space-y-3">
+          {bookmarks.map((b) => {
+            const book = books.find((x) => x.id === b.bookId)
+            return (
+              <div key={b.id} className="flex items-start gap-3 rounded-lg border border-border/70 bg-card p-4">
+                <div className="min-w-0 flex-1">
+                  <Link to={`/read/${b.bookId}/${b.chapterId}`} className="text-sm font-bold hover:text-primary">
+                    {book?.title ?? '作品'} · {b.chapterTitle}
+                  </Link>
+                  <p className="mt-1 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed text-muted-foreground">{b.excerpt}…</p>
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">{timeAgo(b.createdAt)}</p>
+                </div>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeBookmark(b.id)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            )
+          })}
+          {bookmarks.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">阅读时点右上角的书签图标即可添加</p>}
+        </TabsContent>
+
+        {/* 笔记 */}
+        <TabsContent value="notes" className="mt-4 space-y-3">
+          {notes.map((n) => {
+            const book = books.find((x) => x.id === n.bookId)
+            return (
+              <div key={n.id} className="flex items-start gap-3 rounded-lg border border-border/70 bg-card p-4">
+                <div className="min-w-0 flex-1">
+                  <Link to={`/read/${n.bookId}/${n.chapterId}?p=${n.paraIndex}`} className="text-sm font-bold hover:text-primary">
+                    {book?.title ?? '作品'} · {n.chapterTitle}
+                  </Link>
+                  <p className="mt-1.5 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed italic">「{n.text}」</p>
+                  {n.thought && <p className="mt-2 text-sm leading-relaxed">{n.thought}</p>}
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">{timeAgo(n.createdAt)}</p>
+                </div>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeNote(n.id)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            )
+          })}
+          {notes.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">在阅读页选中一段文字，点「写想法」就能记下来</p>}
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
