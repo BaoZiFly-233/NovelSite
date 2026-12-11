@@ -23,10 +23,12 @@ interface NotificationItemProps {
   n: Notification
   onRead: (id: string) => void
   onRemove?: (id: string) => void
+  /** 弹层内点击后关闭弹层 */
+  onClose?: () => void
   compact?: boolean
 }
 
-export function NotificationItem({ n, onRead, onRemove, compact = false }: NotificationItemProps) {
+export function NotificationItem({ n, onRead, onRemove, onClose, compact = false }: NotificationItemProps) {
   const navigate = useNavigate()
   const actor = useUser(n.actorId)
   const Icon = NOTIFICATION_ICONS[n.type]
@@ -38,11 +40,13 @@ export function NotificationItem({ n, onRead, onRemove, compact = false }: Notif
       tabIndex={0}
       onClick={() => {
         onRead(n.id)
+        onClose?.()
         if (n.link) navigate(n.link)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           onRead(n.id)
+          onClose?.()
           if (n.link) navigate(n.link)
         }
       }}

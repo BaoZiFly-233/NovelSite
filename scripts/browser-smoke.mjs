@@ -103,7 +103,16 @@ try {
   console.log(`✓ View Transition 触发 ${vtCalls} 次，详情页封面 view-transition-name=${vtName}`)
   if (vtName !== 'book-cover') throw new Error(`详情页封面没有共享元素名：${vtName}`)
 
-  // 4. 其他 SSR 页面水合检查
+  // 4. 通知弹层跳转后必须关闭，不能盖在新页面上
+  await page.goto(BASE, { waitUntil: 'networkidle' })
+  await page.locator('[aria-label^="通知"]').first().click()
+  const popover = page.locator('[data-slot="popover-content"]')
+  await popover.waitFor({ state: 'visible' })
+  await popover.locator('[role="button"]').first().click()
+  await popover.waitFor({ state: 'detached', timeout: 5000 })
+  console.log('✓ 通知跳转后弹层已关闭')
+
+  // 5. 其他 SSR 页面水合检查
   for (const [pathname, marker] of [
     ['/book/b1', '青崖白鹿'],
     ['/read/b1/b1-c1', '第一章 山中一日'],

@@ -14,6 +14,7 @@ import { NotificationItem } from '../notification/NotificationItem'
 /** 顶部铃铛：未读角标 + 通知预览面板 */
 export function NotificationBell() {
   const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
   const items = useNotificationService((s) => s.items)
   const ping = useNotificationService((s) => s.ping)
   const markRead = useNotificationService((s) => s.markRead)
@@ -32,7 +33,7 @@ export function NotificationBell() {
   const list = (tab === 'unread' ? items.filter((n) => !n.read) : items).slice(0, 8)
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" className="relative text-muted-foreground" aria-label={`通知${unread ? `，${unread} 条未读` : ''}`}>
           <Bell className={cn('size-4 origin-top transition-transform', ring && 'animate-bounce text-primary')} />
@@ -72,7 +73,7 @@ export function NotificationBell() {
           {list.length ? (
             <div className="divide-y divide-border/50 p-1">
               {list.map((n) => (
-                <NotificationItem key={n.id} n={n} onRead={markRead} compact />
+                <NotificationItem key={n.id} n={n} onRead={markRead} onClose={() => setOpen(false)} compact />
               ))}
             </div>
           ) : (
@@ -80,7 +81,10 @@ export function NotificationBell() {
           )}
         </ScrollArea>
         <div className="border-t p-1.5">
-          <Button variant="ghost" size="sm" className="w-full text-xs" onClick={() => navigate('/notifications')}>
+          <Button variant="ghost" size="sm" className="w-full text-xs" onClick={() => {
+            setOpen(false)
+            navigate('/notifications')
+          }}>
             查看全部通知
           </Button>
         </div>
