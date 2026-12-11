@@ -23,6 +23,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { apiUpdateProfile } from '@/lib/api'
 import { READER_FONTS } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
 import { useBookService } from '@/services/book.service'
@@ -50,16 +51,23 @@ export default function SettingsPage() {
   const [location, setLocation] = useState(me?.location ?? '')
   const [avatarUrl, setAvatarUrl] = useState(me?.avatarUrl ?? '')
 
-  const saveProfile = () => {
+  const saveProfile = async () => {
     if (!me) return
-    useUserService.getState().updateProfile({
+    const patch = {
       name: name.trim() || me.name,
       bio: bio.trim(),
       location: location.trim(),
       avatarUrl: avatarUrl || undefined,
-    })
-    useLevelService.getState().completeGrowth('profile')
-    toast.success('资料已保存')
+    }
+    try {
+      const updated = await apiUpdateProfile(patch)
+      if (updated) useUserService.getState().upsertApiUser(updated)
+      useUserService.getState().updateProfile(patch)
+      useLevelService.getState().completeGrowth('profile')
+      toast.success('资料已保存')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '保存失败')
+    }
   }
 
   const resetAll = () => {

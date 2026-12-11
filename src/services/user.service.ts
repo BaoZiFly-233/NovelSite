@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware'
 import { persistStorage } from '@/lib/persist-storage'
 
 import { SEED_USERS } from '@/data/users'
+import { useContentSnapshot } from '@/lib/content-context'
 import { uid } from '@/lib/utils'
 import type { User } from '@/types'
 import { useLevelService } from './level.service'
@@ -26,6 +27,7 @@ interface UserState {
   users: Record<string, User>
   currentUserId: string | null
   login: (userId: string) => void
+  upsertApiUser: (user: User) => void
   loginByName: (name: string) => boolean
   register: (name: string) => User
   logout: () => void
@@ -50,6 +52,12 @@ export const useUserService = create<UserState>()(
         if (!get().users[userId]) return
         set({ currentUserId: userId })
       },
+
+      upsertApiUser: (user) =>
+        set((s) => ({
+          users: { ...s.users, [user.id]: { ...(s.users[user.id] ?? {}), ...user } },
+          currentUserId: user.id,
+        })),
 
       loginByName: (name) => {
         const user = Object.values(get().users).find((u) => u.name === name.trim() || u.handle === name.trim())
@@ -105,10 +113,11 @@ export const useUserService = create<UserState>()(
 
 /** 读取用户（当前用户的 exp 以等级服务为准） */
 export function useUser(id: string | undefined | null): User | undefined {
+  const snap = useContentSnapshot()
   const users = useUserService((s) => s.users)
   const currentUserId = useUserService((s) => s.currentUserId)
   const exp = useLevelService((s) => s.exp)
-  const user = id ? users[id] : undefined
+  const user = id ? (snap?.users?.[id] ?? users[id]) : undefined
   return useMemo(() => {
     if (!user) return undefined
     return user.id === currentUserId ? { ...user, exp } : user
@@ -122,5 +131,7 @@ export function useCurrentUser(): User | null {
 
 /** 批量读取用户（列表场景） */
 export function useUsers(): Record<string, User> {
-  return useUserService((s) => s.users)
+  const snap = useContentSnapshot()
+  const users = useUserService((s) => s.users)
+  return useMemo(() => (snap?.users ? { ...users, ...snap.users } : users), [users, snap])
 }

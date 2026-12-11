@@ -32,11 +32,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { PROMOS } from '@/data/promo'
-import { cn, formatCount, formatWords, timeAgo } from '@/lib/utils'
+import { cn, formatCount, formatWords } from '@/lib/utils'
 import { relatedBooks, useBook, useBookService, useBooks, useChapter, useChapters, useVoteQuota } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { useReaderService } from '@/services/reader.service'
+import { useContentPosts, useContentPromos, useContentReviews } from '@/lib/content-hooks'
 import { useHotParaComments, useSocialService } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
 import type { Comment } from '@/types'
@@ -52,8 +54,9 @@ export default function BookDetailPage() {
   const inShelf = useBookService((s) => s.shelf.some((i) => i.bookId === id))
   const liked = useBookService((s) => s.likedBooks.includes(id ?? ''))
   const progress = useReaderService((s) => s.progress)
-  const reviews = useSocialService((s) => s.reviews)
-  const posts = useSocialService((s) => s.posts)
+  const reviews = useContentReviews()
+  const posts = useContentPosts()
+  const promos = useContentPromos(PROMOS)
   const hotPara = useHotParaComments(id ?? '', 10)
   const quota = useVoteQuota()
 
@@ -129,7 +132,7 @@ export default function BookDetailPage() {
               </Link>
               {author && <LevelBadge level={levelOf(author.exp).level} size="xs" />}
               <span>·</span>
-              <span>更新于 {timeAgo(book.updatedAt)}</span>
+              <span>更新于 <TimeAgo date={book.updatedAt} /></span>
             </div>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
@@ -227,7 +230,7 @@ export default function BookDetailPage() {
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>
                       最新：{latest?.title}
-                      {latest && <span className="ml-2">{timeAgo(latest.publishedAt)}</span>}
+                      {latest && <span className="ml-2"><TimeAgo date={latest.publishedAt} /></span>}
                     </span>
                     <Button variant="ghost" size="xs" onClick={() => setReverse((v) => !v)}>
                       <ArrowDownUp className="size-3.5" />
@@ -333,7 +336,7 @@ export default function BookDetailPage() {
             </div>
           </div>
 
-          <PromoCard promo={PROMOS[2]!} />
+          <PromoCard promo={promos[2]!} />
         </aside>
       </div>
 

@@ -1,4 +1,5 @@
 import { MessageCircle, ThumbsUp } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -6,7 +7,7 @@ import { LevelBadge } from '@/components/common/LevelBadge'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { cn, timeAgo } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { levelOf } from '@/services/level.service'
 import { type CommentNode, useSocialService, useThread } from '@/services/social.service'
 import { useUIStore } from '@/services/ui.service'
@@ -214,7 +215,7 @@ function CommentItem({ c, ownerId, targetType, targetId, bookId, chapterId, para
         </div>
         <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap">{c.content}</p>
         <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
-          <span>{timeAgo(c.createdAt)}</span>
+          <span><TimeAgo date={c.createdAt} /></span>
           <button
             onClick={() => toggleLike(c.id)}
             className={cn('inline-flex items-center gap-1 transition-colors hover:text-primary', liked && 'text-primary')}

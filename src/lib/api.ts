@@ -7,6 +7,12 @@
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 const TOKEN_KEY = 'zhiyuan-api-token'
 
+export interface ApiAuthResult {
+  token: string
+  expiresAt: string
+  user: import('@/types').User
+}
+
 export function apiUrl(path: string): string {
   return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
 }
@@ -16,9 +22,13 @@ export function assetUrl(path: string): string {
   return API_BASE ? `${API_BASE}${path.startsWith('/') ? path : `/${path}`}` : path
 }
 
-function token(): string | null {
+export function getApiToken(): string | null {
   if (typeof window === 'undefined') return null
   return window.localStorage.getItem(TOKEN_KEY)
+}
+
+function token(): string | null {
+  return getApiToken()
 }
 
 export function setApiToken(value: string | null): void {
@@ -28,22 +38,82 @@ export function setApiToken(value: string | null): void {
 }
 
 async function ensureToken(): Promise<string> {
-  const existing = token()
-  if (existing) return existing
+  const value = token()
+  if (!value) throw new Error('请先登录后再上传')
+  return value
+}
 
-  // 开发期桥接：当前本地账号是 u_me 时，用演示账号换一个真实后端令牌。
-  // 正式登录接入后，这里应改成登录接口返回的 token。
-  const res = await fetch(apiUrl('/api/v1/auth/demo'), {
+async function readError(res: Response, fallback: string): Promise<string> {
+  const payload = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
+  return payload?.error?.message ?? fallback
+}
+
+export async function apiLogin(login: string, password: string): Promise<ApiAuthResult> {
+  const res = await fetch(apiUrl('/api/v1/auth/login'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ handle: 'banzhan' }),
+    body: JSON.stringify({ login, password }),
   })
-  if (!res.ok) throw new Error('无法连接账号服务，请先启动后端或登录')
-  const payload = (await res.json()) as { data?: { token?: string } }
-  const value = payload.data?.token
-  if (!value) throw new Error('登录返回异常')
-  setApiToken(value)
-  return value
+  if (!res.ok) throw new Error(await readError(res, '登录失败'))
+  const payload = (await res.json()) as { data?: ApiAuthResult }
+  if (!payload.data?.token) throw new Error('登录返回异常')
+  setApiToken(payload.data.token)
+  return payload.data
+}
+
+export async function apiRegister(input: { name: string; password: string; handle?: string; email?: string }): Promise<ApiAuthResult> {
+  const res = await fetch(apiUrl('/api/v1/auth/register'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) throw new Error(await readError(res, '注册失败'))
+  const payload = (await res.json()) as { data?: ApiAuthResult }
+  if (!payload.data?.token) throw new Error('注册返回异常')
+  setApiToken(payload.data.token)
+  return payload.data
+}
+
+export async function apiMe(): Promise<import('@/types').User | null> {
+  const bearer = token()
+  if (!bearer) return null
+  const res = await fetch(apiUrl('/api/v1/auth/me'), {
+    headers: { authorization: `Bearer ${bearer}` },
+  })
+  if (res.status === 401 || res.status === 403) {
+    setApiToken(null)
+    return null
+  }
+  if (!res.ok) return null
+  const payload = (await res.json()) as { data?: import('@/types').User }
+  return payload.data ?? null
+}
+
+export async function apiLogout(): Promise<void> {
+  const bearer = token()
+  setApiToken(null)
+  if (!bearer) return
+  try {
+    await fetch(apiUrl('/api/v1/auth/logout'), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}` },
+    })
+  } catch {
+    /* 网络失败也清除本地令牌 */
+  }
+}
+
+export async function apiUpdateProfile(patch: Record<string, unknown>): Promise<import('@/types').User | null> {
+  const bearer = token()
+  if (!bearer) return null
+  const res = await fetch(apiUrl('/api/v1/users/me'), {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) throw new Error(await readError(res, '保存失败'))
+  const payload = (await res.json()) as { data?: import('@/types').User }
+  return payload.data ?? null
 }
 
 function readAsDataUrl(file: File): Promise<string> {
@@ -71,17 +141,13 @@ export async function uploadImage(file: File): Promise<string> {
       body: JSON.stringify({ mimeType: file.type, data: base64 }),
     })
 
-  let tokenValue = await ensureToken()
-  let res = await send(tokenValue)
+  const tokenValue = await ensureToken()
+  const res = await send(tokenValue)
   if (res.status === 401 || res.status === 403) {
     setApiToken(null)
-    tokenValue = await ensureToken()
-    res = await send(tokenValue)
+    throw new Error('登录已过期，请重新登录')
   }
-  if (!res.ok) {
-    const payload = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
-    throw new Error(payload?.error?.message ?? '上传失败')
-  }
+  if (!res.ok) throw new Error(await readError(res, '上传失败'))
   const payload = (await res.json()) as { data?: { url?: string } }
   const url = payload.data?.url
   if (!url) throw new Error('上传返回异常')

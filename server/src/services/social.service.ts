@@ -328,6 +328,28 @@ export function hotParaComments(bookId: string, limit = 8) {
   ).map((r) => ({ ...commentDto(r), bookTitle: bookBrief(r.book_id)?.title }))
 }
 
+/** 某章节下全部评论（章评 + 段评），供阅读页 SSR / 客户端一次性水合。 */
+export function listChapterComments(chapterId: string, limit = 500) {
+  const rows = all<CommentRow>(
+    "SELECT * FROM comments WHERE chapter_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ?",
+    chapterId,
+    Math.min(1000, Math.max(1, limit)),
+  )
+  return rows.map((r) => commentDto(r))
+}
+
+/** 某用户发表的评论，供个人主页 SSR。 */
+export function listCommentsByAuthor(authorId: string, limit = 100, offset = 0) {
+  const total = count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", authorId)
+  const rows = all<CommentRow>(
+    "SELECT * FROM comments WHERE author_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ? OFFSET ?",
+    authorId,
+    Math.min(200, Math.max(1, limit)),
+    Math.max(0, offset),
+  )
+  return { items: rows.map((r) => commentDto(r)), total }
+}
+
 /* ───────────────────────── 动态 ───────────────────────── */
 
 function postDto(row: Record<string, unknown>, viewer?: AuthUser | null) {

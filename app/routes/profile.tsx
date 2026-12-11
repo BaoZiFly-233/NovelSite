@@ -1,26 +1,26 @@
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
+import { useLoaderData } from 'react-router'
 
-import { apiGet } from '../lib/api.server'
+import { ContentProvider } from '@/lib/content-context'
+import ProfilePage from '@/pages/ProfilePage'
+
 import { publicHeaders } from '../lib/cache'
+import { loadProfile } from '../lib/data.server'
 import { excerpt, seoMeta, SITE_NAME } from '../lib/seo'
-
-export { default } from '@/pages/ProfilePage'
-
-interface UserPayload {
-  id: string
-  name: string
-  handle: string
-  role: string
-  bio: string
-  avatarUrl: string | null
-  followers: number
-  following: number
-}
 
 export async function loader({ params }: LoaderFunctionArgs) {
   const id = params.id ?? ''
-  const user = await apiGet<UserPayload>(`/api/v1/users/${encodeURIComponent(id)}`)
-  return { id, user }
+  const snapshot = await loadProfile(id)
+  return { id, user: snapshot.user, snapshot }
+}
+
+export default function ProfileRoute() {
+  const { snapshot } = useLoaderData<typeof loader>()
+  return (
+    <ContentProvider value={snapshot}>
+      <ProfilePage />
+    </ContentProvider>
+  )
 }
 
 export const meta: MetaFunction<typeof loader> = ({ data, params }) => {
@@ -34,7 +34,7 @@ export const meta: MetaFunction<typeof loader> = ({ data, params }) => {
       robots: 'noindex,follow',
     })
   }
-  const indexable = user.role === 'author' || user.role === 'editor' || user.role === 'admin'
+  const indexable = user.role === 'author' || user.role === 'editor' || false
   return seoMeta({
     title: `${user.name} · ${SITE_NAME}`,
     description: excerpt(user.bio || `${user.name} 在 ${SITE_NAME} 的主页。`, 160),

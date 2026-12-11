@@ -8,6 +8,7 @@ import { persistStorage } from '@/lib/persist-storage'
 import { SEED_BOOKS } from '@/data/books'
 import { FLAGSHIP_CHAPTERS } from '@/data/chapters'
 import { generateChapter } from '@/data/generator'
+import { useContentSnapshot } from '@/lib/content-context'
 import { countWords, todayKey, uid } from '@/lib/utils'
 import type { Book, CategoryId, Chapter, HistoryItem, PromoKind, PromoRequest, ShelfItem } from '@/types'
 import { levelOf, rewardDaily, useLevelService } from './level.service'
@@ -346,22 +347,26 @@ export const useBookService = create<BookState>()(
 /* ───────────────────────── 查询 Hooks ───────────────────────── */
 
 export function useBooks(): Book[] {
+  const snap = useContentSnapshot()
   const createdBooks = useBookService((s) => s.createdBooks)
   const createdChapters = useBookService((s) => s.createdChapters)
-  return useMemo(
-    () => [...createdBooks.map((b) => mergeBook(b, createdChapters)), ...SEED_BOOKS.map((b) => mergeBook(b, createdChapters))],
-    [createdBooks, createdChapters],
-  )
+  return useMemo(() => {
+    if (snap?.books?.length) return snap.books
+    return [...createdBooks.map((b) => mergeBook(b, createdChapters)), ...SEED_BOOKS.map((b) => mergeBook(b, createdChapters))]
+  }, [snap?.books, createdBooks, createdChapters])
 }
 
 export function useBook(id: string | undefined): Book | undefined {
+  const snap = useContentSnapshot()
   const createdBooks = useBookService((s) => s.createdBooks)
   const createdChapters = useBookService((s) => s.createdChapters)
   const voteDelta = useBookService((s) => s.voteDelta)
   const likeDelta = useBookService((s) => s.likeDelta)
   const followerDelta = useBookService((s) => s.followerDelta)
   return useMemo(() => {
-    const base = id ? findBase(id, createdBooks) : undefined
+    if (!id) return undefined
+    if (snap?.bookById?.[id]) return snap.bookById[id]
+    const base = findBase(id, createdBooks)
     if (!base) return undefined
     const merged = mergeBook(base, createdChapters)
     return {
@@ -370,15 +375,17 @@ export function useBook(id: string | undefined): Book | undefined {
       likes: merged.likes + (likeDelta[id ?? ''] ?? 0),
       followers: merged.followers + (followerDelta[id ?? ''] ?? 0),
     }
-  }, [id, createdBooks, createdChapters, voteDelta, likeDelta, followerDelta])
+  }, [id, snap?.bookById, createdBooks, createdChapters, voteDelta, likeDelta, followerDelta])
 }
 
 /** 章节列表（目录） */
 export function useChapters(bookId: string | undefined): ChapterMeta[] {
+  const snap = useContentSnapshot()
   const createdChapters = useBookService((s) => s.createdChapters)
   const createdBooks = useBookService((s) => s.createdBooks)
   return useMemo(() => {
     if (!bookId) return []
+    if (snap?.chaptersByBook?.[bookId]?.length) return snap.chaptersByBook[bookId]
     const base = findBase(bookId, createdBooks)
     if (!base) return []
     const seed = seedChapterMetas(base)
@@ -392,15 +399,17 @@ export function useChapters(bookId: string | undefined): ChapterMeta[] {
         publishedAt: c.publishedAt,
       }))
     return [...seed, ...extra]
-  }, [bookId, createdChapters, createdBooks])
+  }, [bookId, snap?.chaptersByBook, createdChapters, createdBooks])
 }
 
 /** 章节正文 */
 export function useChapter(bookId: string | undefined, chapterId: string | undefined): Chapter | undefined {
+  const snap = useContentSnapshot()
   const createdChapters = useBookService((s) => s.createdChapters)
   const createdBooks = useBookService((s) => s.createdBooks)
   return useMemo(() => {
     if (!bookId || !chapterId) return undefined
+    if (snap?.chapterById?.[chapterId]) return snap.chapterById[chapterId]
     const own = createdChapters.find((c) => c.id === chapterId)
     if (own) return own
     const base = findBase(bookId, createdBooks)
@@ -412,7 +421,7 @@ export function useChapter(bookId: string | undefined, chapterId: string | undef
     const index = Number(m[1]) - 1
     if (index < 0 || index >= base.chapters) return undefined
     return generateChapter(base, index)
-  }, [bookId, chapterId, createdChapters, createdBooks])
+  }, [bookId, chapterId, snap?.chapterById, createdChapters, createdBooks])
 }
 
 /** 今日推荐票额度 */

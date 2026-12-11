@@ -1,4 +1,5 @@
 import { Bookmark, Flame, Hash, ListPlus, MessageSquare, Plus, ThumbsUp, X } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -17,20 +18,23 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { SEED_TOPICS } from '@/data/community'
 import { PROMOS } from '@/data/promo'
-import { cn, formatCount, timeAgo } from '@/lib/utils'
+import { cn, formatCount } from '@/lib/utils'
 import { useBooks } from '@/services/book.service'
+import { useContentBooklists, useContentPosts, useContentPromos, useContentTopics, useContentUsers } from '@/lib/content-hooks'
 import { useSocialService } from '@/services/social.service'
-import { useCurrentUser, useUser, useUserService } from '@/services/user.service'
+import { useCurrentUser, useUser } from '@/services/user.service'
 import type { BookList } from '@/types'
 
 type Tab = 'feed' | 'hot' | 'topics' | 'lists'
 
 export default function CommunityPage() {
   const [params, setParams] = useSearchParams()
-  const posts = useSocialService((s) => s.posts)
-  const booklists = useSocialService((s) => s.booklists)
+  const posts = useContentPosts()
+  const booklists = useContentBooklists()
   const following = useSocialService((s) => s.following)
-  const users = useUserService((s) => s.users)
+  const users = useContentUsers()
+  const topics = useContentTopics(SEED_TOPICS)
+  const promos = useContentPromos(PROMOS)
   const me = useCurrentUser()
   const [listOpen, setListOpen] = useState(false)
 
@@ -118,7 +122,7 @@ export default function CommunityPage() {
 
           {tab === 'topics' && (
             <div className="grid gap-3 sm:grid-cols-2">
-              {SEED_TOPICS.map((t) => (
+              {topics.map((t) => (
                 <Link
                   key={t.id}
                   to={`/community?tab=feed&topic=${encodeURIComponent(t.name)}`}
@@ -159,7 +163,7 @@ export default function CommunityPage() {
           <div className="rounded-lg border border-border/70 bg-card p-4">
             <h3 className="text-base font-bold">热门话题</h3>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {SEED_TOPICS.map((t) => (
+              {topics.map((t) => (
                 <Link
                   key={t.id}
                   to={`/community?tab=feed&topic=${encodeURIComponent(t.name)}`}
@@ -183,7 +187,7 @@ export default function CommunityPage() {
             </div>
           </div>
 
-          <PromoCard promo={PROMOS[3]!} />
+          <PromoCard promo={promos[3]!} />
         </aside>
       </div>
 
@@ -240,7 +244,7 @@ function BookListCard({ list }: { list: BookList }) {
         </Link>
         <span>· {items.length} 本</span>
         <span>· {formatCount(list.saves)} 人收藏</span>
-        <span>· {timeAgo(list.createdAt)}</span>
+        <span>· <TimeAgo date={list.createdAt} /></span>
         <span className="ml-auto flex gap-1">
           {list.tags.map((t) => (
             <span key={t} className="rounded-full bg-muted px-2 py-0.5">

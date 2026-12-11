@@ -25,6 +25,7 @@ pnpm build && pnpm start  # 生产 SSR http://localhost:3000
 # 检查
 pnpm typecheck
 pnpm test:ssr
+pnpm test:browser   # 需要本机 ego lite；不下载 Chromium
 pnpm server:typecheck
 pnpm server:test
 ```
@@ -140,7 +141,7 @@ server/
 | `SESSION_DAYS` | `30` | 会话有效期 |
 | `DEMO_PASSWORD` | `demo1234` | 演示账号密码 |
 | `AUTO_SEED` | `true` | 空库自动灌数 |
-| `ALLOW_DEMO_LOGIN` | `true` | `/auth/demo` 快捷登录；生产建议 `false` |
+| `ALLOW_DEMO_LOGIN` | `false` | `/auth/demo` 快捷调试；生产保持关闭 |
 | `ALLOW_DEMO_NOTIFICATIONS` | `true` | `/notifications/simulate` |
 | `BODY_LIMIT` | `8MB` | JSON 请求体上限 |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | 限流窗口 |
@@ -280,17 +281,22 @@ curl -fsS -H "x-metrics-token: $METRICS_TOKEN" http://127.0.0.1:8787/api/metrics
 ```bash
 pnpm server:test
 pnpm test:ssr     # 构建后启动 SSR 产物，检查首页 / 书库 / 书籍 / 章节 / 社区 HTML
+
+# 真浏览器测试：需要先启动 API + dev server，并安装 ego lite
+pnpm dev
+pnpm test:browser
 ```
 
 ## 已知取舍 / 后续可扩展
 
 - 单进程 SQLite：适合中小型站点。若要水平扩展，可把 `db/client.ts` 换成 Postgres 适配层，缓存换 Redis。
+- 浏览器测试使用本机 ego lite（`EGO_LITE_PATH`），不下载 Chromium；CI 默认只跑 SSR 冒烟与后端测试。
 - 图片上传为 base64 JSON + 本地磁盘：生产可换 S3 / OSS，接口形态不变。
-- 前端上传目前用 `/auth/demo` 换取后端令牌（`ALLOW_DEMO_LOGIN=true`），接入真实登录后请改为登录返回的 token，并关闭演示登录。
+- 前端登录已接 `/auth/login`，上传使用真实会话 token；`ALLOW_DEMO_LOGIN` 仅保留给 `/auth/demo` 调试接口，默认关闭。
 - 邮件（找回密码、订阅摘要）未接 SMTP：`notification_prefs.email_digest` 已预留。
 - 站内搜索使用 SQLite `LIKE`：数据量再大时接 FTS5 或 Meilisearch。
 - 演示数据中的 B 站等级图标仍由前端加载，后端只提供经验与等级元数据。
 
 ## 前端接入
 
-前端已迁移到 React Router 7 Framework Mode + SSR，页面数据仍以 `src/services` 的 localStorage 为主；上传组件已接 `/api/v1/uploads`，SSR loader 已从 API 读取书籍 / 章节 / 用户 meta。完整字段对照与调用示例见 [API.md](./API.md)。
+前端已迁移到 React Router 7 Framework Mode + SSR。核心页面的书籍 / 章节 / 社区 / 用户数据由 loader 从后端 API 读取；书架、点赞等交互仍使用 `src/services` 的 localStorage。登录、上传、资料保存已经接真实后端。完整字段对照与调用示例见 [API.md](./API.md)。

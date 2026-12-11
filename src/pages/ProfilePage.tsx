@@ -11,19 +11,19 @@ import { PostCard } from '@/components/social/PostCard'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatCount, formatDate } from '@/lib/utils'
+import { useContentBooklists, useContentComments, useContentPosts, useContentReviews } from '@/lib/content-hooks'
 import { useBookService, useBooks } from '@/services/book.service'
 import { levelProgress } from '@/services/level.service'
-import { useSocialService } from '@/services/social.service'
 import { ROLE_LABEL, useCurrentUser, useUser } from '@/services/user.service'
 
 export default function ProfilePage() {
   const { id } = useParams()
   const user = useUser(id)
   const me = useCurrentUser()
-  const posts = useSocialService((s) => s.posts)
-  const comments = useSocialService((s) => s.comments)
-  const reviews = useSocialService((s) => s.reviews)
-  const booklists = useSocialService((s) => s.booklists)
+  const posts = useContentPosts()
+  const comments = useContentComments()
+  const reviews = useContentReviews()
+  const booklists = useContentBooklists()
   const shelf = useBookService((s) => s.shelf)
   const books = useBooks()
   const [tab, setTab] = useState('posts')

@@ -14,7 +14,9 @@ import {
   getBooklist,
   getPost,
   listBooklists,
+  listChapterComments,
   listComments,
+  listCommentsByAuthor,
   listPosts,
   listReviews,
   listTopics,
@@ -51,6 +53,17 @@ export function registerSocialRoutes(router: Router): void {
     summary: '章节各段落评论统计',
     tags: ['comments'],
   })
+
+  router.get('/api/v1/chapters/:id/comments', (ctx) => listChapterComments(param(ctx, 'id'), Number(ctx.query.get('limit') ?? 500)), {
+    summary: '章节全部评论（章评 + 段评，阅读页水合用）',
+    tags: ['comments'],
+  })
+
+  router.get('/api/v1/users/:id/comments', (ctx) => {
+    const p = page(ctx, 50)
+    const result = listCommentsByAuthor(param(ctx, 'id'), p.pageSize, p.offset)
+    paginated(ctx.res, result.items, p, result.total)
+  }, { summary: '用户发表过的评论', tags: ['comments'] })
 
   router.post('/api/v1/comments', (ctx) => {
     const input = body(ctx)

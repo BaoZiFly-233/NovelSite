@@ -10,17 +10,16 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { HOT_SEARCHES } from '@/config/site'
 import { searchBooks, useBooks } from '@/services/book.service'
-import { useSocialService } from '@/services/social.service'
+import { useContentBooklists, useContentPosts, useContentUsers } from '@/lib/content-hooks'
 import { useUIStore } from '@/services/ui.service'
-import { useUserService } from '@/services/user.service'
 
 export default function SearchPage() {
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const books = useBooks()
-  const users = useUserService((s) => s.users)
-  const posts = useSocialService((s) => s.posts)
-  const booklists = useSocialService((s) => s.booklists)
+  const users = useContentUsers()
+  const posts = useContentPosts()
+  const booklists = useContentBooklists()
   const history = useUIStore((s) => s.searchHistory)
   const addSearch = useUIStore((s) => s.addSearch)
   const clearSearch = useUIStore((s) => s.clearSearch)

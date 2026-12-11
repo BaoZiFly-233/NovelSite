@@ -1,7 +1,24 @@
+import { useLoaderData } from 'react-router'
+
+import { ContentProvider } from '@/lib/content-context'
+import RankingPage from '@/pages/RankingPage'
+
 import { publicHeaders } from '../lib/cache'
+import { loadRanking } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 
-export { default } from '@/pages/RankingPage'
+export async function loader() {
+  return { snapshot: await loadRanking() }
+}
+
+export default function RankingRoute() {
+  const { snapshot } = useLoaderData<typeof loader>()
+  return (
+    <ContentProvider value={snapshot}>
+      <RankingPage />
+    </ContentProvider>
+  )
+}
 
 export function meta() {
   return seoMeta({

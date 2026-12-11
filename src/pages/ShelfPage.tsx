@@ -1,4 +1,5 @@
 import { BookMarked, History, Library, NotebookPen, Pin, Trash2 } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -6,7 +7,7 @@ import { BookCover } from '@/components/common/BookCover'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn, formatMinutes, timeAgo } from '@/lib/utils'
+import { cn, formatMinutes } from '@/lib/utils'
 import { type ChapterMeta, useBookService, useBooks, useChapters } from '@/services/book.service'
 import { recentReading, useReaderService } from '@/services/reader.service'
 import { useUIStore } from '@/services/ui.service'
@@ -73,7 +74,7 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
           >
             <Trash2 className="size-3.5" />
           </Button>
-          <span className="ml-auto text-[10px] text-muted-foreground">{timeAgo(book.updatedAt)}更新</span>
+          <span className="ml-auto text-[10px] text-muted-foreground"><TimeAgo date={book.updatedAt} />更新</span>
         </div>
       </div>
     </div>
@@ -96,7 +97,7 @@ function HistoryRow({ item }: { item: HistoryItem }) {
         <p className="truncate text-sm font-bold">{book.title}</p>
         <p className="truncate text-xs text-muted-foreground">{item.chapterTitle}</p>
       </div>
-      <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(item.at)}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground"><TimeAgo date={item.at} /></span>
     </Link>
   )
 }
@@ -262,7 +263,7 @@ export default function ShelfPage() {
                     {book?.title ?? '作品'} · {b.chapterTitle}
                   </Link>
                   <p className="mt-1 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed text-muted-foreground">{b.excerpt}…</p>
-                  <p className="mt-1.5 text-[11px] text-muted-foreground">{timeAgo(b.createdAt)}</p>
+                  <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={b.createdAt} /></p>
                 </div>
                 <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeBookmark(b.id)}>
                   <Trash2 className="size-4" />
@@ -285,7 +286,7 @@ export default function ShelfPage() {
                   </Link>
                   <p className="mt-1.5 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed italic">「{n.text}」</p>
                   {n.thought && <p className="mt-2 text-sm leading-relaxed">{n.thought}</p>}
-                  <p className="mt-1.5 text-[11px] text-muted-foreground">{timeAgo(n.createdAt)}</p>
+                  <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={n.createdAt} /></p>
                 </div>
                 <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeNote(n.id)}>
                   <Trash2 className="size-4" />

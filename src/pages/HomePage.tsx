@@ -1,4 +1,5 @@
 import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Flame, Heart, MessageCircle, RefreshCw, Sparkles, Star, ThumbsUp, TrendingUp, Users } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
@@ -21,11 +22,11 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CATEGORIES } from '@/config/site'
 import { SEED_TOPICS } from '@/data/community'
 import { HERO_SLIDES, PROMOS } from '@/data/promo'
-import { cn, formatCount, mulberry32, shuffle, timeAgo } from '@/lib/utils'
+import { useContentComments, useContentHero, useContentPosts, useContentPromos, useContentTopics, useContentUsers } from '@/lib/content-hooks'
+import { cn, formatCount, mulberry32, shuffle } from '@/lib/utils'
 import { rankBooks, useBooks, useChapters } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
-import { useSocialService } from '@/services/social.service'
-import { useUser, useUserService } from '@/services/user.service'
+import { useUser } from '@/services/user.service'
 import type { Book, CategoryId, Promo } from '@/types'
 
 const HOT_TABS: CategoryId[] = ['玄幻', '仙侠', '科幻', '悬疑', '言情', '轻小说']
@@ -34,9 +35,11 @@ const HERO_ICONS: Record<string, typeof Sparkles> = { Sparkles, Users, Heart, Bo
 
 export default function HomePage() {
   const books = useBooks()
-  const posts = useSocialService((s) => s.posts)
-  const comments = useSocialService((s) => s.comments)
-  const users = useUserService((s) => s.users)
+  const posts = useContentPosts()
+  const comments = useContentComments()
+  const users = useContentUsers()
+  const promos = useContentPromos(PROMOS)
+  const topics = useContentTopics(SEED_TOPICS)
   const [cat, setCat] = useState<CategoryId>('玄幻')
   const [updateCat, setUpdateCat] = useState<'全部' | CategoryId>('全部')
   const [rankTab, setRankTab] = useState<'hot' | 'rise' | 'new'>('hot')
@@ -82,8 +85,8 @@ export default function HomePage() {
           <HeroCarousel />
         </div>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:col-span-4 lg:grid-cols-1">
-          <PromoCard promo={PROMOS[0]!} />
-          <PromoCard promo={PROMOS[1]!} />
+          <PromoCard promo={promos[0]!} />
+          <PromoCard promo={promos[1]!} />
         </div>
       </section>
 
@@ -254,7 +257,7 @@ export default function HomePage() {
           <div className="rounded-lg border border-border bg-card p-4">
             <h3 className="text-sm font-semibold">热门话题</h3>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {[...SEED_TOPICS]
+              {[...topics]
                 .sort((a, b) => b.heat - a.heat)
                 .map((t) => (
                   <Link key={t.id} to={`/community?tab=feed&topic=${encodeURIComponent(t.name)}`}>
@@ -274,19 +277,19 @@ export default function HomePage() {
               ))}
             </div>
           </div>
-          <PromoCard promo={PROMOS[3]!} />
+          <PromoCard promo={promos[3]!} />
         </aside>
       </section>
 
       {/* 推广位 */}
       <section className="mt-8 grid gap-3 sm:grid-cols-3">
-        {PROMOS.slice(2, 5).map((p) => (
+        {promos.slice(2, 5).map((p) => (
           <PromoCard key={p.id} promo={p} />
         ))}
       </section>
 
       <section className="mt-8">
-        <PromoBanner promo={PROMOS[5]!} />
+        <PromoBanner promo={promos[5]!} />
       </section>
     </div>
   )
@@ -294,6 +297,7 @@ export default function HomePage() {
 
 function HeroCarousel() {
   const navigate = useNavigate()
+  const hero = useContentHero(HERO_SLIDES)
   const [api, setApi] = useState<CarouselApi>()
   const [current, setCurrent] = useState(0)
 
@@ -313,7 +317,7 @@ function HeroCarousel() {
     <div className="relative">
       <Carousel setApi={setApi} opts={{ loop: true }}>
         <CarouselContent>
-          {HERO_SLIDES.map((s) => (
+          {hero.map((s) => (
             <CarouselItem key={s.id}>
               <HeroSlide promo={s} onGo={() => navigate(s.href)} />
             </CarouselItem>
@@ -322,7 +326,7 @@ function HeroCarousel() {
       </Carousel>
       <div className="absolute right-3 bottom-3 flex items-center gap-1">
         <div className="mr-1 flex gap-1">
-          {HERO_SLIDES.map((s, i) => (
+          {hero.map((s, i) => (
             <button
               key={s.id}
               onClick={() => api?.scrollTo(i)}
@@ -403,7 +407,7 @@ function HeroSlide({ promo, onGo }: { promo: Promo; onGo: () => void }) {
 /** 活动类轮播的视觉：封面拼贴 / 志愿者头像组，避免空着 */
 function HeroVisual({ promo, icon: Icon }: { promo: Promo; icon: typeof Sparkles }) {
   const books = useBooks()
-  const users = useUserService((s) => s.users)
+  const users = useContentUsers()
   if (promo.kind === 'recruit') {
     const team = ['u_e2', 'u_e3', 'u_a1', 'u_r8'].map((id) => users[id]).filter(Boolean)
     return (
@@ -442,7 +446,7 @@ function UpdateRow({ book }: { book: Book }) {
       meta={
         <span className="flex min-w-0 flex-col items-end">
           <span className="max-w-40 truncate text-[11px] text-foreground">{latest?.title ?? '暂无章节'}</span>
-          <span className="text-[10px] text-muted-foreground">{timeAgo(latest?.publishedAt ?? book.updatedAt)}</span>
+          <span className="text-[10px] text-muted-foreground"><TimeAgo date={latest?.publishedAt ?? book.updatedAt} /></span>
         </span>
       }
     />

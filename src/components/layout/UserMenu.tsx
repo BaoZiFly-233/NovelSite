@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { apiLogout } from '@/lib/api'
 import { levelProgress } from '@/services/level.service'
 import { ROLE_LABEL, useCurrentUser, useUserService } from '@/services/user.service'
 
@@ -76,9 +77,11 @@ export function UserMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => {
-            logout()
-            toast('已退出登录')
-            navigate('/')
+            void apiLogout().finally(() => {
+              logout()
+              toast('已退出登录')
+              navigate('/')
+            })
           }}
         >
           <LogOut className="size-4" />

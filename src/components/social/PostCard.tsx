@@ -1,4 +1,5 @@
 import { MessageCircle, MoreHorizontal, Quote, Repeat2, Star, ThumbsUp, Trash2 } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -7,7 +8,7 @@ import { LevelBadge } from '@/components/common/LevelBadge'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { cn, formatCount, timeAgo } from '@/lib/utils'
+import { cn, formatCount } from '@/lib/utils'
 import { useBook } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { useSocialService, useThread } from '@/services/social.service'
@@ -73,7 +74,7 @@ export function PostCard({ post }: { post: Post }) {
             {author && author.role !== 'reader' && (
               <span className="rounded bg-primary/10 px-1 py-px text-[10px] leading-none text-primary">{ROLE_LABEL[author.role]}</span>
             )}
-            <span className="text-[11px] text-muted-foreground">· {timeAgo(post.createdAt)}</span>
+            <span className="text-[11px] text-muted-foreground">· <TimeAgo date={post.createdAt} /></span>
           </div>
           <p className="mt-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap">{renderContent(post.content, users)}</p>
 

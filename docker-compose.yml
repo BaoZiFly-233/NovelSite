@@ -20,7 +20,7 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-change-me-please}
       SESSION_DAYS: ${SESSION_DAYS:-30}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
-      ALLOW_DEMO_LOGIN: ${ALLOW_DEMO_LOGIN:-true}
+      ALLOW_DEMO_LOGIN: ${ALLOW_DEMO_LOGIN:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ml-data:/app/server/data

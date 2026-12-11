@@ -11,6 +11,7 @@ import { AUTHOR_REPLIES, seedChapterComments } from '@/data/comments'
 import { SEED_BOOKLISTS, SEED_POSTS, SEED_REVIEWS } from '@/data/community'
 import { hoursAgo } from '@/config/site'
 import { navigateTo } from '@/lib/navigate'
+import { useContentSnapshot } from '@/lib/content-context'
 import { pick, uid } from '@/lib/utils'
 import type { BookList, Chapter, Comment, CommentTargetType, Post, Review } from '@/types'
 import { useBookService } from './book.service'
@@ -554,13 +555,16 @@ export function paraStats(comments: Comment[], chapterId: string): Record<number
 }
 
 export function useThread(targetType: CommentTargetType, targetId: string, sort: 'hot' | 'new' = 'hot'): CommentNode[] {
+  const snap = useContentSnapshot()
   const comments = useSocialService((s) => s.comments)
-  return useMemo(() => buildThread(comments, targetType, targetId, sort), [comments, targetType, targetId, sort])
+  const list = snap?.comments ?? comments
+  return useMemo(() => buildThread(list, targetType, targetId, sort), [list, targetType, targetId, sort])
 }
 
 export function useParaStats(chapterId: string): Record<number, ParaStat> {
+  const snap = useContentSnapshot()
   const comments = useSocialService((s) => s.comments)
-  return useMemo(() => paraStats(comments, chapterId), [comments, chapterId])
+  return useMemo(() => snap?.paraStats ?? paraStats(comments, chapterId), [snap?.paraStats, comments, chapterId])
 }
 
 export function useIsFollowing(userId: string | undefined): boolean {
@@ -570,13 +574,14 @@ export function useIsFollowing(userId: string | undefined): boolean {
 
 /** 某本书的热门段评（书页「段评精选」用） */
 export function useHotParaComments(bookId: string, limit = 8): Comment[] {
+  const snap = useContentSnapshot()
+  const hotPara = snap?.hotPara
   const comments = useSocialService((s) => s.comments)
-  return useMemo(
-    () =>
-      comments
-        .filter((c) => c.targetType === 'paragraph' && c.bookId === bookId && !c.replyToId)
-        .sort((a, b) => b.likes - a.likes)
-        .slice(0, limit),
-    [comments, bookId, limit],
-  )
+  return useMemo(() => {
+    if (hotPara?.length) return hotPara.slice(0, limit)
+    return [...comments]
+      .filter((c) => c.targetType === 'paragraph' && c.bookId === bookId && !c.replyToId)
+      .sort((a, b) => b.likes - a.likes)
+      .slice(0, limit)
+  }, [hotPara, comments, bookId, limit])
 }

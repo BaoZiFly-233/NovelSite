@@ -2,7 +2,7 @@
 
 一个非盈利民间团体的小说站。没有广告、没有付费章节；推广位只用于站内作品、活动与共建招募。
 
-前端已迁移到 **React Router 7 Framework Mode + SSR**，保留原有 React 组件、Tailwind v4、shadcn/Radix 与 motion。页面数据目前仍以 `localStorage` / `src/services` 为主，服务端会先渲染演示内容与 SEO 元数据，客户端再水合本地状态。独立后端（Node 24 原生 TypeScript + SQLite）提供认证、书库、章节、段评、动态、书评、书单、等级、通知、创作中心、推广位、审核后台、SSE 实时通知等能力；接入方式见 [`server/API.md`](server/API.md)。
+前端已迁移到 **React Router 7 Framework Mode + SSR**，保留原有 React 组件、Tailwind v4、shadcn/Radix 与 motion。核心页面的书籍 / 章节 / 社区 / 用户数据由 loader 从后端 API 读取；登录、头像/封面上传、资料保存已接真实后端，书架与点赞等交互仍使用 `localStorage`。独立后端（Node 24 原生 TypeScript + SQLite）提供认证、书库、章节、段评、动态、书评、书单、等级、通知、创作中心、推广位、审核后台、SSE 实时通知等能力；接入方式见 [`server/API.md`](server/API.md)。
 
 ## 启动
 
@@ -13,6 +13,7 @@ pnpm typecheck  # 生成路由类型 + tsc
 pnpm build      # SSR 生产构建
 pnpm start      # 本地运行 SSR 产物 http://localhost:3000
 pnpm test:ssr   # SSR 冒烟测试
+pnpm test:browser # 真浏览器测试（本机 ego lite）
 ```
 
 需要 Node 24（`node:sqlite` 与原生 TypeScript 运行）。
@@ -31,6 +32,7 @@ pnpm server:test       # 17 组端到端集成测试
 - 后端目录、部署、备份与安全说明：[`server/README.md`](server/README.md)
 - 前端接入对照与示例：[`server/API.md`](server/API.md)
 - SEO：SSR 页面 + 每页 meta/canonical/JSON-LD；后端仍提供 `/sitemap.xml`、`/robots.txt`、`/rss.xml`、`/feed.json`、动态 OG 图。Nginx 示例见 [`deploy/nginx.conf.example`](deploy/nginx.conf.example)
+- 浏览器测试：`pnpm test:browser`，默认使用 `C:/Program Files/Citro Labs/ego lite/Application/ego.exe`，可用 `EGO_LITE_PATH` 覆盖；不下载 Chromium
 
 ## 做了什么
 

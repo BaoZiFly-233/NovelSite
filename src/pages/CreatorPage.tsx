@@ -1,4 +1,5 @@
 import { BarChart3, BookPlus, Eye, FileText, Heart, Megaphone, PenLine, Save, Send, Ticket } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -13,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { CATEGORIES } from '@/config/site'
-import { cn, countWords, formatCount, hashString, timeAgo } from '@/lib/utils'
+import { cn, countWords, formatCount, hashString } from '@/lib/utils'
 import { useBook, useBookService, useBooks } from '@/services/book.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
@@ -106,7 +107,7 @@ export default function CreatorPage() {
                       <span>{b.chapters} 章</span>
                       <span>{formatCount(b.views)} 阅读</span>
                       <span>{formatCount(b.votes)} 票</span>
-                      <span>更新于 {timeAgo(b.updatedAt)}</span>
+                      <span>更新于 <TimeAgo date={b.updatedAt} /></span>
                     </div>
                     <div className="mt-3 flex gap-2">
                       <Button
@@ -230,7 +231,7 @@ function ChapterEditor({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
             {words} 字 · {paragraphs} 段
-            {savedAt && <span className="ml-2">草稿已保存 {timeAgo(savedAt)}</span>}
+            {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
           </p>
           <div className="flex gap-2">
             <Button

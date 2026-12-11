@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 /**
  * 朗读（Web Speech API）。浏览器原生能力，不需要后端。
@@ -7,7 +7,11 @@ import { useCallback, useEffect, useState } from 'react'
 export function useTts(paragraphs: string[], rate: number) {
   const [speaking, setSpeaking] = useState(false)
   const [startIndex, setStartIndex] = useState(0)
-  const supported = typeof window !== 'undefined' && 'speechSynthesis' in window
+  const supported = useSyncExternalStore(
+    () => () => {},
+    () => typeof window !== 'undefined' && 'speechSynthesis' in window,
+    () => false,
+  )
 
   const stop = useCallback(() => {
     if (!supported) return

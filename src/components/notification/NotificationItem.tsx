@@ -1,9 +1,10 @@
 import { AtSign, Award, Bell, BookOpen, Heart, Megaphone, MessageCircle, Trash2, UserPlus } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useNavigate } from 'react-router-dom'
 
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
-import { cn, timeAgo } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { NOTIFICATION_META } from '@/services/notification.service'
 import { useUser } from '@/services/user.service'
 import type { Notification, NotificationType } from '@/types'
@@ -61,7 +62,7 @@ export function NotificationItem({ n, onRead, onRemove, compact = false }: Notif
         <div className="flex items-center gap-1.5">
           <Icon className={cn('size-3.5 shrink-0', meta.tone)} />
           <span className={cn('text-[11px]', meta.tone)}>{meta.label}</span>
-          <span className="text-[11px] text-muted-foreground">· {timeAgo(n.createdAt)}</span>
+          <span className="text-[11px] text-muted-foreground">· <TimeAgo date={n.createdAt} /></span>
         </div>
         <p className={cn('mt-0.5 text-sm leading-snug', !n.read ? 'font-medium' : 'text-foreground/80')}>{n.title}</p>
         <p className={cn('mt-0.5 text-xs leading-relaxed text-muted-foreground', compact && 'line-clamp-1')}>{n.content}</p>

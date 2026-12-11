@@ -1,7 +1,24 @@
+import { useLoaderData } from 'react-router'
+
+import { ContentProvider } from '@/lib/content-context'
+import BrowsePage from '@/pages/BrowsePage'
+
 import { publicHeaders } from '../lib/cache'
+import { loadBrowse } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 
-export { default } from '@/pages/BrowsePage'
+export async function loader() {
+  return { snapshot: await loadBrowse() }
+}
+
+export default function BrowseRoute() {
+  const { snapshot } = useLoaderData<typeof loader>()
+  return (
+    <ContentProvider value={snapshot}>
+      <BrowsePage />
+    </ContentProvider>
+  )
+}
 
 export function meta() {
   return seoMeta({

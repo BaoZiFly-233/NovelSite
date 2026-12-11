@@ -5,6 +5,7 @@ import { ViewTransitions } from '@/components/layout/ViewTransitions'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SITE } from '@/config/site'
+import { apiMe, getApiToken } from '@/lib/api'
 import { resolveDark, useUIStore } from '@/services/ui.service'
 import { useBookService } from '@/services/book.service'
 import { useLevelService } from '@/services/level.service'
@@ -18,6 +19,7 @@ import '../src/index.css'
 /** 客户端首帧后再从 localStorage 水合，避免 SSR 与本地数据不一致。 */
 function HydrateStores() {
   useEffect(() => {
+    document.documentElement.dataset.hydrated = 'true'
     void useBookService.persist.rehydrate()
     void useLevelService.persist.rehydrate()
     void useNotificationService.persist.rehydrate()
@@ -25,6 +27,13 @@ function HydrateStores() {
     void useSocialService.persist.rehydrate()
     void useUIStore.persist.rehydrate()
     void useUserService.persist.rehydrate()
+    if (getApiToken()) {
+      void apiMe()
+        .then((user) => {
+          if (user) useUserService.getState().upsertApiUser(user)
+        })
+        .catch(() => {})
+    }
   }, [])
   return null
 }

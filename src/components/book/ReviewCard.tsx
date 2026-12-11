@@ -1,4 +1,5 @@
 import { MessageCircle, Star, ThumbsUp, Trash2 } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -6,7 +7,7 @@ import { BookCover } from '@/components/common/BookCover'
 import { LevelBadge } from '@/components/common/LevelBadge'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
-import { cn, timeAgo } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { useBook } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { useSocialService, useThread } from '@/services/social.service'
@@ -54,7 +55,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
           </div>
           <div className="mt-0.5 flex items-center gap-2">
             <Stars value={review.rating} />
-            <span className="text-[11px] text-muted-foreground">{timeAgo(review.createdAt)}</span>
+            <span className="text-[11px] text-muted-foreground"><TimeAgo date={review.createdAt} /></span>
           </div>
         </div>
       </header>

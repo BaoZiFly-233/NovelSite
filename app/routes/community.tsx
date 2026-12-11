@@ -1,7 +1,24 @@
+import { useLoaderData } from 'react-router'
+
+import { ContentProvider } from '@/lib/content-context'
+import CommunityPage from '@/pages/CommunityPage'
+
 import { publicHeaders } from '../lib/cache'
+import { loadCommunity } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 
-export { default } from '@/pages/CommunityPage'
+export async function loader() {
+  return { snapshot: await loadCommunity() }
+}
+
+export default function CommunityRoute() {
+  const { snapshot } = useLoaderData<typeof loader>()
+  return (
+    <ContentProvider value={snapshot}>
+      <CommunityPage />
+    </ContentProvider>
+  )
+}
 
 export function meta() {
   return seoMeta({

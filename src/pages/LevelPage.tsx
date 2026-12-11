@@ -1,4 +1,5 @@
 import { ArrowRight, Award, CalendarCheck, Check, Flame, Sparkles, Zap } from 'lucide-react'
+import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -7,7 +8,7 @@ import { LevelBadge } from '@/components/common/LevelBadge'
 import { NumberTicker } from '@/components/magicui/NumberTicker'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn, timeAgo, todayKey } from '@/lib/utils'
+import { cn, todayKey } from '@/lib/utils'
 import { DAILY_TASKS, GROWTH_TASKS, LEVELS, type LevelTask, levelProgress, taskStatus, useLevelService } from '@/services/level.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
@@ -222,7 +223,7 @@ export default function LevelPage() {
                 <div key={l.id} className="flex items-center justify-between text-xs">
                   <span className="truncate text-muted-foreground">
                     {l.reason}
-                    <span className="ml-1.5 text-[10px] opacity-70">{timeAgo(l.at)}</span>
+                    <span className="ml-1.5 text-[10px] opacity-70"><TimeAgo date={l.at} /></span>
                   </span>
                   <span className="shrink-0 font-medium text-primary tabular-nums">+{l.amount}</span>
                 </div>
