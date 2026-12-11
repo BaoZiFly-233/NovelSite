@@ -8,6 +8,7 @@ import { AnnouncementBar } from './AnnouncementBar'
 import { AuthDialog } from './AuthDialog'
 import { Footer } from './Footer'
 import { MobileTabBar, Navbar } from './Navbar'
+import { PageTransition } from './PageTransition'
 import { SearchCommand } from './SearchCommand'
 
 /** 演示：模拟站内实时互动通知 */
@@ -83,7 +84,7 @@ export function AppShell() {
       <Navbar />
       <main className="flex-1 pb-16 md:pb-0">
         <Suspense fallback={<PageFallback />}>
-          <Outlet />
+          <PageTransition />
         </Suspense>
       </main>
       <Footer />
