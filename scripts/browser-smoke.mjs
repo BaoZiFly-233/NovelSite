@@ -53,6 +53,7 @@ try {
   })
 
   await page.goto(BASE, { waitUntil: 'networkidle' })
+  await page.waitForFunction(() => document.documentElement.dataset.hydrated === 'true', { timeout: 15000 })
   console.log('✓ 首页加载', await page.title())
 
   // 1. 退出本地演示账号，走真实登录

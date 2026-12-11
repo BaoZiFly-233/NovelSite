@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { formatDate, timeAgo } from '@/lib/utils'
+import { timeAgo } from '@/lib/utils'
 
 /**
  * 相对时间。
@@ -8,7 +8,8 @@ import { formatDate, timeAgo } from '@/lib/utils'
  * 因 Date.now() 跨分钟产生 hydration mismatch。
  */
 export function TimeAgo({ date, className }: { date?: string; className?: string }) {
-  const [label, setLabel] = useState(() => (date ? formatDate(date) : ''))
+  // 首帧用 ISO 里的日期，避免服务端/客户端跨午夜时绝对日期也不一致
+  const [label, setLabel] = useState(() => (date ? date.slice(0, 10) : ''))
 
   useEffect(() => {
     if (!date) return
