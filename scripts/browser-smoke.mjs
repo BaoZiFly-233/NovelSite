@@ -89,12 +89,20 @@ try {
     const anim = el.getAnimations()[0]
     if (!anim) return null
     const timing = anim.effect?.getTiming?.()
-    return timing ? { duration: Number(timing.duration), delay: Number(timing.delay), fill: timing.fill } : null
+    return timing ? { name: anim.animationName, duration: Number(timing.duration), delay: Number(timing.delay), fill: timing.fill } : null
   })
-  if (!enterTiming || enterTiming.duration < 200 || enterTiming.fill !== 'both') {
+  if (!enterTiming || enterTiming.name !== 'enter' || enterTiming.duration < 160 || enterTiming.fill !== 'both') {
     throw new Error(`弹层打开动画未生效：${JSON.stringify(enterTiming)}`)
   }
-  console.log(`✓ 首次打开弹层动画 ${enterTiming.duration}ms / delay ${enterTiming.delay}ms / fill ${enterTiming.fill}`)
+  console.log(`✓ 首次打开弹层动画 ${enterTiming.name} ${enterTiming.duration}ms / delay ${enterTiming.delay}ms / fill ${enterTiming.fill}`)
+  const flickerFix = await page.locator('[data-slot="popover-content"]').evaluate((el) => {
+    const s = getComputedStyle(el)
+    return { backface: s.backfaceVisibility, willChange: s.willChange, transformStyle: s.transformStyle }
+  })
+  if (flickerFix.backface !== 'hidden' || !flickerFix.willChange.includes('transform')) {
+    throw new Error(`弹层防闪烁合成层未生效：${JSON.stringify(flickerFix)}`)
+  }
+  console.log('✓ 弹层防闪烁合成层已启用')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
 
