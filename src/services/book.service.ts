@@ -3,6 +3,8 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 import { SEED_BOOKS } from '@/data/books'
 import { FLAGSHIP_CHAPTERS } from '@/data/chapters'
 import { generateChapter } from '@/data/generator'
@@ -41,6 +43,7 @@ export interface CreateBookInput {
   /** 封面色相 0-360 */
   hue: number
   tagline?: string
+  coverUrl?: string
 }
 
 export interface PublishChapterInput {
@@ -268,6 +271,7 @@ export const useBookService = create<BookState>()(
           hot: 60,
           trend: 99,
           tagline: input.tagline?.trim() || undefined,
+          coverUrl: input.coverUrl?.trim() || undefined,
         }
         set((s) => ({ createdBooks: [book, ...s.createdBooks] }))
         useLevelService.getState().completeGrowth('author')
@@ -335,7 +339,7 @@ export const useBookService = create<BookState>()(
           promoRequests: [],
         }),
     }),
-    { name: 'zhiyuan-books' },
+    { name: 'zhiyuan-books', storage: persistStorage, skipHydration: true },
   ),
 )
 

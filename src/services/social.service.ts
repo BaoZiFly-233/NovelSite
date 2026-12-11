@@ -3,6 +3,8 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 import { SEED_BOOKS } from '@/data/books'
 import { FLAGSHIP_CHAPTERS } from '@/data/chapters'
 import { AUTHOR_REPLIES, seedChapterComments } from '@/data/comments'
@@ -501,7 +503,7 @@ export const useSocialService = create<SocialState>()(
           seededChapters: FLAGSHIP_CHAPTERS.map((c) => c.id),
         }),
     }),
-    { name: 'zhiyuan-social' },
+    { name: 'zhiyuan-social', storage: persistStorage, skipHydration: true },
   ),
 )
 

@@ -1,11 +1,14 @@
 node_modules
 dist
-dist-ssr
+build
+.react-router
 .git
 .github
 .vscode
 .idea
 *.log
+.env
+.env.*
 server/data
 server/test
 README.md

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { BookCover } from '@/components/common/BookCover'
+import { ImageUpload } from '@/components/common/ImageUpload'
 import { PromoApplyForm } from '@/components/promo/PromoApplyForm'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -341,6 +342,7 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
   const [tags, setTags] = useState('')
   const [synopsis, setSynopsis] = useState('')
   const [tagline, setTagline] = useState('')
+  const [coverUrl, setCoverUrl] = useState('')
   const [hue, setHue] = useState(218)
 
   const submit = () => {
@@ -352,11 +354,13 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
       synopsis: synopsis || '作者还没有写简介。',
       tagline,
       hue,
+      coverUrl,
     })
     setTitle('')
     setTags('')
     setSynopsis('')
     setTagline('')
+    setCoverUrl('')
     onOpenChange(false)
     onCreated(book.id)
   }
@@ -366,12 +370,13 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[640px]">
         <DialogHeader>
           <DialogTitle className="">创建新作品</DialogTitle>
-          <DialogDescription>创建后可立即发布章节，封面由色相与标题排印自动生成</DialogDescription>
+          <DialogDescription>创建后可立即发布章节。上传封面，或留空由色相与标题排印自动生成</DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-5 sm:grid-cols-[160px_1fr]">
           <div className="mx-auto sm:mx-0">
-            <BookCover book={{ id: 'preview', title: title || '书名', author: me?.name ?? '', hue }} size="lg" className="w-[150px]" />
+            <BookCover book={{ id: 'preview', title: title || '书名', author: me?.name ?? '', hue, coverUrl }} size="lg" className="w-[150px]" />
+            <ImageUpload value={coverUrl} onChange={setCoverUrl} label="封面（可选）" className="mt-3" />
           </div>
           <div className="space-y-3">
             <div className="space-y-1.5">

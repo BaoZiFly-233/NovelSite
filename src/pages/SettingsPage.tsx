@@ -2,6 +2,7 @@ import { Bell, BookOpen, Database, Monitor, Moon, Palette, Sun, User } from 'luc
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+import { ImageUpload } from '@/components/common/ImageUpload'
 import { NotificationPrefsPanel } from '@/components/notification/NotificationPrefsPanel'
 import {
   AlertDialog,
@@ -47,10 +48,16 @@ export default function SettingsPage() {
   const [name, setName] = useState(me?.name ?? '')
   const [bio, setBio] = useState(me?.bio ?? '')
   const [location, setLocation] = useState(me?.location ?? '')
+  const [avatarUrl, setAvatarUrl] = useState(me?.avatarUrl ?? '')
 
   const saveProfile = () => {
     if (!me) return
-    useUserService.getState().updateProfile({ name: name.trim() || me.name, bio: bio.trim(), location: location.trim() })
+    useUserService.getState().updateProfile({
+      name: name.trim() || me.name,
+      bio: bio.trim(),
+      location: location.trim(),
+      avatarUrl: avatarUrl || undefined,
+    })
     useLevelService.getState().completeGrowth('profile')
     toast.success('资料已保存')
   }
@@ -99,6 +106,7 @@ export default function SettingsPage() {
         <TabsContent value="profile" className="mt-5">
           {me ? (
             <div className="max-w-lg space-y-4 rounded-lg border border-border/70 bg-card p-5">
+              <ImageUpload value={avatarUrl} onChange={setAvatarUrl} shape="avatar" label="头像" hint="不上传时使用程序化头像" />
               <div className="space-y-1.5">
                 <Label htmlFor="s-name">昵称</Label>
                 <Input id="s-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={16} />

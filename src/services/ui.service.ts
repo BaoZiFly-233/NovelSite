@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 export type ThemeMode = 'light' | 'dark' | 'system'
 
 /**
@@ -83,6 +85,8 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'zhiyuan-ui',
+      storage: persistStorage,
+      skipHydration: true,
       partialize: (s) => ({ theme: s.theme, colorTheme: s.colorTheme, searchHistory: s.searchHistory }),
     },
   ),

@@ -2,18 +2,20 @@
 
 一个非盈利民间团体的小说站。没有广告、没有付费章节；推广位只用于站内作品、活动与共建招募。
 
-前端是 React + TypeScript + Vite，目前仍使用 `localStorage` / `src/services`，页面未做改动。仓库同时提供了独立后端（Node 24 原生 TypeScript + SQLite），包含认证、书库、章节、段评、动态、书评、书单、等级、通知、创作中心、推广位、审核后台、SSE 实时通知等能力；接入方式见 [`server/API.md`](server/API.md)。
+前端已迁移到 **React Router 7 Framework Mode + SSR**，保留原有 React 组件、Tailwind v4、shadcn/Radix 与 motion。页面数据目前仍以 `localStorage` / `src/services` 为主，服务端会先渲染演示内容与 SEO 元数据，客户端再水合本地状态。独立后端（Node 24 原生 TypeScript + SQLite）提供认证、书库、章节、段评、动态、书评、书单、等级、通知、创作中心、推广位、审核后台、SSE 实时通知等能力；接入方式见 [`server/API.md`](server/API.md)。
 
 ## 启动
 
 ```bash
 pnpm install
-pnpm dev        # http://localhost:5173
-pnpm build      # 类型检查 + 生产构建到 dist/
-pnpm preview    # 预览生产构建
+pnpm dev        # SSR 开发服务器 http://localhost:5173
+pnpm typecheck  # 生成路由类型 + tsc
+pnpm build      # SSR 生产构建
+pnpm start      # 本地运行 SSR 产物 http://localhost:3000
+pnpm test:ssr   # SSR 冒烟测试
 ```
 
-需要 Node 20+（当前环境 Node 24 / pnpm 12）。
+需要 Node 24（`node:sqlite` 与原生 TypeScript 运行）。
 
 ## 启动后端
 
@@ -28,7 +30,7 @@ pnpm server:test       # 17 组端到端集成测试
 - 演示账号：`banzhan` / `demo1234`；管理员 `admin` / `demo1234`
 - 后端目录、部署、备份与安全说明：[`server/README.md`](server/README.md)
 - 前端接入对照与示例：[`server/API.md`](server/API.md)
-- SEO：`/sitemap.xml`、`/robots.txt`、`/rss.xml`、`/seo/render`（爬虫完整 HTML），Nginx 示例见 [`deploy/nginx.conf.example`](deploy/nginx.conf.example)
+- SEO：SSR 页面 + 每页 meta/canonical/JSON-LD；后端仍提供 `/sitemap.xml`、`/robots.txt`、`/rss.xml`、`/feed.json`、动态 OG 图。Nginx 示例见 [`deploy/nginx.conf.example`](deploy/nginx.conf.example)
 
 ## 做了什么
 
@@ -70,6 +72,7 @@ pnpm server:test       # 17 组端到端集成测试
 ## 目录
 
 ```
+app/              React Router 7 路由、root、SSR loader / meta
 src/
 ├─ components/
 │  ├─ ui/          shadcn 组件（button、dialog、item、kbd…）

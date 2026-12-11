@@ -2,6 +2,8 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 import { hoursAgo } from '@/config/site'
 import { navigateTo } from '@/lib/navigate'
 import { pick, uid } from '@/lib/utils'
@@ -294,7 +296,7 @@ export const useNotificationService = create<NotificationState>()(
 
       reset: () => set({ items: SEED_NOTIFICATIONS, prefs: DEFAULT_PREFS, ping: 0 }),
     }),
-    { name: 'zhiyuan-notifications' },
+    { name: 'zhiyuan-notifications', storage: persistStorage, skipHydration: true },
   ),
 )
 

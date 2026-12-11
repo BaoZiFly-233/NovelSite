@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 import { todayKey, uid } from '@/lib/utils'
 import type { Bookmark, Danmaku, Note, ReaderFont, ReaderSettings, ReaderTheme, ReadProgress } from '@/types'
 
@@ -185,6 +187,8 @@ export const useReaderService = create<ReaderState>()(
     }),
     {
       name: 'zhiyuan-reader',
+      storage: persistStorage,
+      skipHydration: true,
       partialize: (s) => ({
         settings: s.settings,
         progress: s.progress,

@@ -108,7 +108,7 @@ export default function BookDetailPage() {
       <section className="relative overflow-hidden rounded-lg border border-border/70 bg-card p-5 sm:p-8">
         <div className="flex flex-col gap-6 sm:flex-row">
           <div className="mx-auto sm:mx-0">
-            <BookCover book={book} size="xl" className="w-[160px] sm:w-[200px]" />
+            <BookCover book={book} size="xl" className="w-[160px] sm:w-[200px]" shared />
           </div>
 
           <div className="min-w-0 flex-1">

@@ -12,7 +12,7 @@ export const config = {
   /** 上传文件目录 */
   uploadDir: process.env.UPLOAD_DIR ?? path.join(serverDir, 'data', 'uploads'),
   /** 允许的前端来源，逗号分隔；* 表示全部允许 */
-  corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
+  corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),

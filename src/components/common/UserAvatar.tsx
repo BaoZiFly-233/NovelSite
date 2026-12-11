@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { cn } from '@/lib/utils'
@@ -17,9 +17,8 @@ interface UserAvatarProps {
 export function UserAvatar({ user, size = 'md', className, link = false }: UserAvatarProps) {
   const px = SIZES[size]
   const hue = user?.hue ?? 30
-  const [imageFailed, setImageFailed] = useState(false)
-
-  useEffect(() => setImageFailed(false), [user?.avatarUrl])
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const imageFailed = !!user?.avatarUrl && failedUrl === user.avatarUrl
 
   if (user?.avatarUrl && !imageFailed) {
     const image = (
@@ -31,7 +30,7 @@ export function UserAvatar({ user, size = 'md', className, link = false }: UserA
         loading="lazy"
         decoding="async"
         draggable={false}
-        onError={() => setImageFailed(true)}
+        onError={() => setFailedUrl(user.avatarUrl ?? null)}
         style={{ width: px, height: px }}
         className={cn(
           'shrink-0 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15',

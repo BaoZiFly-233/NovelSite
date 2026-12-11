@@ -3,6 +3,8 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 import { todayKey, uid, yesterdayKey } from '@/lib/utils'
 import { useNotificationService } from './notification.service'
 
@@ -320,7 +322,7 @@ export const useLevelService = create<LevelState>()(
           logs: [],
         }),
     }),
-    { name: 'zhiyuan-level' },
+    { name: 'zhiyuan-level', storage: persistStorage, skipHydration: true },
   ),
 )
 

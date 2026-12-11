@@ -1,22 +1,25 @@
 import { motion, useReducedMotion } from 'motion/react'
+import { useSyncExternalStore } from 'react'
 import { useLocation, useOutlet } from 'react-router-dom'
 
 /**
- * 路由级转场。
+ * 转场兜底。
  *
- * 只对 pathname 变化生效：筛选参数、锚点、阅读页翻章不触发。
- * 采用「入场」动画而不是同时保留旧页面，避免旧路由组件在退出阶段
- * 读到新的 router context 而闪一下新内容。淡入 + 轻微上移足够轻。
- *
- * 后续如果要「封面放大衔接到详情页」的共享元素转场，建议用
- * View Transitions API + view-transition-name，而不是在这里做双页叠加。
+ * 现代浏览器由 ViewTransitions（document.startViewTransition）处理，
+ * 这里只在不支持 View Transitions 的浏览器上启用 motion 入场动画。
+ * 首帧统一渲染 fragment，避免 SSR / hydration 结构不一致。
  */
 export function PageTransition() {
   const location = useLocation()
   const outlet = useOutlet()
   const reduceMotion = useReducedMotion()
+  const needsFallback = useSyncExternalStore(
+    () => () => {},
+    () => typeof document === 'undefined' || typeof document.startViewTransition !== 'function',
+    () => false,
+  )
 
-  if (reduceMotion) return <>{outlet}</>
+  if (!needsFallback || reduceMotion) return <>{outlet}</>
 
   return (
     <motion.div

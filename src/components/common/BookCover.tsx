@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { cn } from '@/lib/utils'
@@ -17,21 +17,22 @@ interface BookCoverProps {
   showAuthor?: boolean
   /** 宽度自适应父容器（网格卡片用） */
   fluid?: boolean
+  /** 是否作为共享元素（书籍详情页封面） */
+  shared?: boolean
 }
 
 /**
  * 极简封面：色相底色 + 标题排印 + 首字水印。
  * 没有图片资源也能得到一套风格统一的封面；颜色跟随每本书的 hue。
  */
-export function BookCover({ book, size = 'md', className, link = false, showAuthor = true, fluid = false }: BookCoverProps) {
+export function BookCover({ book, size = 'md', className, link = false, showAuthor = true, fluid = false, shared = false }: BookCoverProps) {
   const width = WIDTH[size]
   const len = book.title.length
   const ratio = len <= 4 ? 13 : len <= 6 ? 11 : 9
   const fontSize = fluid ? `${ratio}cqw` : Math.round(width * (ratio / 100) * 10) / 10
   const h = book.hue
-  const [imageFailed, setImageFailed] = useState(false)
-
-  useEffect(() => setImageFailed(false), [book.coverUrl])
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const imageFailed = !!book.coverUrl && failedUrl === book.coverUrl
 
   if (book.coverUrl && !imageFailed) {
     const img = (
@@ -43,8 +44,9 @@ export function BookCover({ book, size = 'md', className, link = false, showAuth
         loading="lazy"
         decoding="async"
         draggable={false}
-        onError={() => setImageFailed(true)}
-        style={{ width: fluid ? '100%' : width }}
+        onError={() => setFailedUrl(book.coverUrl ?? null)}
+        data-book-id={book.id}
+        style={{ width: fluid ? '100%' : width, viewTransitionName: shared ? 'book-cover' : undefined }}
         className={cn(
           'aspect-[2/3] shrink-0 rounded-md border border-black/6 object-cover dark:border-white/8',
           'transition-transform duration-200',
@@ -63,10 +65,12 @@ export function BookCover({ book, size = 'md', className, link = false, showAuth
 
   const cover = (
     <div
+      data-book-id={book.id}
       style={
         {
           width: fluid ? '100%' : width,
           containerType: fluid ? 'inline-size' : undefined,
+          viewTransitionName: shared ? 'book-cover' : undefined,
           '--cover-h': h,
         } as React.CSSProperties
       }

@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import { persistStorage } from '@/lib/persist-storage'
+
 import { SEED_USERS } from '@/data/users'
 import { uid } from '@/lib/utils'
 import type { User } from '@/types'
@@ -97,7 +99,7 @@ export const useUserService = create<UserState>()(
 
       reset: () => set({ users: seedMap(), currentUserId: 'u_me' }),
     }),
-    { name: 'zhiyuan-users' },
+    { name: 'zhiyuan-users', storage: persistStorage, skipHydration: true },
   ),
 )
 

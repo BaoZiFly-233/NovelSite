@@ -1,5 +1,5 @@
 import { Copy, Share2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import QRCode from 'qrcode'
 import { toast } from 'sonner'
 
@@ -23,14 +23,19 @@ interface ShareDialogProps {
 /** 站内推广：生成带二维码的分享卡片 + 复制链接 + 分享到社区 */
 export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
   const [qr, setQr] = useState('')
-  const link = `${window.location.origin}/book/${book.id}`
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => '',
+  )
+  const link = `${origin}/book/${book.id}`
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !origin) return
     QRCode.toDataURL(link, { width: 168, margin: 1, color: { dark: '#18181b', light: '#ffffff' } })
       .then(setQr)
       .catch(() => setQr(''))
-  }, [open, link])
+  }, [open, link, origin])
 
   const copy = async () => {
     await copyText(link)

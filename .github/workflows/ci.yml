@@ -8,7 +8,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -23,11 +23,17 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: 前端 / SSR 类型检查
+        run: pnpm typecheck
+
       - name: 后端类型检查
         run: pnpm server:typecheck
 
+      - name: 前端 SSR 构建
+        run: pnpm build
+
+      - name: SSR 冒烟测试
+        run: pnpm test:ssr
+
       - name: 后端集成测试
         run: pnpm server:test
-
-      - name: 前端生产构建
-        run: pnpm build

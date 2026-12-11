@@ -12,17 +12,19 @@
 ## 快速开始
 
 ```bash
-# 安装前端依赖（仅类型检查/构建需要；后端运行本身不需要）
 pnpm install
+pnpm server:seed     # 灌入演示数据（约 13 秒）
 
-# 灌入演示数据（约 13 秒；first 模式只给每本书第一章生成段评，更快）
-pnpm server:seed
-
-# 启动 API
+# 终端 A：API
 pnpm server          # http://localhost:8787
-pnpm server:dev      # node --watch
 
-# 类型检查 / 集成测试
+# 终端 B：React Router SSR
+pnpm dev             # http://localhost:5173
+pnpm build && pnpm start  # 生产 SSR http://localhost:3000
+
+# 检查
+pnpm typecheck
+pnpm test:ssr
 pnpm server:typecheck
 pnpm server:test
 ```
@@ -184,30 +186,21 @@ server/
 | `/og/site.svg` | 站点社交分享图 |
 | `/og/book/:id.svg` | 按作品色相动态生成的分享图 |
 
-### 为什么需要动态渲染
+### 前端 SSR 与后端兜底
 
-前端是 React SPA，直接给爬虫只会看到空的 `<div id="root">`。上线时用 Nginx 判断 User-Agent：普通用户走 SPA，Google / Bing / 百度 / 搜狗 / 360 / 字节等爬虫转发到 `/seo/render?path=$request_uri`。示例见 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example)。
+前端已经迁移到 **React Router 7 Framework Mode + SSR**：`/`、`/browse`、`/book/:id`、`/read/:bookId/:chapterId`、`/ranking`、`/community`、`/u/:id` 等页面都会在服务端输出完整 HTML 与 meta。
 
-```nginx
-map $http_user_agent $is_bot {
-  default 0;
-  "~*(googlebot|bingbot|baiduspider|sogou|360spider|bytespider|petalbot)" 1;
-}
+后端 `/seo/render`、`/sitemap.xml`、`/robots.txt`、`/rss.xml`、`/feed.json`、`/og/*.svg` 继续保留，用于：
 
-location / {
-  error_page 418 = @seo;
-  if ($is_bot) { return 418; }
-  try_files $uri $uri/ /index.html;
-}
+- 旧部署 / 静态托管时的爬虫兜底
+- sitemap、RSS、分享图等非页面资源
+- `?path=` 形式的独立渲染调试
 
-location @seo {
-  proxy_pass http://127.0.0.1:8787/seo/render?path=$request_uri;
-}
-```
+生产环境建议直接用 `web` SSR 服务处理页面，Nginx 配置见 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example) 和 [`deploy/nginx.docker.conf`](../deploy/nginx.docker.conf)。
 
 - 生产环境必须设置 `PUBLIC_SITE_URL` 为真实前端域名、`PUBLIC_API_URL` 为真实 API 域名。
 - `og:image` 当前使用动态 SVG；微信 / Twitter 等平台对 SVG 支持有限，正式运营建议把书籍封面换成 PNG / WebP，并在 `books.cover_url` 填真实图片地址（会优先使用）。
-- 动态渲染是过渡方案；要做到 Google 推荐的 SSR、首屏时间和更稳定的抓取，下一步应把 React 路由改成 SSR / SSG（例如 React Router Framework、Next.js 或 Vite SSR + 预渲染）。
+- SSR 已完成；后续可继续做 SSG/ISR（热门书页预生成）、图片 CDN 与真实封面 PNG/WebP。
 
 ## 实时通知（SSE）
 
@@ -237,13 +230,17 @@ pnpm server:backup --restore <file>   # 恢复（会先保留当前库副本）
 ### Docker Compose
 
 ```bash
-cp server/.env.example .env
+cp .env.example .env
 # 修改 .env：DEMO_PASSWORD / METRICS_TOKEN / ALLOW_DEMO_LOGIN=false / CORS_ORIGINS
 docker compose up -d --build
-docker compose logs -f api
+docker compose logs -f api web nginx
 ```
 
-数据保存在命名卷 `ml-data`。
+Compose 会启动三个容器：`api`（8787）、`web`（SSR，3000）、`nginx`（8080）。数据保存在命名卷 `ml-data`。
+
+- 对外入口：<http://localhost:8080>
+- SSR 服务：`web:3000`
+- API / 上传 / sitemap / RSS / OG：`nginx` 转发到 `api:8787`
 
 ### 裸机 / systemd
 
@@ -252,10 +249,16 @@ git clone <repo> /opt/ml-jvdi
 cd /opt/ml-jvdi
 pnpm install
 pnpm server:seed
+pnpm build
+
+# 终端 A：API
 NODE_ENV=production PORT=8787 node --import ./server/seed-loader.mjs ./server/src/index.ts
+
+# 终端 B：SSR
+NODE_ENV=production PORT=3000 API_URL=http://127.0.0.1:8787 pnpm start
 ```
 
-建议前面放 Nginx / Caddy 终结 TLS，并将 `/api/v1/notifications/stream` 设为 `proxy_buffering off`。SEO 动态渲染的 Nginx 配置见 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example)。
+建议前面放 Nginx / Caddy 终结 TLS，并将 `/api/v1/notifications/stream` 设为 `proxy_buffering off`。完整配置见 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example)。
 
 ### 健康检查
 
@@ -276,16 +279,18 @@ curl -fsS -H "x-metrics-token: $METRICS_TOKEN" http://127.0.0.1:8787/api/metrics
 
 ```bash
 pnpm server:test
+pnpm test:ssr     # 构建后启动 SSR 产物，检查首页 / 书库 / 书籍 / 章节 / 社区 HTML
 ```
 
 ## 已知取舍 / 后续可扩展
 
 - 单进程 SQLite：适合中小型站点。若要水平扩展，可把 `db/client.ts` 换成 Postgres 适配层，缓存换 Redis。
 - 图片上传为 base64 JSON + 本地磁盘：生产可换 S3 / OSS，接口形态不变。
+- 前端上传目前用 `/auth/demo` 换取后端令牌（`ALLOW_DEMO_LOGIN=true`），接入真实登录后请改为登录返回的 token，并关闭演示登录。
 - 邮件（找回密码、订阅摘要）未接 SMTP：`notification_prefs.email_digest` 已预留。
 - 站内搜索使用 SQLite `LIKE`：数据量再大时接 FTS5 或 Meilisearch。
 - 演示数据中的 B 站等级图标仍由前端加载，后端只提供经验与等级元数据。
 
 ## 前端接入
 
-前端目前仍使用 `src/services` 的 localStorage 实现，**未做任何修改**。接入步骤、字段对照与调用示例见 [API.md](./API.md)。
+前端已迁移到 React Router 7 Framework Mode + SSR，页面数据仍以 `src/services` 的 localStorage 为主；上传组件已接 `/api/v1/uploads`，SSR loader 已从 API 读取书籍 / 章节 / 用户 meta。完整字段对照与调用示例见 [API.md](./API.md)。

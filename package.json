@@ -4,17 +4,20 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "react-router dev",
+    "build": "react-router build",
     "lint": "oxlint",
-    "preview": "vite preview",
+    "preview": "react-router-serve ./build/server/index.js",
     "server": "node --import ./server/seed-loader.mjs ./server/src/index.ts",
     "server:dev": "node --watch --import ./server/seed-loader.mjs ./server/src/index.ts",
     "server:seed": "node --import ./server/seed-loader.mjs ./server/src/seed/seed.ts",
     "server:seed:force": "node --import ./server/seed-loader.mjs ./server/src/seed/seed.ts --force",
     "server:typecheck": "tsc -p server/tsconfig.json",
     "server:test": "node --import ./server/seed-loader.mjs --test server/test/*.test.ts",
-    "server:backup": "node ./server/scripts/backup.ts"
+    "server:backup": "node ./server/scripts/backup.ts",
+    "start": "react-router-serve ./build/server/index.js",
+    "typecheck": "react-router typegen && tsc -b",
+    "test:ssr": "node scripts/ssr-smoke.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
@@ -24,6 +27,8 @@
     "@fontsource/noto-serif-sc": "^5.3.2",
     "@fontsource/zcool-qingke-huangyou": "^5.3.1",
     "@fontsource/zcool-xiaowei": "^5.3.1",
+    "@react-router/node": "7.18.7",
+    "@react-router/serve": "7.18.7",
     "@tailwindcss/vite": "^4.3.5",
     "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
@@ -40,15 +45,18 @@
     "react": "^19.3.1",
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.3.1",
+    "react-router": "7.18.7",
     "react-router-dom": "^7.18.7",
     "shadcn": "^4.24.1",
     "sonner": "^2.0.8",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.4.0",
     "vaul": "^1.1.2",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.0",
+    "isbot": "^5"
   },
   "devDependencies": {
+    "@react-router/dev": "7.18.7",
     "@types/canvas-confetti": "^1.9.0",
     "@types/node": "^26.6.6",
     "@types/qrcode": "^1.5.6",

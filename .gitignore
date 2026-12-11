@@ -31,3 +31,7 @@ server/data/backups/
 # Local secrets
 .env
 server/.env
+
+# React Router build output
+build
+.react-router
