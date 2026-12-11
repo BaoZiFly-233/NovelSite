@@ -1,0 +1,231 @@
+import { all, count, get, run, transaction } from '../db/client.ts'
+import { publicUser } from '../lib/auth.ts'
+import { HttpError } from '../lib/http.ts'
+import { dayKey, jsonArray, nowIso } from '../lib/utils.ts'
+import type { AuthUser, DbUserRow } from '../types.ts'
+import { authorDto, type PublicAuthor } from './catalog.service.ts'
+import { completeGrowth, levelOf, levelProgress } from './level.service.ts'
+import { notifyActor } from './notification.service.ts'
+
+export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
+  const base = authorDto(row)
+  return {
+    ...base,
+    email: viewer?.id === row.id || viewer?.role === 'admin' ? row.email : undefined,
+    joinedAt: row.joined_at,
+    status: row.status,
+    isFollowing: viewer ? isFollowing(viewer.id, row.id) : false,
+    isSelf: viewer?.id === row.id,
+    stats: {
+      books: count('SELECT COUNT(*) AS n FROM books WHERE author_id = ?', row.id),
+      posts: count("SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status = 'visible'", row.id),
+      comments: count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", row.id),
+      reviews: count("SELECT COUNT(*) AS n FROM reviews WHERE author_id = ? AND status = 'visible'", row.id),
+      shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', row.id),
+    },
+  }
+}
+
+export function getUser(id: string, viewer?: AuthUser | null) {
+  const row = get<DbUserRow>('SELECT * FROM users WHERE id = ? AND status != ?', id, 'deleted')
+  if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
+  return userDto(row, viewer)
+}
+
+export function findUserByLogin(login: string): DbUserRow | undefined {
+  return get<DbUserRow>(
+    'SELECT * FROM users WHERE handle = ? OR name = ? OR email = ? LIMIT 1',
+    login,
+    login,
+    login,
+  )
+}
+
+export function isFollowing(followerId: string, followingId: string): boolean {
+  return !!get('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?', followerId, followingId)
+}
+
+export function toggleFollow(user: AuthUser, targetId: string): { following: boolean; followers: number } {
+  if (user.id === targetId) throw new HttpError(400, '不能关注自己', 'CANNOT_FOLLOW_SELF')
+  const target = get<DbUserRow>('SELECT * FROM users WHERE id = ? AND status = ?', targetId, 'active')
+  if (!target) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
+  const following = isFollowing(user.id, targetId)
+  transaction(() => {
+    if (following) {
+      run('DELETE FROM follows WHERE follower_id = ? AND following_id = ?', user.id, targetId)
+      run('UPDATE users SET followers_count = MAX(0, followers_count - 1) WHERE id = ?', targetId)
+      run('UPDATE users SET following_count = MAX(0, following_count - 1) WHERE id = ?', user.id)
+    } else {
+      run('INSERT INTO follows(follower_id, following_id, created_at) VALUES(?, ?, ?)', user.id, targetId, nowIso())
+      run('UPDATE users SET followers_count = followers_count + 1 WHERE id = ?', targetId)
+      run('UPDATE users SET following_count = following_count + 1 WHERE id = ?', user.id)
+    }
+  })
+  if (!following) {
+    completeGrowth(user.id, 'follow')
+    notifyActor(user, targetId, {
+      type: 'follow',
+      title: `${user.name} 关注了你`,
+      content: '你们可以互相看看对方在读什么。',
+      link: `/u/${user.id}`,
+    })
+    // 作者回关：只对认证作者做一次，增加真实感
+    if (target.role === 'author' && !isFollowing(targetId, user.id)) {
+      transaction(() => {
+        run('INSERT INTO follows(follower_id, following_id, created_at) VALUES(?, ?, ?)', targetId, user.id, nowIso())
+        run('UPDATE users SET followers_count = followers_count + 1 WHERE id = ?', user.id)
+        run('UPDATE users SET following_count = following_count + 1 WHERE id = ?', targetId)
+      })
+      notifyActor(publicUser(target), user.id, {
+        type: 'follow',
+        title: `${target.name} 回关了你`,
+        content: '你们现在是互相关注的书友。',
+        link: `/u/${targetId}`,
+      })
+    }
+  }
+  const fresh = get<DbUserRow>('SELECT followers_count FROM users WHERE id = ?', targetId)
+  const me = get<DbUserRow>('SELECT following_count FROM users WHERE id = ?', user.id)
+  return { following: !following, followers: Number(fresh?.followers_count ?? 0), myFollowing: Number(me?.following_count ?? 0) } as {
+    following: boolean
+    followers: number
+  }
+}
+
+export function listFollows(userId: string, kind: 'followers' | 'following', viewer?: AuthUser | null, limit = 50) {
+  const rows =
+    kind === 'followers'
+      ? all<DbUserRow>(
+          `SELECT u.* FROM follows f JOIN users u ON u.id = f.follower_id
+           WHERE f.following_id = ? AND u.status = 'active' ORDER BY f.created_at DESC LIMIT ?`,
+          userId,
+          limit,
+        )
+      : all<DbUserRow>(
+          `SELECT u.* FROM follows f JOIN users u ON u.id = f.following_id
+           WHERE f.follower_id = ? AND u.status = 'active' ORDER BY f.created_at DESC LIMIT ?`,
+          userId,
+          limit,
+        )
+  return rows.map((r) => userDto(r, viewer))
+}
+
+export function listUsers(opts: {
+  q?: string
+  role?: string
+  sort?: 'exp' | 'followers' | 'new'
+  limit: number
+  offset: number
+}) {
+  const where = ["status = 'active'"]
+  const params: unknown[] = []
+  if (opts.q) {
+    where.push('(name LIKE ? OR handle LIKE ? OR bio LIKE ?)')
+    const like = `%${opts.q}%`
+    params.push(like, like, like)
+  }
+  if (opts.role) {
+    where.push('role = ?')
+    params.push(opts.role)
+  }
+  const order = opts.sort === 'followers' ? 'followers_count DESC' : opts.sort === 'new' ? 'created_at DESC' : 'exp DESC'
+  const total = count(`SELECT COUNT(*) AS n FROM users WHERE ${where.join(' AND ')}`, ...params)
+  const rows = all<DbUserRow>(
+    `SELECT * FROM users WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ...params,
+    opts.limit,
+    opts.offset,
+  )
+  return { items: rows.map((r) => userDto(r)), total }
+}
+
+export function updateProfile(user: AuthUser, patch: Record<string, unknown>): PublicAuthor & { email?: string | null } {
+  const allowed = ['name', 'bio', 'hue', 'location', 'email'] as const
+  const fields: string[] = []
+  const params: unknown[] = []
+  for (const key of allowed) {
+    if (!(key in patch)) continue
+    let value = patch[key]
+    if (key === 'name') {
+      const name = String(value ?? '').trim()
+      if (name.length < 2 || name.length > 24) throw new HttpError(400, '昵称需要 2-24 个字符', 'INVALID_NAME')
+      value = name
+    }
+    if (key === 'bio') {
+      value = String(value ?? '').trim().slice(0, 200)
+    }
+    if (key === 'hue') {
+      const hue = Number(value)
+      if (!Number.isFinite(hue) || hue < 0 || hue > 360) throw new HttpError(400, '色相需要在 0-360 之间', 'INVALID_HUE')
+      value = Math.round(hue)
+    }
+    if (key === 'email' && value) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value))) {
+        throw new HttpError(400, '邮箱格式不正确', 'INVALID_EMAIL')
+      }
+      const exists = get('SELECT 1 FROM users WHERE email = ? AND id != ?', String(value), user.id)
+      if (exists) throw new HttpError(409, '邮箱已被使用', 'EMAIL_TAKEN')
+      value = String(value)
+    }
+    fields.push(`${key} = ?`)
+    params.push(value ?? null)
+  }
+  if (fields.length) {
+    fields.push('updated_at = ?')
+    params.push(nowIso(), user.id)
+    run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params)
+  }
+  const fresh = get<DbUserRow>('SELECT * FROM users WHERE id = ?', user.id)!
+  if (patch.bio && String(patch.bio).trim()) completeGrowth(user.id, 'profile')
+  return { ...authorDto(fresh), email: fresh.email }
+}
+
+export function userStats(userId: string) {
+  const row = get<DbUserRow>('SELECT * FROM users WHERE id = ?', userId)
+  if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
+  const readingMinutes = Number(
+    get<{ n: number }>('SELECT COALESCE(SUM(minutes), 0) AS n FROM reading_logs WHERE user_id = ?', userId)?.n ?? 0,
+  )
+  const todayMinutes = Number(
+    get<{ minutes: number }>('SELECT minutes FROM reading_logs WHERE user_id = ? AND day = ?', userId, dayKey())?.minutes ?? 0,
+  )
+  const week = all<{ day: string; minutes: number }>(
+    'SELECT day, minutes FROM reading_logs WHERE user_id = ? AND day >= ? ORDER BY day',
+    userId,
+    dayKey(new Date(Date.now() - 7 * 86_400_000)),
+  )
+  return {
+    exp: Number(row.exp),
+    level: levelOf(Number(row.exp)),
+    progress: levelProgress(Number(row.exp)),
+    readingMinutes,
+    todayMinutes,
+    week: week.map((w) => ({ date: w.day, minutes: Number(w.minutes) })),
+    shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', userId),
+    bookmarks: count('SELECT COUNT(*) AS n FROM bookmarks WHERE user_id = ?', userId),
+    notes: count('SELECT COUNT(*) AS n FROM notes WHERE user_id = ?', userId),
+    comments: count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", userId),
+    posts: count("SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status = 'visible'", userId),
+    reviews: count("SELECT COUNT(*) AS n FROM reviews WHERE author_id = ? AND status = 'visible'", userId),
+    followers: Number(row.followers_count),
+    following: Number(row.following_count),
+    checkins: count('SELECT COUNT(*) AS n FROM checkins WHERE user_id = ?', userId),
+    likesReceived: Number(
+      get<{ n: number }>(
+        `SELECT COALESCE(SUM(likes), 0) AS n FROM (
+          SELECT likes FROM comments WHERE author_id = ? AND status = 'visible'
+          UNION ALL SELECT likes FROM posts WHERE author_id = ? AND status = 'visible'
+          UNION ALL SELECT likes FROM reviews WHERE author_id = ? AND status = 'visible'
+        )`,
+        userId,
+        userId,
+        userId,
+      )?.n ?? 0,
+    ),
+  }
+}
+
+export function badgesOf(userId: string): string[] {
+  const row = get<DbUserRow>('SELECT badges FROM users WHERE id = ?', userId)
+  return jsonArray(row?.badges)
+}

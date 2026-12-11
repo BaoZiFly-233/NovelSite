@@ -1,0 +1,30 @@
+import path from 'node:path'
+
+/** 后端运行配置。全部可用环境变量覆盖，便于本地 / 容器部署。 */
+const serverDir = path.resolve(import.meta.dirname, '..')
+
+export const config = {
+  env: process.env.NODE_ENV ?? 'development',
+  host: process.env.HOST ?? '0.0.0.0',
+  port: Number(process.env.PORT ?? 8787),
+  /** SQLite 文件位置 */
+  dbFile: process.env.DB_FILE ?? path.join(serverDir, 'data', 'novelsite.db'),
+  /** 上传文件目录 */
+  uploadDir: process.env.UPLOAD_DIR ?? path.join(serverDir, 'data', 'uploads'),
+  /** 允许的前端来源，逗号分隔；* 表示全部允许 */
+  corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+  /** 登录会话有效期（天） */
+  sessionDays: Number(process.env.SESSION_DAYS ?? 30),
+  /** 演示账号统一密码 */
+  demoPassword: process.env.DEMO_PASSWORD ?? 'demo1234',
+  /** 请求体上限（字节） */
+  bodyLimit: Number(process.env.BODY_LIMIT ?? 8 * 1024 * 1024),
+  /** 简单限流：窗口（毫秒）与窗口内请求上限 */
+  rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60_000),
+  rateLimitMax: Number(process.env.RATE_LIMIT_MAX ?? 240),
+  /** 是否在数据库为空时自动灌入演示数据 */
+  autoSeed: (process.env.AUTO_SEED ?? 'true') !== 'false',
+}

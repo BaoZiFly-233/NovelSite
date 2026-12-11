@@ -1,0 +1,68 @@
+import { bodyObject, HttpError, type Context } from './http.ts'
+import { readPage, type PageInput } from './utils.ts'
+import type { AuthUser } from '../types.ts'
+
+export function user(ctx: Context): AuthUser {
+  if (!ctx.user) throw new HttpError(401, '请先登录', 'UNAUTHORIZED')
+  return ctx.user
+}
+
+export function body(ctx: Context): Record<string, unknown> {
+  return bodyObject(ctx.body)
+}
+
+export function param(ctx: Context, key: string): string {
+  const value = ctx.params[key]
+  if (!value) throw new HttpError(400, `缺少参数 ${key}`, 'MISSING_PARAM')
+  return value
+}
+
+export function query(ctx: Context, key: string): string | undefined {
+  const value = ctx.query.get(key)
+  return value === null || value === '' ? undefined : value
+}
+
+export function queryInt(ctx: Context, key: string, fallback?: number): number | undefined {
+  const raw = ctx.query.get(key)
+  if (raw === null || raw === '') return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export function queryBool(ctx: Context, key: string): boolean {
+  const raw = ctx.query.get(key)
+  return raw === '1' || raw === 'true' || raw === 'yes'
+}
+
+export function page(ctx: Context, defaultSize = 20): PageInput {
+  return readPage(ctx.query, defaultSize)
+}
+
+export function required(value: unknown, message: string): string {
+  const str = String(value ?? '').trim()
+  if (!str) throw new HttpError(400, message, 'MISSING_FIELD')
+  return str
+}
+
+export function numberField(value: unknown, fallback: number): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export function stringArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String)
+  if (typeof value === 'string') {
+    return value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+export function tagsFromQuery(ctx: Context): string[] {
+  const tags = ctx.query.getAll('tag')
+  const csv = ctx.query.get('tags')
+  if (csv) tags.push(...csv.split(','))
+  return tags.map((t) => t.trim()).filter(Boolean)
+}

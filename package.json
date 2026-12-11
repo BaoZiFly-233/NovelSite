@@ -7,7 +7,14 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "server": "node --import ./server/seed-loader.mjs ./server/src/index.ts",
+    "server:dev": "node --watch --import ./server/seed-loader.mjs ./server/src/index.ts",
+    "server:seed": "node --import ./server/seed-loader.mjs ./server/src/seed/seed.ts",
+    "server:seed:force": "node --import ./server/seed-loader.mjs ./server/src/seed/seed.ts --force",
+    "server:typecheck": "tsc -p server/tsconfig.json",
+    "server:test": "node --import ./server/seed-loader.mjs --test server/test/*.test.ts",
+    "server:backup": "node ./server/scripts/backup.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

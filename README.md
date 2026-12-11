@@ -1,8 +1,8 @@
 # 有男不玩ML · 原创作品据点
 
-一个非盈利民间团体的小说站前端。没有广告、没有付费章节；推广位只用于站内作品、活动与共建招募。
+一个非盈利民间团体的小说站。没有广告、没有付费章节；推广位只用于站内作品、活动与共建招募。
 
-纯前端实现（React + TypeScript + Vite），数据保存在浏览器 `localStorage`，可以直接当原型，也可以把 `src/services` 换成真实接口。
+前端是 React + TypeScript + Vite，目前仍使用 `localStorage` / `src/services`，页面未做改动。仓库同时提供了独立后端（Node 24 原生 TypeScript + SQLite），包含认证、书库、章节、段评、动态、书评、书单、等级、通知、创作中心、推广位、审核后台、SSE 实时通知等能力；接入方式见 [`server/API.md`](server/API.md)。
 
 ## 启动
 
@@ -14,6 +14,20 @@ pnpm preview    # 预览生产构建
 ```
 
 需要 Node 20+（当前环境 Node 24 / pnpm 12）。
+
+## 启动后端
+
+```bash
+pnpm server:seed       # 灌入演示数据（约 13 秒）
+pnpm server            # http://localhost:8787
+pnpm server:test       # 15 组端到端集成测试
+```
+
+- API 文档：<http://localhost:8787/api/docs>
+- OpenAPI：<http://localhost:8787/api/openapi.json>
+- 演示账号：`banzhan` / `demo1234`；管理员 `admin` / `demo1234`
+- 后端目录、部署、备份与安全说明：[`server/README.md`](server/README.md)
+- 前端接入对照与示例：[`server/API.md`](server/API.md)
 
 ## 做了什么
 

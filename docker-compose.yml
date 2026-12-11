@@ -1,0 +1,40 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ml-jvdi-api:latest
+    container_name: ml-jvdi-api
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      NODE_ENV: production
+      PORT: 8787
+      HOST: 0.0.0.0
+      DB_FILE: /app/server/data/novelsite.db
+      UPLOAD_DIR: /app/server/data/uploads
+      AUTO_SEED: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-change-me-please}
+      SESSION_DAYS: ${SESSION_DAYS:-30}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      ALLOW_DEMO_LOGIN: ${ALLOW_DEMO_LOGIN:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - ml-data:/app/server/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+volumes:
+  ml-data:

@@ -1,0 +1,260 @@
+import { paginated, type Router } from '../lib/http.ts'
+import { body, page, param, query, queryBool, required, user } from '../lib/params.ts'
+import { levelSummary, checkIn, voteQuota } from '../services/level.service.ts'
+import {
+  addBookmark,
+  addNote,
+  allProgress,
+  clearHistory,
+  dashboard,
+  exportData,
+  getProgress,
+  getSettings,
+  listBookmarks,
+  listHistory,
+  listNotes,
+  listShelf,
+  logReading,
+  pinShelf,
+  readingStats,
+  removeBookmark,
+  removeNote,
+  requestDeletion,
+  setProgress,
+  toggleShelf,
+  updateNote,
+  updateSettings,
+} from '../services/me.service.ts'
+import { all, count, get } from '../db/client.ts'
+import { dayKey } from '../lib/utils.ts'
+
+export function registerMeRoutes(router: Router): void {
+  router.get('/api/v1/me/dashboard', (ctx) => dashboard(user(ctx)), {
+    summary: '我的主页概览',
+    auth: true,
+    tags: ['me'],
+  })
+
+  /* ── 书架 ── */
+  router.get('/api/v1/me/shelf', (ctx) => {
+    const p = page(ctx, 24)
+    const result = listShelf(user(ctx).id, ctx.user, p)
+    paginated(ctx.res, result.items, p, result.total)
+  }, { summary: '我的书架', auth: true, tags: ['me'] })
+
+  router.post('/api/v1/me/shelf/:bookId', (ctx) => toggleShelf(user(ctx), param(ctx, 'bookId')), {
+    summary: '加入 / 移出书架',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.delete('/api/v1/me/shelf/:bookId', (ctx) => toggleShelf(user(ctx), param(ctx, 'bookId')), {
+    summary: '移出书架',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.patch('/api/v1/me/shelf/:bookId', (ctx) =>
+    pinShelf(user(ctx), param(ctx, 'bookId'), queryBool(ctx, 'pinned')),
+  { summary: '置顶 / 取消置顶书架作品', auth: true, tags: ['me'] })
+
+  /* ── 历史 ── */
+  router.get('/api/v1/me/history', (ctx) => {
+    const p = page(ctx, 30)
+    const result = listHistory(user(ctx).id, ctx.user, p)
+    paginated(ctx.res, result.items, p, result.total)
+  }, { summary: '阅读历史', auth: true, tags: ['me'] })
+
+  router.delete('/api/v1/me/history', (ctx) => clearHistory(user(ctx).id), {
+    summary: '清空阅读历史',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.get('/api/v1/me/progress', (ctx) => allProgress(user(ctx).id), {
+    summary: '全部阅读进度',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.get('/api/v1/me/progress/:bookId', (ctx) => ({
+    bookId: param(ctx, 'bookId'),
+    progress: getProgress(user(ctx).id, param(ctx, 'bookId')),
+  }), { summary: '单本阅读进度', auth: true, tags: ['me'] })
+
+  router.put('/api/v1/me/progress/:bookId', (ctx) => {
+    const input = body(ctx)
+    return setProgress(
+      user(ctx),
+      param(ctx, 'bookId'),
+      input.chapterId ? String(input.chapterId) : null,
+      Number(input.chapterIndex ?? 0),
+      Number(input.percent ?? 0),
+    )
+  }, { summary: '更新阅读进度', auth: true, tags: ['me'] })
+
+  /* ── 书签 ── */
+  router.get('/api/v1/me/bookmarks', (ctx) => {
+    const result = listBookmarks(user(ctx).id, query(ctx, 'bookId'), page(ctx, 200))
+    return result.items
+  }, { summary: '我的书签', auth: true, tags: ['me'] })
+
+  router.post('/api/v1/me/bookmarks', (ctx) => {
+    const input = body(ctx)
+    return addBookmark(user(ctx), {
+      bookId: required(input.bookId, '缺少 bookId'),
+      chapterId: required(input.chapterId, '缺少 chapterId'),
+      chapterIndex: input.chapterIndex === undefined ? undefined : Number(input.chapterIndex),
+      chapterTitle: input.chapterTitle ? String(input.chapterTitle) : undefined,
+      excerpt: String(input.excerpt ?? ''),
+    })
+  }, { summary: '添加书签（同一章节再次添加即取消）', auth: true, tags: ['me'] })
+
+  router.delete('/api/v1/me/bookmarks/:id', (ctx) => removeBookmark(user(ctx).id, param(ctx, 'id')), {
+    summary: '删除书签',
+    auth: true,
+    tags: ['me'],
+  })
+
+  /* ── 笔记 ── */
+  router.get('/api/v1/me/notes', (ctx) => {
+    const result = listNotes(user(ctx).id, query(ctx, 'bookId'), page(ctx, 200))
+    return result.items
+  }, { summary: '我的划线笔记', auth: true, tags: ['me'] })
+
+  router.post('/api/v1/me/notes', (ctx) => {
+    const input = body(ctx)
+    return addNote(user(ctx), {
+      bookId: required(input.bookId, '缺少 bookId'),
+      chapterId: required(input.chapterId, '缺少 chapterId'),
+      chapterIndex: input.chapterIndex === undefined ? undefined : Number(input.chapterIndex),
+      chapterTitle: input.chapterTitle ? String(input.chapterTitle) : undefined,
+      paraIndex: Number(input.paraIndex ?? 0),
+      text: String(input.text ?? ''),
+      thought: required(input.thought, '笔记内容不能为空'),
+    })
+  }, { summary: '添加划线笔记', auth: true, tags: ['me'] })
+
+  router.patch('/api/v1/me/notes/:id', (ctx) => updateNote(user(ctx).id, param(ctx, 'id'), String(body(ctx).thought ?? '')), {
+    summary: '编辑笔记',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.delete('/api/v1/me/notes/:id', (ctx) => removeNote(user(ctx).id, param(ctx, 'id')), {
+    summary: '删除笔记',
+    auth: true,
+    tags: ['me'],
+  })
+
+  /* ── 阅读统计 ── */
+  router.post('/api/v1/me/reading-log', (ctx) => logReading(user(ctx), Number(body(ctx).minutes ?? 0)), {
+    summary: '上报阅读时长（分钟）',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.get('/api/v1/me/reading-stats', (ctx) => readingStats(user(ctx).id, Number(query(ctx, 'days') ?? 30)), {
+    summary: '阅读时长统计',
+    auth: true,
+    tags: ['me'],
+  })
+
+  /* ── 设置 ── */
+  router.get('/api/v1/me/settings', (ctx) => getSettings(user(ctx).id), {
+    summary: '阅读与界面设置',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.put('/api/v1/me/settings', (ctx) => {
+    const input = body(ctx)
+    return updateSettings(user(ctx).id, {
+      reader: input.reader && typeof input.reader === 'object' ? (input.reader as Record<string, unknown>) : undefined,
+      ui: input.ui && typeof input.ui === 'object' ? (input.ui as Record<string, unknown>) : undefined,
+    })
+  }, { summary: '保存设置', auth: true, tags: ['me'] })
+
+  /* ── 等级 / 签到 / 投票额度 ── */
+  router.get('/api/v1/me/level', (ctx) => levelSummary(user(ctx).id), {
+    summary: '等级、经验、任务进度',
+    auth: true,
+    tags: ['level'],
+  })
+
+  router.get('/api/v1/me/tasks', (ctx) => {
+    const summary = levelSummary(user(ctx).id)
+    return { daily: summary.dailyTasks, growth: summary.growthTasks }
+  }, { summary: '任务列表', auth: true, tags: ['level'] })
+
+  router.post('/api/v1/me/checkin', (ctx) => checkIn(user(ctx).id), {
+    summary: '每日签到',
+    auth: true,
+    tags: ['level'],
+  })
+
+  router.get('/api/v1/me/vote-quota', (ctx) => voteQuota(user(ctx).id), {
+    summary: '今日推荐票额度',
+    auth: true,
+    tags: ['level'],
+  })
+
+  router.get('/api/v1/me/votes', (ctx) => {
+    const rows = all<{ book_id: string; amount: number; created_at: string }>(
+      'SELECT book_id, amount, created_at FROM votes WHERE user_id = ? AND day = ? ORDER BY created_at DESC',
+      user(ctx).id,
+      dayKey(),
+    )
+    return rows.map((r) => ({ bookId: r.book_id, amount: Number(r.amount), createdAt: r.created_at }))
+  }, { summary: '今日已投推荐票', auth: true, tags: ['level'] })
+
+  router.get('/api/v1/me/urges', (ctx) => {
+    const rows = all<{ book_id: string; created_at: string }>(
+      'SELECT book_id, created_at FROM book_urges WHERE user_id = ? AND day = ? ORDER BY created_at DESC',
+      user(ctx).id,
+      dayKey(),
+    )
+    return rows.map((r) => ({ bookId: r.book_id, createdAt: r.created_at }))
+  }, { summary: '今日催更记录', auth: true, tags: ['level'] })
+
+  /* ── 数据导出 / 注销 ── */
+  router.get('/api/v1/me/export', (ctx) => exportData(user(ctx)), {
+    summary: '导出个人数据（JSON）',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.post('/api/v1/me/delete', (ctx) => requestDeletion(user(ctx), String(body(ctx).password ?? '')), {
+    summary: '注销账号（软删除，需要密码确认）',
+    auth: true,
+    tags: ['me'],
+  })
+
+  router.get('/api/v1/me/notifications/unread', (ctx) => ({
+    count: count('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0', user(ctx).id),
+  }), { summary: '未读通知数', auth: true, tags: ['notifications'] })
+
+  router.get('/api/v1/me/checkins', (ctx) => {
+    const rows = all<{ day: string; reward: number; streak: number }>(
+      'SELECT day, reward, streak FROM checkins WHERE user_id = ? ORDER BY day DESC LIMIT 60',
+      user(ctx).id,
+    )
+    const total = count('SELECT COUNT(*) AS n FROM checkins WHERE user_id = ?', user(ctx).id)
+    return { total, items: rows.map((r) => ({ day: r.day, reward: Number(r.reward), streak: Number(r.streak) })) }
+  }, { summary: '签到记录', auth: true, tags: ['level'] })
+
+  router.get('/api/v1/me/summary', (ctx) => {
+    const id = user(ctx).id
+    const row = get<{ exp: number; followers_count: number; following_count: number }>(
+      'SELECT exp, followers_count, following_count FROM users WHERE id = ?',
+      id,
+    )
+    return {
+      exp: Number(row?.exp ?? 0),
+      followers: Number(row?.followers_count ?? 0),
+      following: Number(row?.following_count ?? 0),
+      shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', id),
+      unread: count('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0', id),
+    }
+  }, { summary: '个人状态摘要', auth: true, tags: ['me'] })
+}
