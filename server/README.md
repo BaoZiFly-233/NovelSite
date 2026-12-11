@@ -6,6 +6,7 @@
 - **SQLite（`node:sqlite`）**：WAL、外键、事务、索引、完整性检查
 - **REST API v1**：153 个路由，覆盖认证、书库、章节、段评、动态、书评、书单、等级、通知、创作、推广位、审核后台
 - **SSE 实时通知**、图片上传、审计日志、运行指标、备份恢复、Docker 部署
+- **SEO**：sitemap / robots / RSS / JSON Feed / JSON-LD / 动态 meta / 爬虫完整 HTML / 动态 OG 图
 - 演示内容从现有前端 `src/data` 读取，前端代码不改
 
 ## 快速开始
@@ -60,7 +61,7 @@ server/
 ├─ tsconfig.json            # 后端严格类型检查
 ├─ .env.example             # 环境变量说明
 ├─ scripts/backup.ts        # 备份 / 恢复 / 清理
-├─ test/api.test.ts         # 15 组端到端集成测试
+├─ test/api.test.ts         # 17 组端到端集成测试
 └─ src/
    ├─ index.ts              # HTTP 服务、优雅退出、自动灌数、后台任务
    ├─ config.ts             # 环境配置
@@ -131,6 +132,9 @@ server/
 | `DB_FILE` | `server/data/novelsite.db` | SQLite 文件 |
 | `UPLOAD_DIR` | `server/data/uploads` | 图片上传目录 |
 | `CORS_ORIGINS` | `http://localhost:5173,...` | 逗号分隔；`*` 允许全部 |
+| `PUBLIC_SITE_URL` | `http://localhost:5173` | 对外站点地址，用于 canonical / sitemap / RSS |
+| `PUBLIC_API_URL` | `http://localhost:8787` | 对外 API 地址，用于 OG 图 / RSS 自引用 |
+| `SEO_ENABLED` | `true` | 关闭 `/seo/*` 输出 |
 | `SESSION_DAYS` | `30` | 会话有效期 |
 | `DEMO_PASSWORD` | `demo1234` | 演示账号密码 |
 | `AUTO_SEED` | `true` | 空库自动灌数 |
@@ -164,6 +168,46 @@ server/
 - 公告 / 推广位：增删改查、启停、排序、时间窗。
 - 广播：按角色群发系统通知。
 - 运维：重算结构计数与字数（`?full=1` 才会以互动明细重建点赞 / 推荐票 / 收藏 / 关注）、清理过期会话 / 搜索日志、数据库完整性检查。
+
+## SEO
+
+后端已提供完整的 SEO 输出层，前端代码仍未改动：
+
+| 地址 | 内容 |
+| --- | --- |
+| `/robots.txt` | 允许索引、屏蔽私人页面、声明 sitemap |
+| `/sitemap.xml` | 首页 / 书库 / 排行 / 社区 / 推广 + 32 部作品 + 3,497 章 + 作者页，约 3,546 条 URL |
+| `/rss.xml` | RSS 2.0 最近 30 章 |
+| `/feed.json` | JSON Feed 1.1 |
+| `/seo/meta?path=/book/b1` | 路由对应的 title / description / canonical / robots / JSON-LD（调试用） |
+| `/seo/render?path=/book/b1` | 给爬虫的**完整 HTML**（书名、简介、目录、书评、正文段落、内链） |
+| `/og/site.svg` | 站点社交分享图 |
+| `/og/book/:id.svg` | 按作品色相动态生成的分享图 |
+
+### 为什么需要动态渲染
+
+前端是 React SPA，直接给爬虫只会看到空的 `<div id="root">`。上线时用 Nginx 判断 User-Agent：普通用户走 SPA，Google / Bing / 百度 / 搜狗 / 360 / 字节等爬虫转发到 `/seo/render?path=$request_uri`。示例见 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example)。
+
+```nginx
+map $http_user_agent $is_bot {
+  default 0;
+  "~*(googlebot|bingbot|baiduspider|sogou|360spider|bytespider|petalbot)" 1;
+}
+
+location / {
+  error_page 418 = @seo;
+  if ($is_bot) { return 418; }
+  try_files $uri $uri/ /index.html;
+}
+
+location @seo {
+  proxy_pass http://127.0.0.1:8787/seo/render?path=$request_uri;
+}
+```
+
+- 生产环境必须设置 `PUBLIC_SITE_URL` 为真实前端域名、`PUBLIC_API_URL` 为真实 API 域名。
+- `og:image` 当前使用动态 SVG；微信 / Twitter 等平台对 SVG 支持有限，正式运营建议把书籍封面换成 PNG / WebP，并在 `books.cover_url` 填真实图片地址（会优先使用）。
+- 动态渲染是过渡方案；要做到 Google 推荐的 SSR、首屏时间和更稳定的抓取，下一步应把 React 路由改成 SSR / SSG（例如 React Router Framework、Next.js 或 Vite SSR + 预渲染）。
 
 ## 实时通知（SSE）
 
@@ -211,7 +255,7 @@ pnpm server:seed
 NODE_ENV=production PORT=8787 node --import ./server/seed-loader.mjs ./server/src/index.ts
 ```
 
-建议前面放 Nginx / Caddy 终结 TLS，并将 `/api/v1/notifications/stream` 设为 `proxy_buffering off`。
+建议前面放 Nginx / Caddy 终结 TLS，并将 `/api/v1/notifications/stream` 设为 `proxy_buffering off`。SEO 动态渲染的 Nginx 配置见 [`deploy/nginx.conf.example`](../deploy/nginx.conf.example)。
 
 ### 健康检查
 
@@ -228,7 +272,7 @@ curl -fsS -H "x-metrics-token: $METRICS_TOKEN" http://127.0.0.1:8787/api/metrics
 1. 在临时目录创建独立 SQLite；
 2. 以 `SEED_COMMENT_SCOPE=first` 灌入数据；
 3. 启动真实 HTTP 服务；
-4. 覆盖 15 组场景：健康检查、书库、章节、搜索、登录、评论、书架、书签、笔记、动态、书评、书单、创作、通知、权限、推广位、OpenAPI、404。
+4. 覆盖 17 组场景：健康检查、书库、章节、搜索、登录、评论、书架、书签、笔记、动态、书评、书单、创作、通知、权限、推广位、OpenAPI、404、SEO（sitemap / RSS / 动态 HTML / OG）。
 
 ```bash
 pnpm server:test

@@ -20,7 +20,7 @@ pnpm preview    # 预览生产构建
 ```bash
 pnpm server:seed       # 灌入演示数据（约 13 秒）
 pnpm server            # http://localhost:8787
-pnpm server:test       # 15 组端到端集成测试
+pnpm server:test       # 17 组端到端集成测试
 ```
 
 - API 文档：<http://localhost:8787/api/docs>
@@ -28,6 +28,7 @@ pnpm server:test       # 15 组端到端集成测试
 - 演示账号：`banzhan` / `demo1234`；管理员 `admin` / `demo1234`
 - 后端目录、部署、备份与安全说明：[`server/README.md`](server/README.md)
 - 前端接入对照与示例：[`server/API.md`](server/API.md)
+- SEO：`/sitemap.xml`、`/robots.txt`、`/rss.xml`、`/seo/render`（爬虫完整 HTML），Nginx 示例见 [`deploy/nginx.conf.example`](deploy/nginx.conf.example)
 
 ## 做了什么
 

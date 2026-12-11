@@ -100,8 +100,9 @@ export class Router {
 
   match(method: string, pathname: string) {
     const clean = pathname.replace(/\/+$/, '') || '/'
+    const methods = method === 'HEAD' ? ['HEAD', 'GET'] : [method]
     for (const route of this.routes) {
-      if (route.method !== method) continue
+      if (!methods.includes(route.method)) continue
       const m = route.regex.exec(clean)
       if (!m) continue
       const params: Record<string, string> = {}
@@ -128,6 +129,23 @@ export function sendJson(res: ServerResponse, status: number, payload: unknown, 
     ...headers,
   })
   res.end(body)
+}
+
+/** 直接输出文本 / XML / HTML（用于 SEO 与静态资源） */
+export function sendText(
+  res: ServerResponse,
+  status: number,
+  body: string | Buffer,
+  contentType: string,
+  headers: Record<string, string> = {},
+): void {
+  const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
+  res.writeHead(status, {
+    'content-type': contentType,
+    'content-length': buffer.length,
+    ...headers,
+  })
+  res.end(buffer)
 }
 
 export function ok(res: ServerResponse, data: unknown, status = 200, meta?: unknown): void {

@@ -444,3 +444,61 @@ test('未知接口返回结构化 404', async () => {
   assert.equal(res.body.error.code, 'NOT_FOUND')
   assert.ok(res.body.requestId)
 })
+
+test('SEO：robots / sitemap / RSS / JSON Feed', async () => {
+  const robots = await api('/robots.txt')
+  assert.equal(robots.status, 200)
+  assert.match(String(robots.body), /Sitemap: .*\/sitemap\.xml/)
+
+  const sitemap = await api('/sitemap.xml')
+  assert.equal(sitemap.status, 200)
+  assert.match(String(sitemap.body), /<urlset/)
+  assert.match(String(sitemap.body), /\/book\/b1</)
+  assert.match(String(sitemap.body), /\/read\/b1\/b1-c1</)
+  assert.ok((String(sitemap.body).match(/<url>/g) ?? []).length > 3000)
+
+  const rss = await api('/rss.xml')
+  assert.equal(rss.status, 200)
+  assert.match(String(rss.body), /<rss version="2\.0"/)
+  assert.match(String(rss.body), /<language>zh-CN<\/language>/)
+
+  const feed = await api('/feed.json')
+  assert.equal(feed.status, 200)
+  const feedJson = feed.body as any
+  assert.equal(feedJson.version, 'https://jsonfeed.org/version/1.1')
+  assert.ok(feedJson.items.length > 0)
+})
+
+test('SEO：动态 meta、完整 HTML、OG 图', async () => {
+  const meta = await api('/seo/meta?path=/book/b1')
+  assert.equal(meta.status, 200)
+  assert.match(meta.body.title, /青崖白鹿/)
+  assert.ok(meta.body.description.length > 10)
+  assert.ok(meta.body.jsonLd.length >= 2)
+  assert.equal(meta.body.canonical, `${meta.body.canonical.split('/book/')[0]}/book/b1`)
+
+  const chapter = await api('/seo/meta?path=/read/b1/b1-c1')
+  assert.equal(chapter.status, 200)
+  assert.match(chapter.body.title, /第一章 山中一日/)
+  assert.match(chapter.body.robots, /index/)
+
+  const html = await api('/seo/render?path=/read/b1/b1-c1')
+  assert.equal(html.status, 200)
+  assert.match(String(html.body), /<h1>第一章 山中一日<\/h1>/)
+  assert.match(String(html.body), /application\/ld\+json/)
+  assert.match(String(html.body), /rel="canonical"/)
+  assert.match(String(html.body), /<p>/)
+  assert.match(String(html.headers.get('content-type') ?? ''), /text\/html/)
+
+  const missing = await api('/seo/render?path=/book/not-exist')
+  assert.equal(missing.status, 404)
+  assert.match(String(missing.body), /页面不存在/)
+
+  const privateMeta = await api('/seo/meta?path=/shelf')
+  assert.match(privateMeta.body.robots, /noindex/)
+
+  const og = await api('/og/book/b1.svg')
+  assert.equal(og.status, 200)
+  assert.match(String(og.headers.get('content-type') ?? ''), /image\/svg\+xml/)
+  assert.match(String(og.body), /<svg/)
+})

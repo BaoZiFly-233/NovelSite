@@ -298,6 +298,21 @@ curl -s -X POST http://localhost:8787/api/v1/comments \
 
 返回 `{ url: "/uploads/…" }`，静态文件由同一服务提供。
 
+### SEO / 订阅
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/robots.txt` | robots |
+| GET | `/sitemap.xml` | 全站 sitemap |
+| GET | `/rss.xml` | RSS 2.0 |
+| GET | `/feed.json` | JSON Feed 1.1 |
+| GET | `/seo/meta?path=/book/b1` | 路由 SEO 元数据 |
+| GET | `/seo/render?path=/book/b1` | 爬虫完整 HTML |
+| GET | `/og/site.svg` | 站点分享图 |
+| GET | `/og/book/:id.svg` | 作品分享图 |
+
+`/seo/render` 返回完整 HTML，包含 `<title>`、description、canonical、Open Graph、Twitter Card、schema.org JSON-LD 与正文。Nginx 动态渲染示例见 `deploy/nginx.conf.example`。
+
 ### 管理后台（`admin` / `editor`）
 
 | 方法 | 路径 | 说明 |

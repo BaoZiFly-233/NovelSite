@@ -18,6 +18,12 @@ export const config = {
     .filter(Boolean),
   /** 登录会话有效期（天） */
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
+  /** 对外站点地址（用于 canonical / sitemap / RSS） */
+  siteUrl: (process.env.PUBLIC_SITE_URL ?? 'http://localhost:5173').replace(/\/+$/, ''),
+  /** 对外 API 地址（用于 OG 图 / RSS 等资源） */
+  apiUrl: (process.env.PUBLIC_API_URL ?? 'http://localhost:8787').replace(/\/+$/, ''),
+  /** 关闭 SEO 输出（默认开启） */
+  seoEnabled: (process.env.SEO_ENABLED ?? 'true') !== 'false',
   /** 演示账号统一密码 */
   demoPassword: process.env.DEMO_PASSWORD ?? 'demo1234',
   /** 请求体上限（字节） */

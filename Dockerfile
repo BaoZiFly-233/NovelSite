@@ -7,7 +7,10 @@ ENV NODE_ENV=production \
     DB_FILE=/app/server/data/novelsite.db \
     UPLOAD_DIR=/app/server/data/uploads \
     AUTO_SEED=true \
-    CORS_ORIGINS=http://localhost:5173
+    CORS_ORIGINS=http://localhost:5173 \
+    PUBLIC_SITE_URL=http://localhost:5173 \
+    PUBLIC_API_URL=http://localhost:8787 \
+    SEO_ENABLED=true
 
 WORKDIR /app
 

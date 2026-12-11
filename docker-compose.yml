@@ -16,6 +16,9 @@ services:
       UPLOAD_DIR: /app/server/data/uploads
       AUTO_SEED: "true"
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-http://localhost:5173}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8787}
+      SEO_ENABLED: ${SEO_ENABLED:-true}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-change-me-please}
       SESSION_DAYS: ${SESSION_DAYS:-30}
       METRICS_TOKEN: ${METRICS_TOKEN:-}

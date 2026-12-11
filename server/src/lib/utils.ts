@@ -47,6 +47,20 @@ export function splitParagraphs(content: string): string[] {
     .filter(Boolean)
 }
 
+export function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+/** XML / 属性值转义 */
+export function escapeXml(value: string): string {
+  return escapeHtml(value)
+}
+
 export function excerpt(text: string, n = 80): string {
   const clean = text.replace(/\s+/g, ' ').trim()
   return clean.length > n ? `${clean.slice(0, n)}…` : clean
