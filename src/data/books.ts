@@ -9,6 +9,7 @@ export const SEED_BOOKS: Book[] = [
   {
     id: 'b1',
     title: '青崖白鹿',
+    coverUrl: '/hero/white-deer.webp',
     author: '青崖散人',
     authorId: 'u_a1',
     category: '仙侠',
@@ -38,6 +39,7 @@ export const SEED_BOOKS: Book[] = [
   {
     id: 'b2',
     title: '深空回信',
+    coverUrl: '/hero/deep-space.webp',
     author: '轨道上的猫',
     authorId: 'u_a2',
     category: '科幻',

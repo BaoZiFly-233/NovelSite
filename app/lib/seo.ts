@@ -11,7 +11,7 @@ export function absolute(path: string): string {
 
 /** 后端资源（OG 图 / 上传图）走 PUBLIC_API_URL，页面路由走站点域名。 */
 export function assetAbsolute(path: string): string {
-  if (!path) return absolute('/hero/spring.svg')
+  if (!path) return absolute('/brand/sea-breeze.jpg')
   if (/^(https?:|data:|blob:)/.test(path)) return path
   if (path.startsWith('/og/') || path.startsWith('/uploads/')) {
     const api =
@@ -39,7 +39,7 @@ interface MetaInput {
 
 export function seoMeta(input: MetaInput) {
   const url = absolute(input.path)
-  const image = assetAbsolute(input.image ?? '/hero/spring.svg')
+  const image = assetAbsolute(input.image ?? '')
   return [
     { title: input.title },
     { name: 'description', content: excerpt(input.description, 200) },

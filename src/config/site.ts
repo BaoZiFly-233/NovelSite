@@ -6,7 +6,7 @@ export const SITE = {
   /** 导航栏 / 页脚使用的短名 */
   short: 'ML据点',
   tagline: '原创作品据点',
-  desc: '以「有男不玩」为核心理念的民间团体据点。原创 ML 作品展览、同好交流、用爱发电——没有广告，没有付费章节。',
+  desc: '海风团的原创 ML 作品文库。免费阅读，书友交流在贴吧。',
   since: 2023,
   helper: '据点小助手',
   /** localStorage 键前缀（改动后旧数据会失效） */
@@ -31,7 +31,7 @@ export const NAV: NavItem[] = [
   { label: '首页', href: '/' },
   { label: '展览', href: '/browse' },
   { label: '排行', href: '/ranking' },
-  { label: '社区', href: '/community' },
+  { label: '书架', href: '/shelf' },
   { label: '创作', href: '/creator' },
 ]
 
