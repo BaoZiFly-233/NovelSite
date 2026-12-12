@@ -13,6 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { CATEGORIES, type SortId, SORT_OPTIONS } from '@/config/site'
 import { cn } from '@/lib/utils'
 import { useBooks } from '@/services/book.service'
+import { useContentSnapshot } from '@/lib/content-context'
 
 const PAGE_SIZE = 24
 const WORD_RANGES = [
@@ -26,7 +27,13 @@ export default function BrowsePage() {
   const [params, setParams] = useSearchParams()
   const books = useBooks()
   const [view, setView] = useState<'grid' | 'list'>('grid')
-  const [page, setPage] = useState(1)
+  const metadata = useContentSnapshot()?.browsePage
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const setPage = (value: number) => {
+    const next = new URLSearchParams(params)
+    next.set('page', String(value))
+    setParams(next)
+  }
 
   const category = params.get('category') ?? '全部'
   const status = params.get('status') ?? 'all'
@@ -39,8 +46,8 @@ export default function BrowsePage() {
     const next = new URLSearchParams(params)
     if (!value || value === 'all' || value === '全部') next.delete(key)
     else next.set(key, value)
+    next.delete('page')
     setParams(next)
-    setPage(1)
   }
 
   const toggleTag = (tag: string) => {
@@ -48,13 +55,12 @@ export default function BrowsePage() {
     const cur = next.getAll('tag')
     next.delete('tag')
     for (const t of cur.includes(tag) ? cur.filter((x) => x !== tag) : [...cur, tag]) next.append('tag', t)
+    next.delete('page')
     setParams(next)
-    setPage(1)
   }
 
   const reset = () => {
     setParams(new URLSearchParams())
-    setPage(1)
   }
 
   const popularTags = useMemo(() => {
@@ -65,6 +71,7 @@ export default function BrowsePage() {
   }, [books, category])
 
   const filtered = useMemo(() => {
+    if (metadata) return books
     let list = books.filter((b) => {
       if (category !== '全部' && b.category !== category) return false
       if (status !== 'all' && b.status !== status) return false
@@ -90,11 +97,12 @@ export default function BrowsePage() {
         break
     }
     return list
-  }, [books, category, status, sort, words, tags])
+  }, [books, category, status, sort, words, tags, metadata])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const totalPages = Math.max(1, metadata?.totalPages ?? Math.ceil(filtered.length / PAGE_SIZE))
   const current = Math.min(page, totalPages)
-  const paged = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const paged = metadata ? books : filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const pageNumbers = [...new Set([1, ...Array.from({ length: 5 }, (_, index) => current - 2 + index), totalPages])].filter((value) => value >= 1 && value <= totalPages)
   const hasFilter = category !== '全部' || status !== 'all' || words !== 'all' || tags.length > 0
 
   const filterPanel = (
@@ -188,7 +196,7 @@ export default function BrowsePage() {
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
       <header className="mb-6">
         <h1 className="text-2xl font-bold sm:text-3xl">分类书库</h1>
-        <p className="mt-1 text-sm text-muted-foreground">共 {books.length} 本作品 · 按分类、状态、字数与标签筛选</p>
+        <p className="mt-1 text-sm text-muted-foreground">共 {metadata?.total ?? books.length} 本作品 · 按分类、状态、字数与标签筛选</p>
       </header>
 
       <div className="flex gap-8">
@@ -214,7 +222,7 @@ export default function BrowsePage() {
             </Sheet>
 
             <span className="text-sm text-muted-foreground">
-              找到 <b className="font-medium text-foreground">{filtered.length}</b> 本
+              找到 <b className="font-medium text-foreground">{metadata?.total ?? filtered.length}</b> 本
               {category !== '全部' && ` · ${category}`}
             </span>
 
@@ -280,8 +288,8 @@ export default function BrowsePage() {
             </Empty>
           ) : view === 'grid' ? (
             <div className="grid grid-cols-3 gap-x-4 gap-y-7 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6">
-              {paged.map((b) => (
-                <BookCard key={b.id} book={b} />
+              {paged.map((b, index) => (
+                <BookCard key={b.id} book={b} priority={index < 6} />
               ))}
             </div>
           ) : (
@@ -300,11 +308,11 @@ export default function BrowsePage() {
                     href="#"
                     onClick={(e) => {
                       e.preventDefault()
-                      setPage((p) => Math.max(1, p - 1))
+                      setPage(Math.max(1, current - 1))
                     }}
                   />
                 </PaginationItem>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                {pageNumbers.map((p) => (
                   <PaginationItem key={p}>
                     <PaginationLink
                       href="#"
@@ -323,7 +331,7 @@ export default function BrowsePage() {
                     href="#"
                     onClick={(e) => {
                       e.preventDefault()
-                      setPage((p) => Math.min(totalPages, p + 1))
+                      setPage(Math.min(totalPages, current + 1))
                     }}
                   />
                 </PaginationItem>

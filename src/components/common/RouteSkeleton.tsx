@@ -1,0 +1,7 @@
+import { Skeleton } from '@/components/ui/skeleton'
+
+export function RouteSkeleton({ pathname }: { pathname: string }) {
+  if (pathname.startsWith('/read/')) return <div className="mx-auto min-h-svh max-w-3xl space-y-7 px-6 py-20" aria-label="正在加载章节"><Skeleton className="mx-auto h-9 w-3/4" />{Array.from({ length: 12 }, (_, index) => <Skeleton key={index} className={index % 3 === 0 ? 'h-6 w-4/5' : 'h-6 w-full'} />)}</div>
+  if (pathname.startsWith('/book/')) return <div className="mx-auto max-w-6xl space-y-10 px-4 py-10" aria-label="正在加载作品"><div className="flex gap-6"><Skeleton className="aspect-[2/3] w-36 shrink-0 sm:w-48" /><div className="flex-1 space-y-5"><Skeleton className="h-9 w-3/4" /><Skeleton className="h-5 w-1/2" /><Skeleton className="h-24 w-full" /></div></div><Skeleton className="h-8 w-32" /><div className="grid gap-4 sm:grid-cols-3">{Array.from({ length: 12 }, (_, index) => <Skeleton key={index} className="h-9 w-full" />)}</div></div>
+  return <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-10 sm:px-6" aria-label="正在加载书库"><Skeleton className="h-8 w-48" /><Skeleton className="h-10 w-full" /><div className="grid grid-cols-3 gap-4 sm:grid-cols-6">{Array.from({ length: 12 }, (_, index) => <div key={index} className="space-y-3"><Skeleton className="aspect-[2/3] w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-3 w-3/5" /></div>)}</div></div>
+}

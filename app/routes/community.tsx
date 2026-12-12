@@ -1,4 +1,6 @@
-import { useLoaderData } from 'react-router'
+import { useLoaderData, type LoaderFunctionArgs } from 'react-router'
+import { withApiRequest } from '../lib/api.server'
+export { RouteErrorBoundary as ErrorBoundary } from '../lib/route-error'
 
 import { ContentProvider } from '@/lib/content-context'
 import CommunityPage from '@/pages/CommunityPage'
@@ -7,8 +9,8 @@ import { publicHeaders } from '../lib/cache'
 import { loadCommunity } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 
-export async function loader() {
-  return { snapshot: await loadCommunity() }
+export async function loader({ request }: LoaderFunctionArgs) {
+  return withApiRequest(request, async () => ({ snapshot: await loadCommunity() }))
 }
 
 export default function CommunityRoute() {
@@ -22,12 +24,10 @@ export default function CommunityRoute() {
 
 export function meta() {
   return seoMeta({
-    title: `社区 · ${SITE_NAME}`,
-    description: '读者动态、话题、书单与共读讨论。',
+    title: `主题书单 · ${SITE_NAME}`,
+    description: '书友整理的原创小说主题书单。',
     path: '/community',
   })
 }
 
-export function headers() {
-  return publicHeaders()
-}
+export const headers = publicHeaders

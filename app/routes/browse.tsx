@@ -1,4 +1,6 @@
-import { useLoaderData } from 'react-router'
+import { useLoaderData, type LoaderFunctionArgs } from 'react-router'
+import { withApiRequest } from '../lib/api.server'
+export { RouteErrorBoundary as ErrorBoundary } from '../lib/route-error'
 
 import { ContentProvider } from '@/lib/content-context'
 import BrowsePage from '@/pages/BrowsePage'
@@ -7,8 +9,8 @@ import { publicHeaders } from '../lib/cache'
 import { loadBrowse } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 
-export async function loader() {
-  return { snapshot: await loadBrowse() }
+export async function loader({ request }: LoaderFunctionArgs) {
+  return withApiRequest(request, async () => ({ snapshot: await loadBrowse(request) }))
 }
 
 export default function BrowseRoute() {
@@ -28,6 +30,4 @@ export function meta() {
   })
 }
 
-export function headers() {
-  return publicHeaders()
-}
+export const headers = publicHeaders

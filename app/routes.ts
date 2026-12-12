@@ -12,6 +12,7 @@ export default [
     route('notifications', 'routes/notifications.tsx'),
     route('u/:id', 'routes/profile.tsx'),
     route('creator', 'routes/creator.tsx'),
+    route('admin', 'routes/admin.tsx'),
     route('promote', 'routes/promote.tsx'),
     route('search', 'routes/search.tsx'),
     route('settings', 'routes/settings.tsx'),

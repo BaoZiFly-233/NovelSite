@@ -20,6 +20,11 @@ export function NotificationBell() {
   const unread = unreadCount(items)
   const [ring, setRing] = useState(false)
   const [tab, setTab] = useState<'all' | 'unread'>('all')
+  const failed = useNotificationService((state) => state.failed)
+
+  useEffect(() => {
+    if (open) void useNotificationService.getState().refresh()
+  }, [open])
 
   useEffect(() => {
     if (ping === 0) return
@@ -42,7 +47,7 @@ export function NotificationBell() {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[360px] p-0">
+      <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] p-0">
         <div className="flex items-center justify-between border-b px-3 py-2">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">通知</span>
@@ -75,7 +80,7 @@ export function NotificationBell() {
               ))}
             </div>
           ) : (
-            <p className="px-4 py-10 text-center text-xs text-muted-foreground">没有未读通知</p>
+              <p className="px-4 py-10 text-center text-xs text-muted-foreground">{failed ? '通知加载失败' : '暂无通知'}</p>
           )}
         </ScrollArea>
         <div className="border-t p-1.5">

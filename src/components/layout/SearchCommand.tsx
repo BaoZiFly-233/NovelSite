@@ -1,4 +1,4 @@
-import { Compass, Flame, History, Search, Sparkles, Trophy, User, Users } from 'lucide-react'
+import { Compass, Flame, History, Search, Sparkles, Trophy, User } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouteNavigate } from '@/lib/route-motion'
 
@@ -20,7 +20,6 @@ import { useUIStore } from '@/services/ui.service'
 const QUICK_NAV = [
   { label: '分类书库', href: '/browse', icon: Compass },
   { label: '排行榜', href: '/ranking', icon: Trophy },
-  { label: '社区动态', href: '/community', icon: Users },
   { label: '创作中心', href: '/creator', icon: Sparkles },
   { label: '我的书架', href: '/shelf', icon: User },
 ]

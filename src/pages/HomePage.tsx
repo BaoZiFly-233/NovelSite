@@ -1,8 +1,9 @@
-import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Flame, Heart, MessageCircle, RefreshCw, Sparkles, Star, ThumbsUp, TrendingUp, Users } from 'lucide-react'
+import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Flame, MessageCircle, Pause, Play, RefreshCw, Sparkles, Star, ThumbsUp, TrendingUp } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useEffect, useMemo, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
-import { useRouteNavigate } from '@/lib/route-motion'
+import { useMotionMode } from '@/lib/route-motion'
+import { assetUrl } from '@/lib/api'
 
 import { BookCard, BookRankItem, BookRow } from '@/components/book/BookCard'
 import { BookCover } from '@/components/common/BookCover'
@@ -11,19 +12,17 @@ import { LevelBadge } from '@/components/common/LevelBadge'
 import { PromoBanner, PromoCard } from '@/components/common/Promo'
 import { SectionHeader } from '@/components/common/SectionHeader'
 import { UserAvatar } from '@/components/common/UserAvatar'
-import { PostCard } from '@/components/social/PostCard'
-import { UserCard } from '@/components/social/UserCard'
-import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { type CarouselApi, Carousel, CarouselContent, CarouselItem } from '@/components/ui/carousel'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CATEGORIES } from '@/config/site'
-import { SEED_TOPICS } from '@/data/community'
 import { HERO_SLIDES, PROMOS } from '@/data/promo'
-import { useContentComments, useContentHero, useContentPosts, useContentPromos, useContentTopics, useContentUsers } from '@/lib/content-hooks'
-import { cn, formatCount, mulberry32, shuffle } from '@/lib/utils'
+import { useContentComments, useContentHero, useContentPromos } from '@/lib/content-hooks'
+import { cn, formatCount } from '@/lib/utils'
+import { usePublicBooks } from '@/hooks/use-public-books'
+import { useContentSnapshot } from '@/lib/content-context'
 import { rankBooks, useBooks, useChapters } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { useUser } from '@/services/user.service'
@@ -31,35 +30,26 @@ import type { Book, CategoryId, Promo } from '@/types'
 
 const HOT_TABS: CategoryId[] = ['玄幻', '仙侠', '科幻', '悬疑', '言情', '轻小说']
 const UPDATE_TABS: CategoryId[] = ['玄幻', '仙侠', '奇幻', '科幻', '悬疑', '言情', '历史', '都市', '轻小说', '无限流']
-const HERO_ICONS: Record<string, typeof Sparkles> = { Sparkles, Users, Heart, BookOpen }
 
 export default function HomePage() {
   const books = useBooks()
-  const posts = useContentPosts()
+  const sections = useContentSnapshot()?.homeSections
   const comments = useContentComments()
-  const users = useContentUsers()
   const promos = useContentPromos(PROMOS)
-  const topics = useContentTopics(SEED_TOPICS)
-  const [cat, setCat] = useState<CategoryId>('玄幻')
+  const [cat, setCat] = useState<CategoryId | '全部'>('全部')
   const [updateCat, setUpdateCat] = useState<'全部' | CategoryId>('全部')
   const [rankTab, setRankTab] = useState<'hot' | 'rise' | 'new'>('hot')
   const [shelfTab, setShelfTab] = useState<'new' | 'done' | 'random'>('new')
   const [seed, setSeed] = useState(0)
 
-  // 分类下不足 12 本时，用其他分类的热门作品补齐，保证版面饱满
-  const hot = useMemo(() => {
-    const own = rankBooks(books, 'hot', cat).slice(0, 12)
-    if (own.length >= 12) return own
-    const ids = new Set(own.map((b) => b.id))
-    return [...own, ...rankBooks(books, 'hot').filter((b) => !ids.has(b.id))].slice(0, 12)
-  }, [books, cat])
-  const ranked = useMemo(() => rankBooks(books, rankTab).slice(0, 8), [books, rankTab])
-  const updates = useMemo(() => rankBooks(books, 'new', updateCat).slice(0, 10), [books, updateCat])
-  const shelf = useMemo(() => {
-    if (shelfTab === 'new') return rankBooks(books, 'new').slice(0, 6)
-    if (shelfTab === 'done') return rankBooks(books, 'done').slice(0, 6)
-    return shuffle(books, mulberry32(seed + 7)).slice(0, 6)
-  }, [books, shelfTab, seed])
+  const serials = useMemo(() => books.filter(book => book.status === 'serial'), [books])
+  const hotResult = usePublicBooks(cat === '全部' ? null : `books?status=serial&sort=hot&pageSize=12&category=${encodeURIComponent(cat)}`, sections?.featured ?? rankBooks(serials, 'hot').slice(0, 12))
+  const hot = hotResult.books
+  const ranked = sections?.rankings[rankTab]?.slice(0, 8) ?? rankBooks(books, rankTab).slice(0, 8)
+  const updateResult = usePublicBooks(updateCat === '全部' ? null : `books?sort=updated&pageSize=10&category=${encodeURIComponent(updateCat)}`, sections?.updated ?? books.slice(0, 10))
+  const updates = updateResult.books
+  const shelfResult = usePublicBooks(shelfTab === 'random' ? `books?sort=random&pageSize=6&seed=${seed}` : null, shelfTab === 'done' ? sections?.done ?? [] : sections?.fresh ?? [])
+  const shelf = shelfResult.books
   const voices = useMemo(
     () =>
       comments
@@ -68,50 +58,23 @@ export default function HomePage() {
         .slice(0, 8),
     [comments],
   )
-  const feed = useMemo(() => [...posts].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)).slice(0, 3), [posts])
-
-  const stats = [
-    { label: '原创作品', value: books.length },
-    { label: '连载中', value: books.filter((b) => b.status === 'serial').length },
-    { label: '已完结', value: books.filter((b) => b.status === 'done').length },
-    { label: '驻站书友', value: Object.keys(users).length },
-  ]
 
   return (
-    <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6">
-      {/* 首屏 */}
-      <section className="grid gap-3 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-8">
-          <HeroCarousel />
-        </div>
-        <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:col-span-4 lg:grid-cols-1">
-          <PromoCard promo={promos[0]!} />
-          <PromoCard promo={promos[1]!} />
-        </div>
-      </section>
-
-      {/* 指标 */}
-      <section className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="flex items-baseline justify-between rounded-lg border border-border bg-card px-4 py-3">
-            <span className="text-xs text-muted-foreground">{s.label}</span>
-            <span className="text-xl font-semibold tracking-tight">
-              {s.value}
-            </span>
-          </div>
-        ))}
+    <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
+      <section className="-mx-4 sm:mx-0 sm:mt-4" aria-label="海风团原创文库">
+        <HeroCarousel />
       </section>
 
       {/* 分类入口 */}
-      <section className="mt-3">
-        <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <section className="border-b py-2">
+        <div className="no-scrollbar -mx-4 flex justify-between gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           {CATEGORIES.map((c) => (
             <Link
               key={c.id}
               to={`/browse?category=${encodeURIComponent(c.id)}`}
-              className="group flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs transition-colors hover:bg-accent"
+              className="group flex shrink-0 items-center gap-1.5 rounded-md px-2 py-2 text-sm transition-colors hover:bg-accent"
             >
-              <CategoryIcon name={c.icon} className="size-3.5 text-muted-foreground transition-colors group-hover:text-primary" />
+              <CategoryIcon name={c.icon} className="size-4 text-primary" />
               {c.id}
             </Link>
           ))}
@@ -119,15 +82,15 @@ export default function HomePage() {
       </section>
 
       {/* 热门连载 */}
-      <section className="mt-8">
+      <section className="mt-5 sm:mt-7">
         <SectionHeader
           title="热门连载"
-          subtitle="正在被最多人追读的作品"
-          href="/browse"
+          className="mb-4 items-center [&_h2]:border-l-4 [&_h2]:border-rose-300 [&_h2]:pl-2.5 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:tracking-normal"
           action={
-            <Tabs value={cat} onValueChange={(v) => setCat(v as CategoryId)}>
+            <Tabs value={cat} onValueChange={(v) => setCat(v as typeof cat)}>
               <TabsList variant="line" className="h-8">
-                {HOT_TABS.map((c) => (
+                <TabsTrigger value="全部" className="px-2 text-xs">全部</TabsTrigger>
+                {HOT_TABS.filter(category => serials.some(book => book.category === category)).map((c) => (
                   <TabsTrigger key={c} value={c} className="px-2 text-xs">
                     {c}
                   </TabsTrigger>
@@ -136,9 +99,10 @@ export default function HomePage() {
             </Tabs>
           }
         />
-        <div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-6">
-          {hot.map((b) => (
-            <BookCard key={b.id} book={b} />
+        {!hot.length && <Link className="block py-6 text-sm text-primary" to="/browse">{hotResult.error ?? '暂无热门连载，去书库看看'}</Link>}
+        <div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 sm:gap-x-5 md:grid-cols-6">
+          {hot.map((b, index) => (
+            <BookCard key={b.id} book={b} priority={index < 6} />
           ))}
         </div>
       </section>
@@ -163,6 +127,7 @@ export default function HomePage() {
             }
           />
           <ItemGroup className="overflow-hidden rounded-lg border border-border bg-card">
+            {updateResult.error && <p className="p-4 text-sm text-muted-foreground">{updateResult.error}</p>}
             {updates.map((b) => (
               <UpdateRow key={b.id} book={b} />
             ))}
@@ -200,15 +165,14 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 最新段评 */}
-      <section className="mt-8">
-        <SectionHeader title="最新段评" subtitle="阅读页里点击段落，就能看到虚线下的讨论" href="/book/b1" more="去写段评" />
+      {voices.length > 0 && <section className="mt-8">
+        <SectionHeader title="最新段评" />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {voices.map((c) => (
             <VoiceCard key={c.id} comment={c} />
           ))}
         </div>
-      </section>
+      </section>}
 
       {/* 新书 / 完本 / 随机 */}
       <section className="mt-8">
@@ -239,201 +203,128 @@ export default function HomePage() {
           }
         />
         <div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-6">
+          {shelfResult.error && <p className="col-span-full py-4 text-sm text-muted-foreground">{shelfResult.error}</p>}
           {shelf.map((b) => (
             <BookCard key={b.id} book={b} />
           ))}
         </div>
       </section>
 
-      {/* 社区 */}
-      <section className="mt-8 grid gap-3 lg:grid-cols-12">
-        <div className="min-w-0 space-y-3 lg:col-span-8">
-          <SectionHeader title="社区动态" subtitle="书友们的读书日常" href="/community" />
-          {feed.map((p) => (
-            <PostCard key={p.id} post={p} />
-          ))}
-        </div>
-        <aside className="min-w-0 space-y-3 lg:col-span-4">
-          <div className="rounded-lg border border-border bg-card p-4">
-            <h3 className="text-sm font-semibold">热门话题</h3>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {[...topics]
-                .sort((a, b) => b.heat - a.heat)
-                .map((t) => (
-                  <Link key={t.id} to={`/community?tab=feed&topic=${encodeURIComponent(t.name)}`}>
-                    <Badge variant="secondary" className="font-normal hover:bg-accent">
-                      #{t.name}#
-                      <span className="ml-1 text-[10px] text-muted-foreground">{formatCount(t.posts)}</span>
-                    </Badge>
-                  </Link>
-                ))}
-            </div>
-          </div>
-          <div className="rounded-lg border border-border bg-card p-4">
-            <h3 className="text-sm font-semibold">活跃书友</h3>
-            <div className="mt-3 space-y-3">
-              {['u_r2', 'u_a4', 'u_r9', 'u_r10'].map((id) => (
-                <UserCard key={id} userId={id} />
-              ))}
-            </div>
-          </div>
-          <PromoCard promo={promos[3]!} />
-        </aside>
-      </section>
-
       {/* 推广位 */}
-      <section className="mt-8 grid gap-3 sm:grid-cols-3">
-        {promos.slice(2, 5).map((p) => (
+      <section className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {promos.slice(0, 5).map((p) => (
           <PromoCard key={p.id} promo={p} />
         ))}
       </section>
 
-      <section className="mt-8">
-        <PromoBanner promo={promos[5]!} />
-      </section>
+      {promos[5] && <section className="mt-8"><PromoBanner promo={promos[5]} /></section>}
     </div>
   )
 }
 
 function HeroCarousel() {
-  const navigate = useRouteNavigate()
   const hero = useContentHero(HERO_SLIDES)
+  const books = useBooks()
+  const auto = useMotionMode() === 'full'
+  const [paused, setPaused] = useState(false)
   const [api, setApi] = useState<CarouselApi>()
   const [current, setCurrent] = useState(0)
 
   useEffect(() => {
     if (!api) return
-    setCurrent(api.selectedScrollSnap())
-    api.on('select', () => setCurrent(api.selectedScrollSnap()))
+    const onSelect = () => setCurrent(api.selectedScrollSnap())
+    onSelect()
+    api.on('select', onSelect).on('reInit', onSelect)
+    return () => { api.off('select', onSelect).off('reInit', onSelect) }
   }, [api])
 
   useEffect(() => {
-    if (!api) return
-    const t = window.setInterval(() => api.scrollNext(), 6500)
+    if (!api || !auto || paused || hero.length < 2) return
+    const t = window.setInterval(() => {
+      if (document.hidden || api.rootNode().parentElement?.matches(':hover, :focus-within')) return
+      api.scrollNext()
+    }, 6500)
     return () => window.clearInterval(t)
-  }, [api])
+  }, [api, auto, paused, hero.length])
 
-  return (
-    <div className="relative">
-      <Carousel setApi={setApi} opts={{ loop: true }}>
-        <CarouselContent>
-          {hero.map((s) => (
-            <CarouselItem key={s.id}>
-              <HeroSlide promo={s} onGo={() => navigate(s.href)} />
-            </CarouselItem>
-          ))}
-        </CarouselContent>
-      </Carousel>
-      <div className="absolute right-3 bottom-3 flex items-center gap-1">
-        <div className="mr-1 flex gap-1">
-          {hero.map((s, i) => (
-            <button
-              key={s.id}
-              onClick={() => api?.scrollTo(i)}
-              className={cn("relative h-1 rounded-full transition-all after:absolute after:-inset-2 after:content-['']", i === current ? 'w-4 bg-primary' : 'w-1 bg-border')}
-              aria-label={`第 ${i + 1} 张`}
-            />
-          ))}
-        </div>
-        <Button variant="outline" size="icon-xs" onClick={() => api?.scrollPrev()} aria-label="上一张">
-          <ChevronLeft className="size-3.5" />
-        </Button>
-        <Button variant="outline" size="icon-xs" onClick={() => api?.scrollNext()} aria-label="下一张">
-          <ChevronRight className="size-3.5" />
-        </Button>
-      </div>
+  if (!hero.length) return (
+    <div className="relative isolate flex h-60 flex-col items-start justify-center overflow-hidden bg-cyan-950 px-6 text-white sm:h-72 sm:px-12">
+      <picture className="absolute inset-0 -z-10">
+        <source media="(max-width: 639px)" srcSet="/hero/sea-letter-mobile.webp" />
+        <img src="/hero/sea-letter.webp" alt="" fetchPriority="high" className="size-full object-cover object-[75%_center]" />
+      </picture>
+      <h1 className="text-2xl font-bold sm:text-3xl">有男不玩ML <span className="block sm:inline">海风团原创文库</span></h1>
+      <Button asChild variant="secondary" className="mt-5"><Link to="/browse">浏览书库<ArrowRight /></Link></Button>
     </div>
+  )
+
+  const active = hero[current] ?? hero[0]
+  return (
+    <Carousel aria-label="首页推荐" setApi={setApi} opts={{ loop: hero.length > 1, duration: auto ? 25 : 0 }}>
+      <CarouselContent className="ml-0">
+        {hero.map((promo, index) => (
+          <CarouselItem key={promo.id} className="pl-0" inert={index !== current}>
+            <HeroSlide promo={promo} first={index === 0} book={books.find(book => book.id === promo.bookId)} />
+          </CarouselItem>
+        ))}
+      </CarouselContent>
+      <div className="flex min-h-12 items-center gap-2 border-b px-3 sm:px-1">
+        <Button asChild variant="link" size="sm" className="max-w-full shrink px-0">
+          <Link to={active.href}><span className="truncate">{active.cta}</span><ArrowRight /></Link>
+        </Button>
+        <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:block">{active.desc}</span>
+        {hero.length > 1 && <div className="ml-auto flex shrink-0 items-center gap-1">
+          {auto && <Button variant="ghost" size="icon-sm" onClick={() => setPaused(!paused)} aria-label={paused ? '继续轮播' : '暂停轮播'}>
+            {paused ? <Play /> : <Pause />}
+          </Button>}
+          <Button variant="ghost" size="icon-sm" onClick={() => api?.scrollPrev()} aria-label="上一张"><ChevronLeft /></Button>
+          <span className="text-xs tabular-nums text-muted-foreground">{current + 1} / {hero.length}</span>
+          <Button variant="ghost" size="icon-sm" onClick={() => api?.scrollNext()} aria-label="下一张"><ChevronRight /></Button>
+        </div>}
+      </div>
+    </Carousel>
   )
 }
 
-function HeroSlide({ promo, onGo }: { promo: Promo; onGo: () => void }) {
-  const books = useBooks()
-  const book = books.find((b) => b.id === promo.bookId)
-  const Icon = HERO_ICONS[promo.icon] ?? Sparkles
-
-  const body = (
-    <>
-      <div className="flex items-center gap-2">
-        <Badge variant={promo.image ? 'secondary' : 'secondary'} className={cn('text-[10px]', promo.image && 'bg-white/20 text-white')}>
-          {promo.badge}
-        </Badge>
-      </div>
-      <h2 className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">{promo.title}</h2>
-      <p className={cn('mt-1 text-sm', promo.image ? 'text-white/90' : 'text-foreground/80')}>{promo.subtitle}</p>
-      <p className={cn('mt-1 line-clamp-2 text-xs leading-relaxed', promo.image ? 'text-white/75' : 'text-muted-foreground')}>{promo.desc}</p>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant={promo.image ? 'secondary' : 'default'} onClick={onGo}>
-          {promo.cta}
-          <ArrowRight className="size-3.5" />
-        </Button>
-        {book && (
-          <span className={cn('inline-flex items-center gap-3 text-xs', promo.image ? 'text-white/80' : 'text-muted-foreground')}>
-            <span className={cn('inline-flex items-center gap-0.5', !promo.image && 'text-foreground')}>
-              <Star className={cn('size-3', promo.image ? 'fill-white text-white' : 'fill-primary text-primary')} />
-              {book.rating.toFixed(1)}
-            </span>
-            {book.author}
-          </span>
-        )}
-      </div>
-    </>
-  )
-
-  // 有背景图：整张图片横幅 + 渐变压暗，文字压在图上
-  if (promo.image) {
-    return (
-      <div className="relative h-full min-h-[300px] overflow-hidden rounded-lg border border-border sm:h-[312px] sm:min-h-0">
-        <img src={promo.image} alt="" className="absolute inset-0 size-full object-cover" />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/45 to-black/10" />
-        <div className="relative flex h-full flex-col justify-center p-4 pb-12 text-white sm:p-6 sm:pb-12">
-          <div className="max-w-lg">{body}</div>
-        </div>
-      </div>
-    )
-  }
-
+function HeroSlide({ promo, first, book }: { promo: Promo; first: boolean; book?: Book }) {
+  const [failedPoster, setFailedPoster] = useState<string>()
+  const [failedCover, setFailedCover] = useState<string | null>()
+  const poster = promo.image?.trim()
+  const showPoster = poster && poster !== failedPoster
+  const cover = book?.coverUrl && book.coverUrl !== failedCover ? assetUrl(book.coverUrl) : null
   return (
-    <div className="flex h-full min-h-[300px] flex-col gap-4 rounded-lg border border-border bg-card p-4 pb-12 sm:h-[312px] sm:min-h-0 sm:flex-row sm:items-center sm:gap-6 sm:p-6 sm:pb-12">
-      {book ? (
-        <BookCover book={book} size="xl" className="mx-auto w-[120px] sm:mx-0 sm:w-[160px]" />
+    <Link to={promo.href} aria-label={`${promo.title} · ${promo.subtitle} · ${promo.cta}`}
+      data-hero-layout={showPoster ? 'poster' : cover ? 'cover' : 'text'}
+      className="group relative isolate flex h-[clamp(12rem,40vw,22rem)] items-center justify-center overflow-hidden bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:rounded-lg">
+      {showPoster ? (
+        <>
+          <div aria-hidden className="absolute inset-0 -z-10 scale-110 bg-cover bg-center blur-2xl" style={{ backgroundImage: `url(${JSON.stringify(assetUrl(poster))})` }} />
+          <img src={assetUrl(poster)} alt={promo.title} draggable={false} fetchPriority={first ? 'high' : 'low'}
+            className="size-full object-contain" onError={() => setFailedPoster(poster)} />
+        </>
       ) : (
-        <HeroVisual promo={promo} icon={Icon} />
+        <>
+          {cover && <img src={cover} alt="" draggable={false} loading={first ? 'eager' : 'lazy'} decoding="async" className="absolute inset-0 -z-10 size-full object-cover object-[center_35%] opacity-20 dark:opacity-15" />}
+          <div className={cn('flex w-full items-center justify-between gap-4 px-5 sm:px-[9%]', !cover && 'justify-center text-center')}>
+            <div className="min-w-0 max-w-2xl [overflow-wrap:anywhere]">
+              <div className={cn('flex items-center gap-2 text-xs', !cover && 'justify-center')}>
+                <Badge variant="outline" className="max-w-32 truncate">{promo.badge}</Badge>
+                {book && <span className="truncate">{book.author}</span>}
+              </div>
+              <h2 className="mt-3 line-clamp-2 font-serif text-2xl leading-tight font-bold sm:text-4xl lg:text-5xl">{promo.title}</h2>
+              <p className="mt-2 line-clamp-2 text-sm leading-relaxed sm:mt-4 sm:text-lg">{promo.subtitle}</p>
+              {book && <p className="mt-4 hidden items-center gap-2 text-sm sm:flex">
+                <BookOpen />{book.category}
+                {book.rating > 0 && <><Star className="ml-2 size-4 fill-amber-400 text-amber-600" />{book.rating.toFixed(1)}</>}
+              </p>}
+            </div>
+            {book && cover && <div className="w-[28%] max-w-[clamp(6rem,21vw,11.5rem)] shrink-0 sm:mr-[6%]">
+              <BookCover book={book} fluid onImageError={() => setFailedCover(book.coverUrl)} className="shadow-xl transition-transform group-hover:-translate-y-1" />
+            </div>}
+          </div>
+        </>
       )}
-      <div className="flex min-w-0 flex-1 flex-col">{body}</div>
-    </div>
-  )
-}
-
-/** 活动类轮播的视觉：封面拼贴 / 志愿者头像组，避免空着 */
-function HeroVisual({ promo, icon: Icon }: { promo: Promo; icon: typeof Sparkles }) {
-  const books = useBooks()
-  const users = useContentUsers()
-  if (promo.kind === 'recruit') {
-    const team = ['u_e2', 'u_e3', 'u_a1', 'u_r8'].map((id) => users[id]).filter(Boolean)
-    return (
-      <div className="mx-auto flex aspect-[2/3] w-[120px] shrink-0 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border bg-muted/30 sm:mx-0 sm:w-[160px]">
-        <Icon className="size-7 text-muted-foreground" />
-        <AvatarGroup className="justify-center">
-          {team.map((u) => (
-            <Avatar key={u!.id} size="sm">
-              <AvatarFallback className={cn('text-[10px] text-white')} style={{ background: `hsl(${u!.hue} 50% 52%)` }}>
-                {u!.name.slice(0, 1)}
-              </AvatarFallback>
-            </Avatar>
-          ))}
-          <AvatarGroupCount className="size-6 text-[10px]" />
-        </AvatarGroup>
-        <span className="text-[11px] text-muted-foreground">已有 37 位志愿者</span>
-      </div>
-    )
-  }
-  const picks = books.slice(0, 4)
-  return (
-    <div className="mx-auto grid aspect-[2/3] w-[120px] shrink-0 grid-cols-2 gap-1.5 sm:mx-0 sm:w-[160px]">
-      {picks.map((b) => (
-        <BookCover key={b.id} book={b} fluid />
-      ))}
-    </div>
+    </Link>
   )
 }
 
@@ -459,7 +350,7 @@ function VoiceCard({ comment }: { comment: { id: string; authorId: string; conte
   const book = books.find((b) => b.id === comment.bookId)
   return (
     <Link
-      to={book ? `/book/${book.id}` : '/community'}
+      to={book ? `/book/${book.id}` : '/browse'}
       className="group flex flex-col gap-2 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-accent/40"
     >
       <div className="flex items-center gap-2">

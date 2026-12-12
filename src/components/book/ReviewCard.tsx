@@ -36,6 +36,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
   const me = useCurrentUser()
   const book = useBook(showBook ? review.bookId : undefined)
   const liked = useSocialService((s) => s.likedReviews.includes(review.id))
+  const likeCount = useSocialService((state) => state.likes[review.id] ?? review.likes)
   const toggleLike = useSocialService((s) => s.toggleLikeReview)
   const deleteReview = useSocialService((s) => s.deleteReview)
   const thread = useThread('review', review.id)
@@ -79,10 +80,10 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
           variant="ghost"
           size="sm"
           className={cn('text-muted-foreground', liked && 'text-primary')}
-          onClick={() => toggleLike(review.id)}
+          onClick={() => toggleLike(review.id, likeCount)}
         >
           <ThumbsUp className="size-4" />
-          {review.likes || '赞'}
+          {likeCount || '赞'}
         </Button>
         {isMine && (
           <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => deleteReview(review.id)} aria-label="删除书评">

@@ -1,21 +1,10 @@
-import { Bell, BookOpen, Database, Monitor, Moon, Palette, Sun, User } from 'lucide-react'
-import { useState } from 'react'
+import { Bell, BookOpen, Monitor, Moon, Palette, Sun, User } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/common/EmptyState'
 import { ImageUpload } from '@/components/common/ImageUpload'
 import { NotificationPrefsPanel } from '@/components/notification/NotificationPrefsPanel'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { Input } from '@/components/ui/input'
@@ -26,13 +15,13 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { apiUpdateProfile } from '@/lib/api'
+import { nameError } from '@/lib/account-rules'
+import { AccountSecurity } from './AccountSecurity'
+import { TiebaVerification } from './TiebaVerification'
 import { READER_FONTS } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
-import { useBookService } from '@/services/book.service'
-import { useNotificationService } from '@/services/notification.service'
 import { READER_THEMES, useReaderService } from '@/services/reader.service'
-import { useSocialService } from '@/services/social.service'
-import { type ThemeMode, useUIStore } from '@/services/ui.service'
+import { type MotionPreference, type ThemeMode, useUIStore } from '@/services/ui.service'
 import { useCurrentUser, useUserService } from '@/services/user.service'
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -45,38 +34,48 @@ export default function SettingsPage() {
   const me = useCurrentUser()
   const theme = useUIStore((s) => s.theme)
   const setTheme = useUIStore((s) => s.setTheme)
+  const motion = useUIStore((s) => s.motion)
+  const setMotion = useUIStore((s) => s.setMotion)
   const settings = useReaderService((s) => s.settings)
   const setSetting = useReaderService((s) => s.setSetting)
   const [name, setName] = useState(me?.name ?? '')
   const [bio, setBio] = useState(me?.bio ?? '')
   const [location, setLocation] = useState(me?.location ?? '')
   const [avatarUrl, setAvatarUrl] = useState(me?.avatarUrl ?? '')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setName(me?.name ?? '')
+    setBio(me?.bio ?? '')
+    setLocation(me?.location ?? '')
+    setAvatarUrl(me?.avatarUrl ?? '')
+  }, [me?.id, me?.name, me?.bio, me?.location, me?.avatarUrl])
 
   const saveProfile = async () => {
-    if (!me) return
+    if (!me || saving) return
+    const invalid = name !== me.name && nameError(name)
+    if (invalid) {
+      toast.error(invalid)
+      document.getElementById('s-name')?.focus()
+      return
+    }
+    setSaving(true)
     const patch = {
-      name: name.trim() || me.name,
+      name: name.trim(),
       bio: bio.trim(),
       location: location.trim(),
       avatarUrl: avatarUrl || undefined,
     }
     try {
       const updated = await apiUpdateProfile(patch)
-      if (updated) useUserService.getState().upsertApiUser(updated)
-      useUserService.getState().updateProfile(patch)
+      if (updated?.id !== me.id) throw new Error('未收到账号资料更新确认')
+      useUserService.getState().upsertApiUser(updated)
       toast.success('资料已保存')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '保存失败')
+    } finally {
+      setSaving(false)
     }
-  }
-
-  const resetAll = () => {
-    useBookService.getState().reset()
-    useSocialService.getState().reset()
-    useNotificationService.getState().reset()
-    useReaderService.getState().resetSettings()
-    useUserService.getState().reset()
-    toast.success('演示数据已重置')
   }
 
   return (
@@ -104,14 +103,11 @@ export default function SettingsPage() {
             <Palette className="size-3.5" />
             外观
           </TabsTrigger>
-          <TabsTrigger value="data" className="gap-1.5">
-            <Database className="size-3.5" />
-            数据
-          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="profile" className="mt-5">
           {me ? (
+            <>
             <Frame className="max-w-3xl">
               <FramePanel className="grid gap-6 md:grid-cols-[180px_minmax(0,1fr)]">
                 <div className="md:border-e md:border-border/60 md:pe-6">
@@ -120,7 +116,7 @@ export default function SettingsPage() {
                 <div className="space-y-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="s-name">昵称</Label>
-                    <Input id="s-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={16} />
+                    <Input id="s-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="nickname" placeholder="2–24 个字符" />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="s-bio">签名</Label>
@@ -130,10 +126,13 @@ export default function SettingsPage() {
                     <Label htmlFor="s-loc">所在地</Label>
                     <Input id="s-loc" value={location} onChange={(e) => setLocation(e.target.value)} maxLength={16} />
                   </div>
-                  <Button onClick={saveProfile}>保存资料</Button>
+                  <Button disabled={saving} onClick={saveProfile}>{saving ? '正在保存…' : '保存资料'}</Button>
                 </div>
               </FramePanel>
             </Frame>
+            <AccountSecurity key={me.id} user={me} />
+            <TiebaVerification key={'tieba-' + me.id} />
+            </>
           ) : (
             <EmptyState icon="inbox" title="请先登录" />
           )}
@@ -204,7 +203,18 @@ export default function SettingsPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="appearance" className="mt-5">
+        <TabsContent value="appearance" className="mt-5 space-y-5">
+          <div className="max-w-lg">
+            <h3 id="motion-label" className="mb-3 text-base font-bold">界面动效</h3>
+            <Tabs value={motion} onValueChange={(value) => setMotion(value as MotionPreference)}>
+              <TabsList aria-labelledby="motion-label" className="grid w-full grid-cols-4">
+                <TabsTrigger value="system">跟随系统</TabsTrigger>
+                <TabsTrigger value="full">完整</TabsTrigger>
+                <TabsTrigger value="light">轻柔</TabsTrigger>
+                <TabsTrigger value="off">关闭</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
           <div className="max-w-lg rounded-lg border border-border/70 bg-card p-5">
             <h3 className="text-base font-bold">站点主题</h3>
             <p className="mt-1 text-xs text-muted-foreground">阅读页的配色在阅读设置里单独调整</p>
@@ -226,31 +236,6 @@ export default function SettingsPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="data" className="mt-5">
-          <div className="max-w-lg space-y-4 rounded-lg border border-border/70 bg-card p-5">
-            <div>
-              <h3 className="text-base font-bold">演示数据</h3>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                当前是纯前端演示：书架、动态、评论、通知等数据都保存在你的浏览器 localStorage 里。重置会恢复到初始状态。
-              </p>
-            </div>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="destructive">重置全部演示数据</Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>确定要重置吗？</AlertDialogTitle>
-                  <AlertDialogDescription>你的书架、动态、评论与通知都会恢复到初始状态，此操作无法撤销。</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>取消</AlertDialogCancel>
-                  <AlertDialogAction onClick={resetAll}>确认重置</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </div>
-        </TabsContent>
       </Tabs>
     </div>
   )

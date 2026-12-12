@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { copyText } from '@/lib/utils'
-import { useSocialService } from '@/services/social.service'
 import type { Book } from '@/types'
 
 interface ShareDialogProps {
@@ -19,7 +18,6 @@ interface ShareDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-/** 站内推广：生成带二维码的分享卡片 + 复制链接 + 分享到社区 */
 export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
   const [qr, setQr] = useState('')
   const origin = useSyncExternalStore(
@@ -36,20 +34,10 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
       .catch(() => setQr(''))
   }, [open, link, origin])
 
-  const copy = async () => {
-    await copyText(link)
-    toast.success('链接已复制')
-  }
-
-  const shareToCommunity = () => {
-    const post = useSocialService.getState().createPost({
-      content: `推荐《${book.title}》：${book.tagline ?? book.synopsis.slice(0, 40)}`,
-      topics: ['新书推荐'],
-      bookId: book.id,
-    })
-    if (post) {
-      onOpenChange(false)
-    }
+  const copy = async (recommend = false) => {
+    const text = recommend ? `推荐《${book.title}》 · ${book.author}\n${book.tagline || book.synopsis.slice(0, 80)}\n${link}` : link
+    if (await copyText(text)) toast.success(recommend ? '推荐语和链接已复制，可粘贴到贴吧' : '链接已复制')
+    else toast.error('复制失败，请手动复制链接')
   }
 
   return (
@@ -97,9 +85,9 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
             复制
           </Button>
         </div>
-        <Button onClick={shareToCommunity}>
+        <Button onClick={() => void copy(true)}>
           <Share2 className="size-4" />
-          分享到社区
+          复制贴吧推荐语
         </Button>
       </DialogContent>
     </Dialog>

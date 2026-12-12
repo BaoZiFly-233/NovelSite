@@ -1,4 +1,4 @@
-import { Library, LogOut, PenLine, Settings, User } from 'lucide-react'
+import { Library, LogOut, PenLine, Settings, Shield, User } from 'lucide-react'
 import { useRouteNavigate } from '@/lib/route-motion'
 import { RouteLink } from '@/lib/RouteLink'
 import { toast } from 'sonner'
@@ -13,12 +13,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { apiLogout } from '@/lib/api'
-import { ROLE_LABEL, useCurrentUser, useUserService } from '@/services/user.service'
+import { ROLE_LABEL, useCurrentUser } from '@/services/user.service'
 
 export function UserMenu() {
   const navigate = useRouteNavigate()
   const user = useCurrentUser()
-  const logout = useUserService((s) => s.logout)
   if (!user) return null
 
   return (
@@ -52,13 +51,12 @@ export function UserMenu() {
           <RouteLink to="/settings"><Settings className="size-4" />设置</RouteLink>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
+        {user.role === 'admin' && <DropdownMenuItem asChild><RouteLink to="/admin"><Shield className="size-4" />管理工作台</RouteLink></DropdownMenuItem>}
         <DropdownMenuItem
           onSelect={() => {
-            void apiLogout().finally(() => {
-              logout()
-              toast('已退出登录')
-              navigate('/')
-            })
+            void apiLogout()
+            toast('已退出登录')
+            navigate('/')
           }}
         >
           <LogOut className="size-4" />

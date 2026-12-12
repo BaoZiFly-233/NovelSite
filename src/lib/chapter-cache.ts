@@ -1,0 +1,40 @@
+import { publicRequest } from './api'
+import type { ChapterResponse } from '../../shared/contracts/reader'
+import type { Book, CategoryId } from '@/types'
+import type { ContentSnapshot } from './content-context'
+
+const chapters = new Map<string, { value: ChapterResponse; expiresAt: number }>()
+const pending = new Map<string, Promise<ChapterResponse>>()
+
+export function chapterSnapshot(payload: ChapterResponse): ContentSnapshot {
+  const { chapter, book, navigation, rating } = payload
+  return {
+    bookById: { [book.id]: { ...book, category: book.category as CategoryId, chapters: navigation.total } as Book },
+    chapterById: { [chapter.id]: chapter }, navigation,
+    rating: { ...rating, mine: ['good', 'normal', 'bad'].includes(rating.mine ?? '') ? rating.mine as 'good' | 'normal' | 'bad' : null },
+    paraStats: Object.fromEntries(payload.stats.paragraphComments.map(({ index, count }) => [index, { count, top: null }])),
+  }
+}
+
+export function cachedChapter(id: string): ChapterResponse | undefined {
+  const item = chapters.get(id)
+  if (!item || item.expiresAt < Date.now()) { chapters.delete(id); return }
+  chapters.delete(id)
+  chapters.set(id, item)
+  return item.value
+}
+
+export async function fetchChapter(id: string): Promise<ChapterResponse> {
+  const existing = cachedChapter(id)
+  if (existing) return existing
+  const inflight = pending.get(id)
+  if (inflight) return inflight
+  const request = publicRequest<ChapterResponse>(`chapters/${encodeURIComponent(id)}?track=false`).then((value) => {
+    if (value.chapter.id !== id || value.chapter.bookId !== value.book.id) throw new Error('章节数据不完整')
+    chapters.set(id, { value, expiresAt: Date.now() + 120_000 })
+    if (chapters.size > 12) chapters.delete(chapters.keys().next().value!)
+    return value
+  }).finally(() => pending.delete(id))
+  pending.set(id, request)
+  return request
+}

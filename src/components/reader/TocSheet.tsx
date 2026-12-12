@@ -1,51 +1,50 @@
 import { ArrowDownUp, Search } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
-import type { ChapterMeta } from '@/services/book.service'
+import { useChapterPage } from '@/hooks/use-chapter-page'
 
 interface TocSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   bookTitle: string
-  chapters: ChapterMeta[]
+  bookId: string
+  total: number
+  currentIndex: number
   currentId: string
   onSelect: (id: string) => void
 }
 
-export function TocSheet({ open, onOpenChange, bookTitle, chapters, currentId, onSelect }: TocSheetProps) {
+export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, currentIndex, currentId, onSelect }: TocSheetProps) {
   const [q, setQ] = useState('')
   const [reverse, setReverse] = useState(false)
   const currentRef = useRef<HTMLButtonElement>(null)
-
-  const list = useMemo(() => {
-    const key = q.trim().toLowerCase()
-    const filtered = key ? chapters.filter((c) => c.title.toLowerCase().includes(key)) : chapters
-    return reverse ? [...filtered].reverse() : filtered
-  }, [chapters, q, reverse])
+  const [page, setPage] = useState(Math.floor(currentIndex / 100) + 1)
+  const result = useChapterPage(bookId, page, reverse, q, open)
+  const list = result.value?.data ?? []
 
   useEffect(() => {
     if (!open) return
     const t = window.setTimeout(() => currentRef.current?.scrollIntoView({ block: 'center' }), 120)
     return () => window.clearTimeout(t)
-  }, [open])
+  }, [open, result.value])
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="left" className="flex w-[320px] flex-col gap-0 p-0 sm:max-w-[360px]">
         <SheetHeader className="border-b p-4">
           <SheetTitle className="">{bookTitle}</SheetTitle>
-          <SheetDescription>共 {chapters.length} 章</SheetDescription>
+          <SheetDescription>共 {total} 章</SheetDescription>
           <div className="mt-2 flex gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索章节" className="h-8 pl-8" />
+              <Input value={q} onChange={(event) => { setQ(event.target.value); setPage(1) }} placeholder="搜索章节" className="h-8 pl-8" />
             </div>
-            <Button variant="outline" size="icon" onClick={() => setReverse((v) => !v)} aria-label="倒序">
+            <Button variant="outline" size="icon" onClick={() => { setReverse((value) => !value); setPage(1) }} aria-label="倒序">
               <ArrowDownUp className="size-4" />
             </Button>
           </div>
@@ -73,9 +72,14 @@ export function TocSheet({ open, onOpenChange, bookTitle, chapters, currentId, o
                 </button>
               )
             })}
-            {list.length === 0 && <p className="py-10 text-center text-xs text-muted-foreground">没有找到章节</p>}
+            {list.length === 0 && <p className="py-10 text-center text-xs text-muted-foreground">{result.error ?? (result.value ? '没有找到章节' : '正在加载目录…')}</p>}
           </div>
         </ScrollArea>
+        {(result.value?.meta.totalPages ?? 0) > 1 && <div className="flex items-center justify-between border-t p-3 text-xs">
+          <Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>上一页</Button>
+          <span>{page} / {result.value?.meta.totalPages}</span>
+          <Button variant="ghost" size="sm" disabled={!result.value?.meta.hasMore} onClick={() => setPage((value) => value + 1)}>下一页</Button>
+        </div>}
       </SheetContent>
     </Sheet>
   )

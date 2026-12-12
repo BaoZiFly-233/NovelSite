@@ -119,9 +119,9 @@ function Composer({ targetType, targetId, bookId, chapterId, paraIndex, placehol
     )
   }
 
-  const submit = () => {
+  const submit = async () => {
     if (!text.trim()) return
-    const ok = addComment({
+    const ok = await addComment({
       targetType,
       targetId,
       content: text,
@@ -185,6 +185,7 @@ function CommentItem({ c, ownerId, targetType, targetId, bookId, chapterId, para
   const users = useUserService((s) => s.users)
   const me = useCurrentUser()
   const liked = useSocialService((s) => s.likedComments.includes(c.id))
+  const likeCount = useSocialService((state) => state.likes[c.id] ?? c.likes)
   const toggleLike = useSocialService((s) => s.toggleLikeComment)
   const deleteComment = useSocialService((s) => s.deleteComment)
   const [replying, setReplying] = useState(false)
@@ -217,11 +218,11 @@ function CommentItem({ c, ownerId, targetType, targetId, bookId, chapterId, para
         <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
           <span><TimeAgo date={c.createdAt} /></span>
           <button
-            onClick={() => toggleLike(c.id)}
+            onClick={() => toggleLike(c.id, c.likes)}
             className={cn('inline-flex items-center gap-1 transition-colors hover:text-primary', liked && 'text-primary')}
           >
             <ThumbsUp className="size-3" />
-            {c.likes || '赞'}
+            {likeCount || '赞'}
           </button>
           {depth === 0 && (
             <button onClick={() => setReplying((v) => !v)} className="inline-flex items-center gap-1 transition-colors hover:text-primary">

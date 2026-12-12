@@ -1,5 +1,5 @@
 import { BellRing, CheckCheck, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { EmptyState } from '@/components/common/EmptyState'
 import { NotificationItem } from '@/components/notification/NotificationItem'
@@ -21,6 +21,9 @@ export default function NotificationsPage() {
   const simulate = useNotificationService((s) => s.simulate)
   const [type, setType] = useState<'all' | NotificationType>('all')
   const [onlyUnread, setOnlyUnread] = useState(false)
+  const failed = useNotificationService((state) => state.failed)
+  const refresh = useNotificationService((state) => state.refresh)
+  useEffect(() => { void refresh() }, [refresh])
 
   const unread = unreadCount(items)
   const filtered = useMemo(
@@ -35,7 +38,7 @@ export default function NotificationsPage() {
         <div>
           <h1 className="text-2xl font-bold sm:text-3xl">通知中心</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            共 {items.length} 条通知{unread > 0 && ` · ${unread} 条未读`}
+            最近 {items.length} 条通知{unread > 0 && ` · ${unread} 条未读`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -73,7 +76,7 @@ export default function NotificationsPage() {
           </div>
 
           <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
-            {filtered.length > 0 ? (
+            {failed ? <Button variant="outline" onClick={refresh}>通知加载失败，重试</Button> : filtered.length > 0 ? (
               <div className="divide-y divide-border/40 p-1">
                 {filtered.map((n) => (
                   <NotificationItem key={n.id} n={n} onRead={markRead} onRemove={remove} />
@@ -88,20 +91,22 @@ export default function NotificationsPage() {
         <aside className="space-y-4">
           <NotificationPrefsPanel />
 
-          <div className="rounded-lg border border-dashed border-border p-4">
-            <h3 className="text-base font-bold">演示工具</h3>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              真实后端接入后，通知由服务端推送。这里可以手动模拟一条他人互动。
-            </p>
-            <label className="mt-3 flex cursor-pointer items-center justify-between gap-3">
-              <span className="text-sm">模拟实时互动</span>
-              <Switch checked={prefs.demoRealtime} onCheckedChange={(v) => setPref('demoRealtime', v)} aria-label="模拟实时互动" />
-            </label>
-            <Button variant="outline" size="sm" className="mt-3 w-full" onClick={() => simulate()}>
-              <BellRing className="size-3.5" />
-              模拟一条新通知
-            </Button>
-          </div>
+          {import.meta.env.DEV && (
+            <div className="rounded-lg border border-dashed border-border p-4">
+              <h3 className="text-base font-bold">演示工具</h3>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                真实后端接入后，通知由服务端推送。这里可以手动模拟一条他人互动。
+              </p>
+              <label className="mt-3 flex cursor-pointer items-center justify-between gap-3">
+                <span className="text-sm">模拟实时互动</span>
+                <Switch checked={prefs.demoRealtime} onCheckedChange={(v) => setPref('demoRealtime', v)} aria-label="模拟实时互动" />
+              </label>
+              <Button variant="outline" size="sm" className="mt-3 w-full" onClick={() => simulate()}>
+                <BellRing className="size-3.5" />
+                模拟一条新通知
+              </Button>
+            </div>
+          )}
         </aside>
       </div>
     </div>

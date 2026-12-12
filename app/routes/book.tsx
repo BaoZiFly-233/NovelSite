@@ -1,5 +1,5 @@
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router'
-import { useLoaderData } from 'react-router'
+import { data, useLoaderData } from 'react-router'
 
 import { ContentProvider } from '@/lib/content-context'
 import BookDetailPage from '@/pages/BookDetailPage'
@@ -8,18 +8,20 @@ import type { Book } from '@/types'
 import { publicHeaders } from '../lib/cache'
 import { loadBook } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
+import { withApiRequest } from '../lib/api.server'
+export { RouteErrorBoundary as ErrorBoundary } from '../lib/route-error'
 
-export async function loader({ params }: LoaderFunctionArgs) {
+export async function loader({ params, request }: LoaderFunctionArgs) {
   const id = params.id ?? ''
-  const snapshot = await loadBook(id)
-  return { id, book: snapshot.book, snapshot }
+  const snapshot = await withApiRequest(request, () => loadBook(id))
+  return data({ id, book: snapshot.book, snapshot }, snapshot.unavailableSections?.length ? { headers: { 'Cache-Control': 'no-store' } } : undefined)
 }
 
 export default function BookRoute() {
   const { snapshot } = useLoaderData<typeof loader>()
   return (
     <ContentProvider value={snapshot}>
-      <BookDetailPage />
+      <BookDetailPage key={snapshot.book.id} />
     </ContentProvider>
   )
 }
@@ -41,7 +43,7 @@ export const meta: MetaFunction<typeof loader> = ({ data, params }) => {
       description: book.synopsis,
       path,
       type: 'book',
-      image: book.coverUrl ?? `/og/book/${book.id}.svg`,
+      image: `/og/book/${book.id}.png`,
     }),
     { name: 'keywords', content: [book.title, book.author, book.category, ...book.tags].join('、') },
     { property: 'book:author', content: book.author },
@@ -49,6 +51,4 @@ export const meta: MetaFunction<typeof loader> = ({ data, params }) => {
   ]
 }
 
-export function headers() {
-  return publicHeaders()
-}
+export const headers = publicHeaders

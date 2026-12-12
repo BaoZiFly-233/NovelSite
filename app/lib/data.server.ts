@@ -1,224 +1,122 @@
-import type { Book, BookList, Chapter, Comment, Post, Promo, Review, Topic, User } from '@/types'
+import type { Book, BookList, Comment, Promo, Review, User } from '@/types'
 import type { ChapterMeta } from '@/services/book.service'
-import { paraStats } from '@/services/social.service'
+import type { ContentSnapshot } from '@/lib/content-context'
+import type { ChapterResponse } from '../../shared/contracts/reader'
 
 import { apiGet, apiGetPaged } from './api.server'
-import type { ContentSnapshot } from '@/lib/content-context'
 
 interface ApiBook extends Book {
-  authorInfo?: unknown
+  authorInfo?: User
 }
 interface ApiComment extends Comment {
-  replies?: Comment[]
-}
-interface ApiPost extends Post {
-  author?: unknown
+  author?: User
+  replies?: ApiComment[]
 }
 interface ApiReview extends Review {
-  book?: unknown
-  author?: unknown
+  book?: Book
+  author?: User
 }
 interface ApiBookList extends BookList {
-  books?: unknown
-  creator?: unknown
+  books?: Book[]
+  creator?: User
 }
 
-function userMap(users: User[]): Record<string, User> {
-  return Object.fromEntries(users.map((u) => [u.id, u]))
+function uniqueBooks(books: Book[]): Book[] {
+  return [...new Map(books.map((book) => [book.id, book])).values()]
 }
 
-function flattenComments(items: ApiComment[]): Comment[] {
-  const out: Comment[] = []
-  for (const c of items) {
-    const { replies, ...rest } = c
-    out.push(rest)
-    for (const reply of replies ?? []) {
-      out.push(reply)
-    }
-  }
-  return out
-}
-
-async function allBooks(): Promise<Book[]> {
-  const first = await apiGetPaged<ApiBook>('/api/v1/books?pageSize=100&sort=hot')
-  if (!first) return []
-  const books = [...first.data]
-  for (let page = 2; page <= first.meta.totalPages; page++) {
-    const next = await apiGetPaged<ApiBook>(`/api/v1/books?pageSize=100&sort=hot&page=${page}`)
-    if (next) books.push(...next.data)
-  }
-  return books as Book[]
-}
-
-async function allChapters(bookId: string): Promise<ChapterMeta[]> {
-  const chapters: ChapterMeta[] = []
-  for (let page = 1; page <= 30; page++) {
-    const result = await apiGetPaged<ChapterMeta>(
-      `/api/v1/books/${encodeURIComponent(bookId)}/chapters?pageSize=100&page=${page}`,
-    )
-    if (!result) break
-    chapters.push(...result.data)
-    if (!result.meta.hasMore) break
-  }
-  return chapters
-}
-
-async function allUsers(): Promise<User[]> {
-  const result = await apiGetPaged<User>('/api/v1/users?pageSize=100&sort=exp')
-  return (result?.data ?? []) as User[]
-}
-
-function commentSnapshot(comments: Comment[]) {
-  const para = comments.filter((c) => c.targetType === 'paragraph' && c.chapterId)
-  const byChapter = new Map<string, Comment[]>()
-  for (const c of para) {
-    const arr = byChapter.get(c.chapterId!) ?? []
-    arr.push(c)
-    byChapter.set(c.chapterId!, arr)
-  }
-  return { para, byChapter }
+function contentUsers(books: ApiBook[], comments: ApiComment[] = [], reviews: ApiReview[] = [], lists: ApiBookList[] = []): Record<string, User> {
+  const users = [...books.map((book) => book.authorInfo), ...comments.map((comment) => comment.author), ...reviews.map((review) => review.author), ...lists.map((list) => list.creator)]
+  return Object.fromEntries(users.filter((user): user is User => !!user).map((user) => [user.id, user]))
 }
 
 export async function loadHome(): Promise<ContentSnapshot> {
-  const [books, posts, users, home, topics] = await Promise.all([
-    allBooks(),
-    apiGetPaged<ApiPost>('/api/v1/posts?pageSize=20&sort=new'),
-    allUsers(),
-    apiGet<{
-      hero: Promo[]
-      promos: Promo[]
-      announcements: Array<{ id: string; tag: string; text: string; href: string }>
-      hotComments: Array<{
-        id: string
-        content: string
-        likes: number
-        createdAt: string
-        bookId: string
-        chapterId: string
-        paraIndex: number
-        author: { id: string; name: string; hue: number }
-      }>
-    }>('/api/v1/home'),
-    apiGet<Topic[]>('/api/v1/topics'),
-  ])
-  const comments: Comment[] = (home?.hotComments ?? []).map((c) => ({
-    id: c.id,
-    targetType: 'paragraph',
-    targetId: `${c.chapterId}:${c.paraIndex}`,
-    authorId: c.author.id,
-    content: c.content,
-    createdAt: c.createdAt,
-    likes: c.likes,
-    bookId: c.bookId,
-    chapterId: c.chapterId,
-    paraIndex: c.paraIndex,
-  }))
-  return {
-    books,
-    posts: (posts?.data ?? []) as Post[],
-    comments,
-    users: userMap(users),
-    hero: home?.hero ?? [],
-    promos: home?.promos ?? [],
-    announcements: home?.announcements ?? [],
-    topics: topics ?? [],
-  }
+  const home = await apiGet<{
+    hero: Promo[]
+    promos: Promo[]
+    featured: ApiBook[]
+    fresh: ApiBook[]
+    updated: ApiBook[]
+    done: ApiBook[]
+    rankings: Record<string, ApiBook[]>
+    announcements: NonNullable<ContentSnapshot['announcements']>
+    hotComments: Array<ApiComment & { author: User }>
+  }>('/api/v1/home')
+  const books = uniqueBooks([...home.featured, ...home.fresh, ...home.updated, ...home.done, ...Object.values(home.rankings).flat()])
+  const comments = home.hotComments.map((comment) => ({ ...comment, targetType: 'paragraph' as const, targetId: `${comment.chapterId}:${comment.paraIndex}`, authorId: comment.author.id }))
+  return { books, comments, users: contentUsers(books, home.hotComments), homeSections: { featured: home.featured, fresh: home.fresh, updated: home.updated, done: home.done, rankings: home.rankings }, hero: home.hero, promos: home.promos, announcements: home.announcements }
 }
 
-export async function loadBrowse(): Promise<ContentSnapshot> {
-  const [books, booklists] = await Promise.all([
-    allBooks(),
-    apiGetPaged<ApiBookList>('/api/v1/booklists?pageSize=20&sort=hot'),
-  ])
-  return { books, booklists: (booklists?.data ?? []) as BookList[] }
+export async function loadBrowse(request: Request): Promise<ContentSnapshot> {
+  const source = new URL(request.url).searchParams
+  const params = new URLSearchParams({ pageSize: '24', sort: source.get('sort') ?? 'hot' })
+  for (const key of ['category', 'status', 'words', 'page', 'q']) if (source.has(key)) params.set(key, source.get(key)!)
+  for (const tag of source.getAll('tag')) params.append('tag', tag)
+  const books = await apiGetPaged<ApiBook>(`/api/v1/books?${params}`)
+  return { books: books.data, browsePage: books.meta, users: contentUsers(books.data) }
 }
 
-export async function loadRanking(): Promise<ContentSnapshot> {
-  return { books: await allBooks() }
+export async function loadRanking(request: Request): Promise<ContentSnapshot> {
+  const source = new URL(request.url).searchParams
+  const params = new URLSearchParams({ type: source.get('type') ?? 'hot', limit: '20' })
+  if (source.has('category')) params.set('category', source.get('category')!)
+  const books = await apiGet<ApiBook[]>(`/api/v1/rankings?${params}`)
+  return { books, users: contentUsers(books) }
 }
 
 export async function loadCommunity(): Promise<ContentSnapshot> {
-  const [posts, booklists, users, topics] = await Promise.all([
-    apiGetPaged<ApiPost>('/api/v1/posts?pageSize=50&sort=new'),
-    apiGetPaged<ApiBookList>('/api/v1/booklists?pageSize=50&sort=hot'),
-    allUsers(),
-    apiGet<Topic[]>('/api/v1/topics'),
-  ])
-  return {
-    posts: (posts?.data ?? []) as Post[],
-    booklists: (booklists?.data ?? []) as BookList[],
-    users: userMap(users),
-    topics: topics ?? [],
-  }
+  const lists = await apiGetPaged<ApiBookList>('/api/v1/booklists?pageSize=20&sort=hot')
+  const books = uniqueBooks(lists.data.flatMap((list) => list.books ?? []))
+  return { booklists: lists.data, books, users: contentUsers(books, [], [], lists.data) }
 }
 
-export async function loadBook(id: string): Promise<ContentSnapshot & { book: Book | null }> {
-  const [detail, chapters, reviews, hotPara, posts, users, books] = await Promise.all([
-    apiGet<{ book: ApiBook; related: ApiBook[] }>(`/api/v1/books/${encodeURIComponent(id)}`),
-    allChapters(id),
-    apiGetPaged<ApiReview>(`/api/v1/books/${encodeURIComponent(id)}/reviews?pageSize=20&sort=hot`),
-    apiGet<ApiComment[]>(`/api/v1/books/${encodeURIComponent(id)}/hot-comments?limit=10`),
-    apiGetPaged<ApiPost>(`/api/v1/posts?bookId=${encodeURIComponent(id)}&pageSize=20&sort=new`),
-    allUsers(),
-    allBooks(),
+export async function loadBook(id: string): Promise<ContentSnapshot & { book: Book }> {
+  const encoded = encodeURIComponent(id)
+  const detail = await apiGet<{ book: ApiBook; related: ApiBook[]; recentChapters: ChapterMeta[] }>(`/api/v1/books/${encoded}`)
+  const unavailableSections: string[] = []
+  const optional = async <T>(section: string, request: Promise<T>, fallback: T): Promise<T> => {
+    try { return await request } catch (error) {
+      if (!(error instanceof Response)) throw error
+      unavailableSections.push(section)
+      return fallback
+    }
+  }
+  const [chapters, reviews, hotPara] = await Promise.all([
+    apiGetPaged<ChapterMeta>(`/api/v1/books/${encoded}/chapters?pageSize=100`),
+    optional('reviews', apiGetPaged<ApiReview>(`/api/v1/books/${encoded}/reviews?pageSize=20&sort=hot`), null),
+    optional('hotPara', apiGet<ApiComment[]>(`/api/v1/books/${encoded}/hot-comments?limit=10`), []),
   ])
-  const book = (detail?.book ?? null) as Book | null
+  const books = [detail.book, ...detail.related]
   return {
-    books: books.length ? books : book ? [book] : [],
-    bookById: book ? { [book.id]: book } : {},
-    chaptersByBook: { [id]: chapters },
-    users: userMap(users),
-    reviews: (reviews?.data ?? []) as Review[],
-    hotPara: (hotPara ?? []) as Comment[],
-    posts: (posts?.data ?? []) as Post[],
-    book,
+    unavailableSections, books, bookById: { [id]: detail.book },
+    chaptersByBook: { [id]: chapters.data }, recentChaptersByBook: { [id]: [...detail.recentChapters].reverse() },
+    chapterPages: { [id]: chapters.meta },
+    users: contentUsers(books, hotPara, reviews?.data), reviews: reviews?.data ?? [], hotPara, book: detail.book,
   }
 }
 
 export async function loadRead(bookId: string, chapterId: string): Promise<ContentSnapshot> {
-  const [payload, chapters, users, allComments] = await Promise.all([
-    apiGet<{
-      chapter: Chapter
-      book: Book
-      stats: { paragraphComments: Array<{ index: number; count: number }> }
-    }>(`/api/v1/chapters/${encodeURIComponent(chapterId)}`),
-    allChapters(bookId),
-    allUsers(),
-    apiGet<ApiComment[]>(`/api/v1/chapters/${encodeURIComponent(chapterId)}/comments?limit=1000`),
-  ])
-  const chapter = payload?.chapter ?? null
-  const book = payload?.book ?? null
-  const comments = flattenComments(allComments ?? [])
-  const para = commentSnapshot(comments).para
+  const payload = await apiGet<ChapterResponse>(`/api/v1/chapters/${encodeURIComponent(chapterId)}?track=false`)
+  if (payload.book.id !== bookId || payload.chapter.bookId !== bookId) {
+    throw new Response('章节不属于该作品。', { status: 404, headers: { 'Cache-Control': 'no-store' } })
+  }
+  const { chapter, book, navigation, rating } = payload
   return {
-    books: book ? [book] : [],
-    bookById: book ? { [book.id]: book } : {},
-    chapterById: chapter ? { [chapter.id]: chapter } : {},
-    chaptersByBook: { [bookId]: chapters },
-    users: userMap(users),
-    comments,
-    paraStats: chapter ? paraStats(para, chapter.id) : {},
-    hotPara: para.filter((c) => !c.replyToId).slice(0, 10),
+    bookById: { [book.id]: { ...book, chapters: navigation.total } as Book }, chapterById: { [chapter.id]: chapter }, navigation, rating,
+    paraStats: Object.fromEntries(payload.stats.paragraphComments.map(({ index, count }) => [index, { count, top: null }])),
   }
 }
 
-export async function loadProfile(id: string): Promise<ContentSnapshot & { user: User | null }> {
-  const [user, posts, reviews, booklists, comments, users, books] = await Promise.all([
-    apiGet<User>(`/api/v1/users/${encodeURIComponent(id)}`),
-    apiGetPaged<ApiPost>(`/api/v1/users/${encodeURIComponent(id)}/posts?pageSize=50&sort=new`),
-    apiGetPaged<ApiReview>(`/api/v1/users/${encodeURIComponent(id)}/reviews?pageSize=50&sort=new`),
-    apiGetPaged<ApiBookList>(`/api/v1/users/${encodeURIComponent(id)}/booklists?pageSize=50&sort=new`),
-    apiGetPaged<ApiComment>(`/api/v1/users/${encodeURIComponent(id)}/comments?pageSize=100`),
-    allUsers(),
-    allBooks(),
+export async function loadProfile(id: string): Promise<ContentSnapshot & { user: User }> {
+  const encoded = encodeURIComponent(id)
+  const user = await apiGet<User>(`/api/v1/users/${encoded}`)
+  const [reviews, booklists, comments, works] = await Promise.all([
+    apiGetPaged<ApiReview>(`/api/v1/users/${encoded}/reviews?pageSize=20&sort=new`),
+    apiGetPaged<ApiBookList>(`/api/v1/users/${encoded}/booklists?pageSize=20&sort=new`),
+    apiGetPaged<ApiComment>(`/api/v1/users/${encoded}/comments?pageSize=20`),
+    apiGetPaged<ApiBook>(`/api/v1/books?authorId=${encoded}&pageSize=24&sort=new`),
   ])
-  return {
-    user: (user ?? null) as User | null,
-    users: userMap(users),
-    posts: (posts?.data ?? []) as Post[],
-    reviews: (reviews?.data ?? []) as Review[],
-    booklists: (booklists?.data ?? []) as BookList[],
-    comments: flattenComments((comments?.data ?? []) as ApiComment[]),
-    books,
-  }
+  const flattened = comments.data.flatMap((comment) => [comment, ...(comment.replies ?? [])])
+  const books = uniqueBooks([...works.data, ...reviews.data.flatMap((review) => review.book ? [review.book] : []), ...booklists.data.flatMap((list) => list.books ?? [])])
+  return { user, users: { ...contentUsers(books, flattened, reviews.data, booklists.data), [id]: user }, reviews: reviews.data, booklists: booklists.data, comments: flattened, books }
 }

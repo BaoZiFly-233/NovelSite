@@ -30,7 +30,7 @@ const ROLES = [
   },
   {
     icon: Sparkles,
-    name: '编辑志愿者',
+    name: '荐书志愿者',
     desc: '发掘新书、写推荐语、审核推广位申请。',
     need: '读得够多，愿意认真写推荐。',
   },
@@ -38,7 +38,7 @@ const ROLES = [
 
 const RULES = [
   '据点是非盈利的民间站点：不接广告，不设付费章节，不向作者与读者收取任何费用。',
-  '所有推广位只用于站内作品、活动与共建招募，由编辑志愿者人工审核。',
+  '所有推广位只用于站内作品、活动与共建招募，由管理员人工审核。',
   '请尊重每一位作者与读者：不催更、不引战、不刷评、不搬运。',
   '发现错别字欢迎 @ 校对组；发现侵权内容请站内信联系，我们会第一时间处理。',
   '站内人人平等：没有等级、任务与权限差别。',
@@ -70,7 +70,7 @@ export default function PromotePage() {
       {/* 推广位一览 */}
       <section id="slots" className="mt-10 scroll-mt-20">
         <h2 className="text-xl font-bold">推广位一览</h2>
-        <p className="mt-1 text-sm text-muted-foreground">所有位置免费申请，编辑志愿者根据内容质量与排期安排</p>
+        <p className="mt-1 text-sm text-muted-foreground">所有位置免费申请，管理员根据内容质量与排期安排</p>
         <div className="mt-4 overflow-hidden rounded-lg border border-border/70 bg-card">
           <Table>
             <TableHeader>

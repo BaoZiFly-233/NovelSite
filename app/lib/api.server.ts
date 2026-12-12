@@ -1,4 +1,41 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
+
 const API_URL = (process.env.API_URL ?? process.env.PUBLIC_API_URL ?? 'http://127.0.0.1:8787').replace(/\/+$/, '')
+const requestIds = new AsyncLocalStorage<string>()
+
+export function withApiRequest<T>(request: Request, load: () => Promise<T>): Promise<T> {
+  const incomingId = request.headers.get('x-request-id')
+  const requestId = incomingId && /^[\w.-]{1,128}$/.test(incomingId) ? incomingId : randomUUID()
+  return requestIds.run(requestId, load)
+}
+
+function apiError(status: number, requestId: string): Response {
+  return new Response(status === 404 ? '请求的内容不存在或尚未公开。' : '服务暂时不可用，请稍后重试。', {
+    status,
+    statusText: status === 404 ? 'Not Found' : 'Service Unavailable',
+    headers: { 'Cache-Control': 'no-store', 'x-request-id': requestId },
+  })
+}
+
+async function apiEnvelope<T>(path: string): Promise<T> {
+  const requestId = requestIds.getStore() ?? randomUUID()
+  try {
+    const res = await fetch(`${API_URL}${path}`, {
+      headers: { accept: 'application/json', 'x-request-id': requestId },
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!res.ok) throw apiError(res.status === 404 ? 404 : 503, requestId)
+    const payload: unknown = await res.json()
+    if (!payload || typeof payload !== 'object' || !('data' in payload) || payload.data == null) {
+      throw apiError(503, requestId)
+    }
+    return payload as T
+  } catch (error) {
+    if (error instanceof Response) throw error
+    throw apiError(503, requestId)
+  }
+}
 
 export interface PageMeta {
   page: number
@@ -13,29 +50,14 @@ export interface PageEnvelope<T> {
   meta: PageMeta
 }
 
-export async function apiGetPaged<T>(path: string): Promise<PageEnvelope<T> | null> {
-  try {
-    const res = await fetch(`${API_URL}${path}`, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(4000),
-    })
-    if (!res.ok) return null
-    return (await res.json()) as PageEnvelope<T>
-  } catch {
-    return null
+export async function apiGetPaged<T>(path: string): Promise<PageEnvelope<T>> {
+  const payload = await apiEnvelope<PageEnvelope<T>>(path)
+  if (!Array.isArray(payload.data) || !payload.meta || !Number.isInteger(payload.meta.totalPages)) {
+    throw apiError(503, requestIds.getStore() ?? randomUUID())
   }
+  return payload
 }
 
-export async function apiGet<T>(path: string): Promise<T | null> {
-  try {
-    const res = await fetch(`${API_URL}${path}`, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(4000),
-    })
-    if (!res.ok) return null
-    const json = (await res.json()) as { data?: T }
-    return json.data ?? null
-  } catch {
-    return null
-  }
+export async function apiGet<T>(path: string): Promise<T> {
+  return (await apiEnvelope<{ data: T }>(path)).data
 }

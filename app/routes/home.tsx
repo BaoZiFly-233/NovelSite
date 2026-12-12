@@ -1,4 +1,6 @@
-import { useLoaderData } from 'react-router'
+import { useLoaderData, type LoaderFunctionArgs } from 'react-router'
+import { withApiRequest } from '../lib/api.server'
+export { RouteErrorBoundary as ErrorBoundary } from '../lib/route-error'
 
 import { ContentProvider } from '@/lib/content-context'
 import HomePage from '@/pages/HomePage'
@@ -7,8 +9,8 @@ import { loadHome } from '../lib/data.server'
 import { publicHeaders } from '../lib/cache'
 import { seoMeta, SITE_DESC, SITE_NAME, SITE_TAGLINE } from '../lib/seo'
 
-export async function loader() {
-  return { snapshot: await loadHome() }
+export async function loader({ request }: LoaderFunctionArgs) {
+  return withApiRequest(request, async () => ({ snapshot: await loadHome() }))
 }
 
 export default function HomeRoute() {
@@ -28,6 +30,4 @@ export function meta() {
   })
 }
 
-export function headers() {
-  return publicHeaders()
-}
+export const headers = publicHeaders

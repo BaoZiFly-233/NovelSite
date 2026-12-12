@@ -1,0 +1,149 @@
+import { BadgeCheck, Eye, RefreshCw, Send } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useRevalidator } from 'react-router'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
+import { RouteLink as Link } from '@/lib/RouteLink'
+import { Input } from '@/components/ui/input'
+import { tiebaFieldError } from '@/lib/content-rules'
+import { Label } from '@/components/ui/label'
+import { apiRequest } from '@/lib/api'
+
+const defaults = { badge: true, nickname: true, followedBars: true, profileUrl: true }
+type Visibility = typeof defaults
+
+interface Application {
+  id: string
+  status: 'pending' | 'approved' | 'rejected'
+  nickname: string
+  followedBars: string
+  profileUrl: string | null
+  note: string
+  visibility: Visibility
+}
+
+function VisibilityOptions({ value, onChange, item, disabled }: {
+  value: Visibility
+  onChange: (next: Visibility) => void
+  item?: Application
+  disabled: boolean
+}) {
+  const fields = [
+    ['badge', '认证吧友徽章'], ['nickname', '贴吧昵称'], ['followedBars', '关注的贴吧'], ['profileUrl', '贴吧主页链接'],
+  ] as const
+  return (
+    <fieldset className="divide-y border-y text-sm">
+      {fields.map(([key, label]) => {
+        if (key === 'profileUrl' && item && !item.profileUrl) return null
+        const detail = key !== 'badge' && item?.[key]
+        return (
+          <label key={key} className="flex min-h-11 items-center justify-between gap-4 py-2">
+            <span className="min-w-0">{label}{detail && <span className="mt-0.5 block text-xs text-muted-foreground [overflow-wrap:anywhere]">{detail}</span>}</span>
+            <Switch aria-label={label} disabled={disabled} checked={value[key]} onCheckedChange={(checked) => onChange({ ...value, [key]: checked })} />
+          </label>
+        )
+      })}
+    </fieldset>
+  )
+}
+
+export function ProfileVisibility() {
+  const [open, setOpen] = useState(false)
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild><Button variant="outline" size="sm"><Eye />主页公开设置</Button></DialogTrigger>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>主页公开设置</DialogTitle>
+          <DialogDescription>审核通过后，所有访客都能看到开启的贴吧资料。审核意见始终保密。</DialogDescription>
+        </DialogHeader>
+        {open && <TiebaVerification onSaved={() => setOpen(false)} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function TiebaVerification({ onSaved }: { onSaved?: () => void }) {
+  const { revalidate } = useRevalidator()
+  const [visibility, setVisibility] = useState(defaults)
+  const [item, setItem] = useState<Application | null>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    let active = true
+    setBusy(true)
+    setError('')
+    apiRequest<Application | null>('me/tieba').then((data) => {
+      if (!active) return
+      setItem(data)
+      setVisibility(data?.visibility ?? defaults)
+    })
+      .catch(() => { if (active) setError('暂时无法读取认证状态') })
+      .finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [revision])
+
+  async function apply(form?: FormData) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      if (form) {
+        const message = tiebaFieldError(String(form.get('nickname') ?? ''), '贴吧昵称', 60) ?? tiebaFieldError(String(form.get('followedBars') ?? ''), '关注的贴吧', 200)
+        if (message) throw new Error(message)
+      }
+      const data = form
+        ? await apiRequest<Application>('me/tieba', 'POST', { ...Object.fromEntries(form), visibility })
+        : await apiRequest<Application>('me/tieba/visibility', 'PATCH', { id: item?.id, visibility })
+      if (!data?.id || (form ? data.status !== 'pending' : data.id !== item?.id)) throw new Error('请刷新确认申请状态')
+      setItem(data)
+      if (onSaved) {
+        void revalidate()
+        onSaved()
+      }
+      toast.success(form ? '资料已提交' : '公开设置已保存')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败，请稍后再试')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className={`max-w-lg space-y-3 text-sm max-md:[&_input]:scroll-my-20 max-md:[&_button]:scroll-my-20 ${onSaved ? '' : 'mt-7 border-t pt-5'}`}>
+      {!onSaved && <h2 className="flex items-center gap-2 text-base font-semibold"><BadgeCheck className="size-4 text-primary" />贴吧资料审核</h2>}
+      {item === undefined && !error && <p role="status">正在获取认证状态…</p>}
+      {item?.status === 'approved' && <p role="status" className="text-primary">贴吧资料已通过审核</p>}
+      {item?.status === 'pending' && <p role="status">资料已提交，等待管理员审核。</p>}
+      {item?.status === 'rejected' && <p className="break-words text-destructive">退回原因：{item.note}</p>}
+      {(item?.status === 'approved' || item?.status === 'pending') && <>
+        {!onSaved && <p className="text-muted-foreground">审核通过后，开启的项目对所有主页访客可见。</p>}
+        <VisibilityOptions value={visibility} onChange={setVisibility} item={item} disabled={busy} />
+        <Button disabled={busy} onClick={() => void apply()}>保存公开设置</Button>
+      </>}
+      {onSaved && (item === null || item?.status === 'rejected') && (
+        <Button asChild><Link to="/settings" onClick={onSaved}>前往设置提交贴吧资料</Link></Button>
+      )}
+      {!onSaved && (item === null || item?.status === 'rejected') && (
+        <form key={item?.id} autoComplete="off" className="max-w-lg space-y-3" onSubmit={(event) => { event.preventDefault(); void apply(new FormData(event.currentTarget)) }}>
+          <p className="text-muted-foreground">自愿提交，由海风团管理员人工审核。</p>
+          <Label htmlFor="tieba-name">贴吧昵称</Label>
+          <Input id="tieba-name" name="nickname" required maxLength={64} defaultValue={item?.nickname} />
+          <Label htmlFor="tieba-bars">关注的贴吧</Label>
+          <Input id="tieba-bars" name="followedBars" required maxLength={200} defaultValue={item?.followedBars} placeholder="只写相关的吧即可" />
+          <Label htmlFor="tieba-profile">贴吧个人主页链接（选填）</Label>
+          <Input type="url" id="tieba-profile" name="profileUrl" maxLength={2048} defaultValue={item?.profileUrl ?? ''} placeholder="https://tieba.baidu.com/home/main?id=…" />
+          <p className="font-medium">主页公开设置</p>
+          <p className="text-muted-foreground">审核通过后，开启的项目对所有访客可见。主页链接也可能透露贴吧昵称。</p>
+          <VisibilityOptions value={visibility} onChange={setVisibility} disabled={busy} />
+          <Button type="submit" disabled={busy}><Send />{item ? '重新提交' : '提交资料'}</Button>
+        </form>
+      )}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {(error || item?.status === 'pending') && <Button variant="outline" disabled={busy} onClick={() => setRevision(revision + 1)}><RefreshCw />刷新状态</Button>}
+    </section>
+  )
+}

@@ -11,10 +11,10 @@ import {
   Square,
   Sun,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { useRouteNavigate } from '@/lib/route-motion'
+import { useMotionMode, useRouteNavigate } from '@/lib/route-motion'
 import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/common/EmptyState'
@@ -25,7 +25,6 @@ import { ReaderSettingsPanel } from '@/components/reader/ReaderSettingsPanel'
 import { SelectionToolbar } from '@/components/reader/SelectionToolbar'
 import { TocSheet } from '@/components/reader/TocSheet'
 import { UserAvatar } from '@/components/common/UserAvatar'
-import { PostComposer } from '@/components/social/PostComposer'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
@@ -34,13 +33,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useTts } from '@/hooks/use-tts'
-import { findFont } from '@/lib/fonts'
+import { findFont, loadReaderFont } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
-import { useBook, useBookService, useChapter, useChapters } from '@/services/book.service'
+import { useBook, useChapter } from '@/services/book.service'
+import { useContentSnapshot } from '@/lib/content-context'
+import { useReadingPosition } from '@/hooks/use-reading-position'
 import { useReaderService } from '@/services/reader.service'
-import { type ParaStat, useParaStats, useSocialService } from '@/services/social.service'
+import { type ParaStat, useParaStats } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
 import type { Note } from '@/types'
+import { fetchChapter } from '@/lib/chapter-cache'
 
 /** 把划线笔记渲染成 <mark> */
 function renderMarks(text: string, notes: Note[]) {
@@ -69,8 +71,9 @@ export default function ReaderPage() {
   const { bookId, chapterId } = useParams()
   const [searchParams] = useSearchParams()
   const navigate = useRouteNavigate()
+  const motion = useMotionMode()
   const book = useBook(bookId)
-  const chapters = useChapters(bookId)
+  const navigation = useContentSnapshot()?.navigation
   const chapter = useChapter(bookId, chapterId)
   const me = useCurrentUser()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
@@ -81,22 +84,38 @@ export default function ReaderPage() {
   const notes = useReaderService((s) => s.notes)
   const bookmarks = useReaderService((s) => s.bookmarks)
   const stats = useParaStats(chapter?.id ?? '')
-  const ensureChapterSeeds = useSocialService((s) => s.ensureChapterSeeds)
 
   const [activePara, setActivePara] = useState<number | null>(null)
   const [tocOpen, setTocOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [barVisible, setBarVisible] = useState(true)
-  const [percent, setPercent] = useState(0)
+  const target = searchParams.get('p')
+  const { percent, barVisible } = useReadingPosition(chapter, target)
   const [share, setShare] = useState<{ paraIndex: number; text: string } | null>(null)
   const [dmText, setDmText] = useState('')
   const contentRef = useRef<HTMLElement>(null)
-  const lastY = useRef(0)
-
-  const index = chapters.findIndex((c) => c.id === chapterId)
-  const prev = index > 0 ? chapters[index - 1] : undefined
-  const next = index >= 0 && index < chapters.length - 1 ? chapters[index + 1] : undefined
+  const prev = navigation?.prev
+  const next = navigation?.next
+  const nextId = next?.id
+  const prefetch = useRef<() => void>(() => {})
+  useEffect(() => {
+    if (!nextId) return
+    let requested = false
+    const load = () => {
+      if (requested || document.hidden || !navigator.onLine) return
+      const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+      if (connection?.saveData) return
+      requested = true
+      void fetchChapter(nextId).catch(() => { requested = false })
+    }
+    prefetch.current = load
+    const timer = window.setTimeout(load, 15_000)
+    return () => { window.clearTimeout(timer); prefetch.current = () => {} }
+  }, [nextId])
+  useEffect(() => { if (percent >= 70) prefetch.current() }, [percent])
   const font = findFont(settings.fontId, customFonts)
+  useEffect(() => {
+    void loadReaderFont(settings.fontId).catch(() => toast.error('字体加载失败，将使用系统字体'))
+  }, [settings.fontId])
   const tts = useTts(chapter?.paragraphs ?? [], settings.ttsRate)
   const isDark = settings.theme === 'night' || settings.theme === 'ink'
   const bookmarked = !!book && !!chapter && bookmarks.some((b) => b.bookId === book.id && b.chapterId === chapter.id)
@@ -105,52 +124,23 @@ export default function ReaderPage() {
     () => (chapter ? notes.filter((n) => n.chapterId === chapter.id) : []),
     [notes, chapter],
   )
+  const notesByParagraph = useMemo(() => {
+    const groups = new Map<number, Note[]>()
+    for (const note of chapterNotes) {
+      const notes = groups.get(note.paraIndex) ?? []
+      notes.push(note)
+      groups.set(note.paraIndex, notes)
+    }
+    return groups
+  }, [chapterNotes])
+  const selectParagraph = useCallback((index: number) => setActivePara((current) => current === index ? null : index), [])
 
   const goChapter = (id: string) => navigate(`/read/${bookId}/${id}`)
 
-  // 进入章节：生成演示评论、记录历史、定位段落
   useEffect(() => {
-    if (!book || !chapter) return
-    ensureChapterSeeds(chapter, book.authorId)
-    useBookService.getState().recordHistory(book.id, chapter.index, chapter.title)
-    useReaderService.getState().setProgress(book.id, chapter.index, 0)
-    const p = searchParams.get('p')
-    if (p) {
-      const i = Number(p)
-      setActivePara(Number.isFinite(i) ? i : null)
-      window.requestAnimationFrame(() => {
-        document.querySelector(`[data-para="${i}"]`)?.scrollIntoView({ block: 'center' })
-      })
-    } else {
-      setActivePara(null)
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapter?.id])
+    setActivePara(target !== null && chapter?.paragraphs[Number(target)] ? Number(target) : null)
+  }, [chapter, target])
 
-  // 滚动：进度条 + 顶栏自动隐藏 + 保存进度
-  useEffect(() => {
-    let saveTimer = 0
-    const onScroll = () => {
-      const y = window.scrollY
-      const doc = document.documentElement
-      const max = doc.scrollHeight - doc.clientHeight
-      const pct = max > 0 ? Math.min(100, (y / max) * 100) : 0
-      setPercent(pct)
-      if (y > lastY.current + 12 && y > 140) setBarVisible(false)
-      else if (y < lastY.current - 12) setBarVisible(true)
-      lastY.current = y
-      window.clearTimeout(saveTimer)
-      saveTimer = window.setTimeout(() => {
-        if (book && chapter) useReaderService.getState().setProgress(book.id, chapter.index, Math.round(pct))
-      }, 500)
-    }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', onScroll)
-      window.clearTimeout(saveTimer)
-    }
-  }, [book, chapter])
 
   // 阅读时长统计
   useEffect(() => {
@@ -162,14 +152,13 @@ export default function ReaderPage() {
 
   const toggleBookmark = () => {
     if (!book || !chapter) return
-    const added = useReaderService.getState().toggleBookmark({
+    void useReaderService.getState().toggleBookmark({
       bookId: book.id,
       chapterId: chapter.id,
       chapterIndex: chapter.index,
       chapterTitle: chapter.title,
       excerpt: chapter.paragraphs[0]?.slice(0, 60) ?? '',
     })
-    toast(added ? '已添加书签' : '已移除书签')
   }
 
   const toggleNight = () => setSetting('theme', isDark ? 'white' : 'night')
@@ -216,21 +205,21 @@ export default function ReaderPage() {
     )
   }
 
-  const sendDanmaku = () => {
+  const sendDanmaku = async () => {
     const text = dmText.trim()
     if (!text) return
     if (!me) {
       toast.error('请先登录')
       return
     }
-    useReaderService.getState().addDanmaku(chapter.id, activePara ?? 0, text, me.id)
+    if (!await useReaderService.getState().addDanmaku(chapter.id, activePara ?? 0, text)) return
     setDmText('')
     if (!settings.danmaku) setSetting('danmaku', true)
     toast.success('弹幕已发送')
   }
 
-  const addNote = (paraIndex: number, text: string, thought: string) => {
-    useReaderService.getState().addNote({
+  const addNote = async (paraIndex: number, text: string, thought: string) => {
+    const saved = await useReaderService.getState().addNote({
       bookId: book.id,
       chapterId: chapter.id,
       chapterIndex: chapter.index,
@@ -239,7 +228,8 @@ export default function ReaderPage() {
       text,
       thought,
     })
-    toast.success(`已${thought ? '保存笔记' : '划线'}`)
+    if (saved) toast.success(`已${thought ? '保存笔记' : '划线'}`)
+    return saved
   }
 
   return (
@@ -389,9 +379,9 @@ export default function ReaderPage() {
                 active={activePara === i}
                 showCount={settings.showParaCount}
                 showHot={settings.showInlineHot}
-                notes={chapterNotes.filter((n) => n.paraIndex === i)}
+                notes={notesByParagraph.get(i) ?? emptyNotes}
                 spacing={settings.paraSpacing}
-                onSelect={(idx) => setActivePara((cur) => (cur === idx ? null : idx))}
+                onSelect={selectParagraph}
               />
             ))}
           </div>
@@ -463,32 +453,44 @@ export default function ReaderPage() {
         </DrawerContent>
       </Drawer>
 
-      {/* 分享段落到社区 */}
       <Dialog open={!!share} onOpenChange={(o) => !o && setShare(null)}>
-        <DialogContent className="sm:max-w-[560px]">
+        <DialogContent className="sm:max-w-[480px]">
           <DialogHeader>
-            <DialogTitle className="">分享到社区</DialogTitle>
-            <DialogDescription>引用段落会一起发布，其他书友可以点进来阅读</DialogDescription>
+            <DialogTitle>分享至贴吧</DialogTitle>
+            <DialogDescription>《{book.title}》 · {chapter.title}</DialogDescription>
           </DialogHeader>
           {share && (
-            <PostComposer
-              quote={{ chapterId: chapter.id, paraIndex: share.paraIndex, text: share.text }}
-              onPosted={() => setShare(null)}
-            />
+            <>
+              <blockquote className="max-h-[40svh] overflow-y-auto border-l-2 pl-3 text-sm leading-relaxed">{share.text}</blockquote>
+              <Button onClick={async () => {
+                const link = new URL(window.location.pathname, window.location.origin)
+                link.searchParams.set('p', String(share.paraIndex))
+                try {
+                  await navigator.clipboard.writeText(share.text + '\n《' + book.title + '》 · ' + chapter.title + '\n' + link.href)
+                  toast.success('已复制原文和段落链接')
+                  setShare(null)
+                } catch {
+                  toast.error('无法访问剪贴板，请手动复制')
+                }
+              }}>复制原文和链接</Button>
+            </>
           )}
         </DialogContent>
       </Dialog>
 
       <TocSheet
+        key={`${book.id}:${chapter.id}`}
         open={tocOpen}
         onOpenChange={setTocOpen}
         bookTitle={book.title}
-        chapters={chapters}
+        bookId={book.id}
+        total={navigation?.total ?? 0}
+        currentIndex={chapter.index}
         currentId={chapter.id}
         onSelect={goChapter}
       />
       <ReaderSettingsPanel open={settingsOpen} onOpenChange={setSettingsOpen} tts={tts} />
-      <DanmakuLayer chapter={chapter} enabled={settings.danmaku} opacity={settings.danmakuOpacity} />
+      <DanmakuLayer chapter={chapter} enabled={motion === 'full' && settings.danmaku} opacity={settings.danmakuOpacity} />
       <SelectionToolbar
         containerRef={contentRef}
         onHighlight={addNote}
@@ -510,12 +512,14 @@ interface ParagraphProps {
   onSelect: (index: number) => void
 }
 
-function Paragraph({ index, text, stat, active, showCount, showHot, notes, spacing, onSelect }: ParagraphProps) {
+const emptyNotes: Note[] = []
+
+const Paragraph = memo(function Paragraph({ index, text, stat, active, showCount, showHot, notes, spacing, onSelect }: ParagraphProps) {
   const count = stat?.count ?? 0
   const has = count > 0
 
   return (
-    <div className="group/para relative" style={{ marginBottom: `${spacing}em` }}>
+    <div className="reader-paragraph group/para relative" style={{ marginBottom: `${spacing}em` }}>
       <p
         data-para={index}
         data-comments={has || undefined}
@@ -553,7 +557,7 @@ function Paragraph({ index, text, stat, active, showCount, showHot, notes, spaci
       )}
     </div>
   )
-}
+})
 
 function HotComment({ comment, count, onClick }: { comment: { authorId: string; content: string }; count: number; onClick: () => void }) {
   const user = useUser(comment.authorId)

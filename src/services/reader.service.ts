@@ -3,7 +3,12 @@ import { persist } from 'zustand/middleware'
 
 import { persistStorage } from '@/lib/persist-storage'
 
-import { todayKey, uid } from '@/lib/utils'
+import { todayKey } from '@/lib/utils'
+import { apiRequest, getApiToken } from '@/lib/api'
+import { toast } from 'sonner'
+import { useUIStore } from './ui.service'
+import { useUserService } from './user.service'
+import { optimisticMutate } from '@/lib/optimistic-mutate'
 import type { Bookmark, Danmaku, Note, ReaderFont, ReaderSettings, ReaderTheme, ReadProgress } from '@/types'
 
 /**
@@ -60,128 +65,94 @@ interface ReaderState {
 
   setSetting: <K extends keyof ReaderSettings>(key: K, value: ReaderSettings[K]) => void
   resetSettings: () => void
-  setProgress: (bookId: string, chapterIndex: number, percent: number) => void
-  toggleBookmark: (b: Omit<Bookmark, 'id' | 'createdAt'>) => boolean
+  toggleBookmark: (b: Omit<Bookmark, 'id' | 'createdAt'>) => Promise<void>
   removeBookmark: (id: string) => void
-  addNote: (n: Omit<Note, 'id' | 'createdAt'>) => Note
+  addNote: (n: Omit<Note, 'id' | 'createdAt'>) => Promise<boolean>
   removeNote: (id: string) => void
-  addDanmaku: (chapterId: string, paraIndex: number, text: string, authorId: string) => Danmaku
+  addDanmaku: (chapterId: string, paraIndex: number, text: string) => Promise<boolean>
   rateChapter: (chapterId: string, value: ChapterRatingValue) => void
   logReading: (minutes: number) => void
   addCustomFont: (font: ReaderFont) => void
+}
+
+const sending = new Set<string>()
+
+async function send<Result>(path: string, body?: unknown) {
+  if (!useUserService.getState().currentUserId) {
+    useUIStore.getState().setAuthOpen(true)
+    return null
+  }
+  const key = getApiToken() + ':' + path
+  if (sending.has(key)) return null
+  sending.add(key)
+  try {
+    return await apiRequest<Result>(path, body ? 'POST' : 'DELETE', body)
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '未能保存，请重试')
+    return null
+  } finally { sending.delete(key) }
 }
 
 export const useReaderService = create<ReaderState>()(
   persist(
     (set, get) => ({
       settings: DEFAULT_SETTINGS,
-      progress: {
-        b1: { chapterIndex: 0, percent: 0, at: new Date(Date.now() - 2 * 3600_000).toISOString() },
-        b2: { chapterIndex: 2, percent: 35, at: new Date(Date.now() - 7 * 3600_000).toISOString() },
-        b3: { chapterIndex: 0, percent: 0, at: new Date(Date.now() - 26 * 3600_000).toISOString() },
-      },
-      bookmarks: [
-        {
-          id: 'bm-seed-1',
-          bookId: 'b1',
-          chapterId: 'b1-c1',
-          chapterIndex: 0,
-          chapterTitle: '第一章 山中一日',
-          excerpt: '先顾着别人，再顾着自己。',
-          createdAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
-        },
-      ],
-      notes: [
-        {
-          id: 'nt-seed-1',
-          bookId: 'b1',
-          chapterId: 'b1-c1',
-          chapterIndex: 0,
-          chapterTitle: '第一章 山中一日',
-          paraIndex: 1,
-          text: '先顾着别人，再顾着自己',
-          thought: '师父教的顺序，其实也是做人的顺序。',
-          createdAt: new Date(Date.now() - 2 * 86400_000).toISOString(),
-        },
-        {
-          id: 'nt-seed-2',
-          bookId: 'b2',
-          chapterId: 'b2-c1',
-          chapterIndex: 0,
-          chapterTitle: '第一章 归雁',
-          paraIndex: 36,
-          text: '是有人，在三百年后，替它改的。',
-          thought: '船名是最长的伏笔。',
-          createdAt: new Date(Date.now() - 1 * 86400_000).toISOString(),
-        },
-      ],
+      progress: {},
+      bookmarks: [],
+      notes: [],
       danmaku: [],
       ratings: {},
-      readingLog: {
-        [todayKey()]: 46,
-        [dayOffset(-1)]: 82,
-        [dayOffset(-2)]: 35,
-        [dayOffset(-3)]: 120,
-        [dayOffset(-4)]: 64,
-        [dayOffset(-5)]: 0,
-        [dayOffset(-6)]: 95,
-      },
+      readingLog: {},
       customFonts: [],
 
       setSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
       resetSettings: () => set({ settings: DEFAULT_SETTINGS }),
 
-      setProgress: (bookId, chapterIndex, percent) =>
-        set((s) => ({
-          progress: { ...s.progress, [bookId]: { chapterIndex, percent, at: new Date().toISOString() } },
-        })),
-
-      toggleBookmark: (b) => {
-        const s = get()
-        const exists = s.bookmarks.find((x) => x.bookId === b.bookId && x.chapterId === b.chapterId)
-        if (exists) {
-          set({ bookmarks: s.bookmarks.filter((x) => x.id !== exists.id) })
-          return false
-        }
-        set({ bookmarks: [{ ...b, id: uid('bm'), createdAt: new Date().toISOString() }, ...s.bookmarks] })
+      async toggleBookmark(input) {
+        if (!useUserService.getState().currentUserId) return useUIStore.getState().setAuthOpen(true)
+        await optimisticMutate({
+          key: `bookmark:${input.chapterId}`,
+          apply: () => {
+            const previous = get().bookmarks.find((item) => item.chapterId === input.chapterId)
+            const rest = get().bookmarks.filter((item) => item.chapterId !== input.chapterId)
+            set({ bookmarks: previous ? rest : [{ ...input, id: `pending:${input.chapterId}`, createdAt: new Date().toISOString() }, ...rest] })
+            return () => set({ bookmarks: [...get().bookmarks.filter((item) => item.chapterId !== input.chapterId), ...(previous ? [previous] : [])] })
+          },
+          request: () => apiRequest<Bookmark & { deleted?: boolean }>('me/bookmarks', 'POST', input),
+          commit: (result) => {
+            const rest = get().bookmarks.filter((item) => item.chapterId !== input.chapterId)
+            set({ bookmarks: result.deleted ? rest : [{ ...input, ...result }, ...rest] })
+            toast(result.deleted ? '已移除书签' : '已添加书签')
+          },
+        })
+      },
+      async removeBookmark(id) {
+        if (await send('me/bookmarks/' + encodeURIComponent(id))) set({ bookmarks: get().bookmarks.filter((item) => item.id !== id) })
+      },
+      async addNote(input) {
+        const note = await send<Note>('me/notes', input)
+        if (!note?.id) return false
+        set((s) => ({ notes: [note, ...s.notes] }))
         return true
       },
-
-      removeBookmark: (id) => set((s) => ({ bookmarks: s.bookmarks.filter((b) => b.id !== id) })),
-
-      addNote: (n) => {
-        const note: Note = { ...n, id: uid('note'), createdAt: new Date().toISOString() }
-        set((s) => ({ notes: [note, ...s.notes] }))
-        return note
+      async removeNote(id) {
+        if (await send('me/notes/' + encodeURIComponent(id))) set({ notes: get().notes.filter((item) => item.id !== id) })
       },
-
-      removeNote: (id) => set((s) => ({ notes: s.notes.filter((n) => n.id !== id) })),
-
-      addDanmaku: (chapterId, paraIndex, text, authorId) => {
-        const d: Danmaku = { id: uid('dm'), chapterId, paraIndex, text, authorId, createdAt: new Date().toISOString() }
-        set((s) => ({ danmaku: [...s.danmaku, d] }))
-        return d
+      async addDanmaku(chapterId, paraIndex, text) {
+        const item = await send<Danmaku>(`chapters/${encodeURIComponent(chapterId)}/danmaku`, { paraIndex, text })
+        if (!item?.id) return false
+        set({ danmaku: [item, ...get().danmaku] })
+        return true
       },
-
-      logReading: (minutes) =>
-        set((s) => {
-          const k = todayKey()
-          return { readingLog: { ...s.readingLog, [k]: (s.readingLog[k] ?? 0) + minutes } }
-        }),
-
-      rateChapter: (chapterId, value) =>
-        set((s) => {
-          const cur = s.ratings[chapterId] ?? { good: 0, normal: 0, bad: 0, mine: null }
-          const next = { ...cur }
-          if (cur.mine) next[cur.mine] = Math.max(0, next[cur.mine] - 1)
-          if (cur.mine === value) {
-            next.mine = null
-          } else {
-            next[value] += 1
-            next.mine = value
-          }
-          return { ratings: { ...s.ratings, [chapterId]: next } }
-        }),
+      async logReading(minutes) {
+        if (!useUserService.getState().currentUserId) return
+        const result = await send<{ day: string; total: number }>('me/reading-log', { minutes })
+        if (result) set({ readingLog: { ...get().readingLog, [result.day]: result.total } })
+      },
+      async rateChapter(chapterId, value) {
+        const result = await send<ChapterRating>(`chapters/${encodeURIComponent(chapterId)}/rate`, { value })
+        if (result) set({ ratings: { ...get().ratings, [chapterId]: result } })
+      },
 
       addCustomFont: (font) => set((s) => ({ customFonts: [...s.customFonts, font] })),
     }),
@@ -189,24 +160,11 @@ export const useReaderService = create<ReaderState>()(
       name: 'zhiyuan-reader',
       storage: persistStorage,
       skipHydration: true,
-      partialize: (s) => ({
-        settings: s.settings,
-        progress: s.progress,
-        bookmarks: s.bookmarks,
-        notes: s.notes,
-        danmaku: s.danmaku,
-        ratings: s.ratings,
-        readingLog: s.readingLog,
-      }),
+      partialize: (state) => ({ settings: state.settings }),
+      merge: (saved, state) => ({ ...state, settings: { ...DEFAULT_SETTINGS, ...(saved as Partial<ReaderState>)?.settings } }),
     },
   ),
 )
-
-function dayOffset(n: number): string {
-  const d = new Date()
-  d.setDate(d.getDate() + n)
-  return todayKey(d)
-}
 
 /** 最近 N 天阅读时长 */
 export function recentReading(log: Record<string, number>, days = 7): { date: string; label: string; minutes: number }[] {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { seedChapterDanmaku } from '@/data/comments'
+import { publicRequest } from '@/lib/api'
+import type { Danmaku } from '@/types'
 import { useReaderService } from '@/services/reader.service'
 import type { Chapter } from '@/types'
 
@@ -21,13 +22,17 @@ export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; 
   const userDanmaku = useReaderService((s) => s.danmaku)
   const [items, setItems] = useState<Flying[]>([])
 
-  const list = useMemo(() => {
-    const mine = userDanmaku.filter((d) => d.chapterId === chapter.id)
-    return [...mine, ...seedChapterDanmaku(chapter)]
-  }, [chapter, userDanmaku])
+  const list = useMemo(() => userDanmaku.filter((item) => item.chapterId === chapter.id), [chapter.id, userDanmaku])
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    publicRequest<Danmaku[]>(`chapters/${encodeURIComponent(chapter.id)}/danmaku`, 'GET', controller.signal)
+      .then((danmaku) => { if (!controller.signal.aborted) useReaderService.setState({ danmaku }) }).catch(() => {})
+    return () => controller.abort()
+  }, [chapter.id, enabled])
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !list.length) {
       setItems([])
       return
     }

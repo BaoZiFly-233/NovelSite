@@ -11,6 +11,4 @@ export function meta() {
   })
 }
 
-export function headers() {
-  return publicHeaders()
-}
+export const headers = publicHeaders

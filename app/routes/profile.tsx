@@ -4,13 +4,14 @@ import { useLoaderData } from 'react-router'
 import { ContentProvider } from '@/lib/content-context'
 import ProfilePage from '@/pages/ProfilePage'
 
-import { publicHeaders } from '../lib/cache'
 import { loadProfile } from '../lib/data.server'
 import { excerpt, seoMeta, SITE_NAME } from '../lib/seo'
+import { withApiRequest } from '../lib/api.server'
+export { RouteErrorBoundary as ErrorBoundary } from '../lib/route-error'
 
-export async function loader({ params }: LoaderFunctionArgs) {
+export async function loader({ params, request }: LoaderFunctionArgs) {
   const id = params.id ?? ''
-  const snapshot = await loadProfile(id)
+  const snapshot = await withApiRequest(request, () => loadProfile(id))
   return { id, user: snapshot.user, snapshot }
 }
 
@@ -34,7 +35,7 @@ export const meta: MetaFunction<typeof loader> = ({ data, params }) => {
       robots: 'noindex,follow',
     })
   }
-  const indexable = user.role === 'author' || user.role === 'editor' || false
+  const indexable = user.role === 'author'
   return seoMeta({
     title: `${user.name} · ${SITE_NAME}`,
     description: excerpt(user.bio || `${user.name} 在 ${SITE_NAME} 的主页。`, 160),
@@ -46,5 +47,5 @@ export const meta: MetaFunction<typeof loader> = ({ data, params }) => {
 }
 
 export function headers() {
-  return publicHeaders()
+  return { 'Cache-Control': 'private, no-store' }
 }

@@ -10,7 +10,6 @@ const COLUMNS = [
     links: [
       { label: '作品展览', href: '/browse' },
       { label: '排行榜', href: '/ranking' },
-      { label: '社区动态', href: '/community' },
       { label: '我的书架', href: '/shelf' },
     ],
   },

@@ -10,27 +10,26 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn, formatMinutes } from '@/lib/utils'
-import { type ChapterMeta, useBookService, useBooks, useChapters } from '@/services/book.service'
+import { loadLibrary, useBookService } from '@/services/book.service'
+import { apiRequest } from '@/lib/api'
 import { recentReading, useReaderService } from '@/services/reader.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { Book, HistoryItem, ShelfItem } from '@/types'
 import { useMounted } from '@/hooks/use-mounted'
 
-function chapterIdAt(chapters: ChapterMeta[], index: number): string | undefined {
-  return chapters[index]?.id ?? chapters[0]?.id
-}
+type Summary = Pick<Book, 'id' | 'title' | 'author' | 'coverUrl' | 'status' | 'chapters' | 'updatedAt'> & { firstChapterId?: string }
 
-function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
-  const chapters = useChapters(book.id)
+function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
+  const busy = useBookService((state) => state.busy[book.id])
   const p = useReaderService((s) => s.progress[book.id])
   const mounted = useMounted()
   const [loadedAt, setLoadedAt] = useState<number | null>(null)
   useEffect(() => setLoadedAt(Date.now()), [])
-  const total = Math.max(1, chapters.length)
+  const total = Math.max(1, book.chapters)
   const pct = p ? Math.min(100, Math.round(((p.chapterIndex + (p.percent ?? 0) / 100) / total) * 100)) : 0
   const fresh = mounted && loadedAt !== null && loadedAt - +new Date(book.updatedAt) < 3 * 86400_000 && (!p || p.chapterIndex < total - 1)
-  const target = chapterIdAt(chapters, p?.chapterIndex ?? 0)
+  const target = p?.chapterId ?? book.firstChapterId
 
   return (
     <div className="group flex gap-3 rounded-lg border border-border/70 bg-card p-3 transition-colors hover:border-primary/40">
@@ -43,7 +42,7 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
           {fresh && <span className="shrink-0 rounded bg-primary px-1 py-px text-[10px] leading-none text-white">更新</span>}
         </div>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
-          {book.author} · {book.status === 'done' ? '完结' : `连载 ${chapters.length} 章`}
+          {book.author} · {book.status === 'done' ? '完结' : `连载 ${book.chapters} 章`}
         </p>
         <div className="mt-2">
           <Meter value={pct} className="gap-0" aria-label={`阅读进度 ${pct}%`}>
@@ -67,8 +66,9 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
             variant="ghost"
             size="icon-xs"
             className={cn('text-muted-foreground', item.pinned && 'text-primary')}
-            onClick={() => useBookService.getState().togglePin(book.id)}
-            aria-label="置顶"
+            disabled={busy}
+            onClick={() => useBookService.getState().changeShelf(book.id, item.pinned ? 'unpin' : 'pin')}
+            aria-label={item.pinned ? '取消置顶' : '置顶'}
           >
             <Pin className="size-3.5" />
           </Button>
@@ -76,7 +76,8 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
             variant="ghost"
             size="icon-xs"
             className="text-muted-foreground hover:text-destructive"
-            onClick={() => useBookService.getState().toggleShelf(book.id)}
+            disabled={busy}
+            onClick={() => useBookService.getState().changeShelf(book.id, 'remove')}
             aria-label="移出书架"
           >
             <Trash2 className="size-3.5" />
@@ -88,12 +89,9 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
   )
 }
 
-function HistoryRow({ item }: { item: HistoryItem }) {
-  const books = useBooks()
-  const chapters = useChapters(item.bookId)
-  const book = books.find((b) => b.id === item.bookId)
+function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }) {
   if (!book) return null
-  const target = chapterIdAt(chapters, item.chapterIndex)
+  const target = item.chapterId
   return (
     <Link
       to={target ? `/read/${book.id}/${target}` : `/book/${book.id}`}
@@ -110,7 +108,15 @@ function HistoryRow({ item }: { item: HistoryItem }) {
 }
 
 export default function ShelfPage() {
-  const books = useBooks()
+  const me = useCurrentUser()
+  return <LibraryPage key={me?.id} />
+}
+
+function LibraryPage() {
+  const [books, setBooks] = useState<Summary[]>([])
+  const [bookStatus, setBookStatus] = useState('loading')
+  const [revision, setRevision] = useState(0)
+  const status = useBookService((state) => state.status)
   const shelf = useBookService((s) => s.shelf)
   const history = useBookService((s) => s.history)
   const bookmarks = useReaderService((s) => s.bookmarks)
@@ -119,6 +125,19 @@ export default function ShelfPage() {
   const me = useCurrentUser()
   const setAuthOpen = useUIStore((s) => s.setAuthOpen)
   const [tab, setTab] = useState('shelf')
+  const libraryIds = [...new Set([...shelf, ...history, ...bookmarks, ...notes].map((item) => item.bookId))].sort().join(',')
+
+  useEffect(() => {
+    if (!me) return
+    let active = true
+    setBookStatus('loading')
+    apiRequest<Summary[]>('me/library/books').then((data) => {
+      if (!active) return
+      setBooks(data)
+      setBookStatus('ready')
+    }).catch(() => { if (active) setBookStatus('error') })
+    return () => { active = false }
+  }, [me?.id, revision, libraryIds])
 
   const shelfBooks = useMemo(
     () =>
@@ -133,6 +152,14 @@ export default function ShelfPage() {
   const total = week.reduce((n, d) => n + d.minutes, 0)
   const max = Math.max(60, ...week.map((d) => d.minutes))
   const today = week[week.length - 1]?.minutes ?? 0
+
+  if (me && (status === 'error' || bookStatus === 'error')) return (
+    <div className="py-16 text-center"><Button variant="outline" onClick={() => {
+      if (status === 'error') void loadLibrary()
+      setRevision((value) => value + 1)
+    }}>书架加载失败，重试</Button></div>
+  )
+  if (me && (status === 'loading' || bookStatus === 'loading')) return <p role="status" className="py-16 text-center">正在加载书架…</p>
 
   if (!me) {
     return (
@@ -249,7 +276,7 @@ export default function ShelfPage() {
           ) : (
             <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
               {history.map((h) => (
-                <HistoryRow key={h.bookId} item={h} />
+                <HistoryRow key={h.bookId} item={h} book={books.find((book) => book.id === h.bookId)} />
               ))}
               <div className="p-2">
                 <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => useBookService.getState().clearHistory()}>

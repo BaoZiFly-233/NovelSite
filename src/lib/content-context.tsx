@@ -6,9 +6,15 @@ import type { ParaStat } from '@/services/social.service'
 
 /**
  * 服务端 loader 注入的内容快照。
- * 页面 hooks 优先读这里，读不到再回退 localStorage / 演示数据。
  */
 export interface ContentSnapshot {
+  browsePage?: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }
+  chapterPages?: Record<string, { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }>
+  recentChaptersByBook?: Record<string, ChapterMeta[]>
+  homeSections?: { featured: Book[]; fresh: Book[]; updated: Book[]; done: Book[]; rankings: Record<string, Book[]> }
+  unavailableSections?: string[]
+  navigation?: { prev: ChapterMeta | null; next: ChapterMeta | null; total: number }
+  rating?: import('@/services/reader.service').ChapterRating
   books?: Book[]
   bookById?: Record<string, Book>
   chaptersByBook?: Record<string, ChapterMeta[]>

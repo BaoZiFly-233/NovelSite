@@ -3,7 +3,8 @@ import { Frown, Meh, Smile } from 'lucide-react'
 import { Separator } from '@/components/ui/separator'
 
 import { CommentThread } from '@/components/social/CommentThread'
-import { cn, hashString } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useContentSnapshot } from '@/lib/content-context'
 import { type ChapterRatingValue, useReaderService } from '@/services/reader.service'
 import { useThread } from '@/services/social.service'
 import type { Book, Chapter } from '@/types'
@@ -17,14 +18,9 @@ const OPTIONS: { id: ChapterRatingValue; label: string; icon: typeof Smile }[] =
 /** 章评区：章节评价 + 评论列表 */
 export function ChapterComments({ book, chapter }: { book: Book; chapter: Chapter }) {
   const thread = useThread('chapter', chapter.id)
-  const rating = useReaderService((s) => s.ratings[chapter.id])
+  const initial = useContentSnapshot()?.rating
+  const rating = useReaderService((s) => s.ratings[chapter.id]) ?? initial
   const rate = useReaderService((s) => s.rateChapter)
-  const base = hashString(chapter.id)
-  const counts: Record<ChapterRatingValue, number> = {
-    good: (rating?.good ?? 0) + (base % 180) + 20,
-    normal: (rating?.normal ?? 0) + ((base >> 3) % 30),
-    bad: (rating?.bad ?? 0) + ((base >> 6) % 8),
-  }
 
   const total = thread.reduce((n, c) => n + 1 + c.replies.length, 0)
 
@@ -47,7 +43,7 @@ export function ChapterComments({ book, chapter }: { book: Book; chapter: Chapte
             >
               <o.icon className="size-3.5" />
               {o.label}
-              <span className="tabular-nums opacity-70">{counts[o.id]}</span>
+              <span className="tabular-nums opacity-70">{rating?.[o.id] ?? 0}</span>
             </button>
           ))}
         </div>

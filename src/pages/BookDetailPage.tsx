@@ -11,13 +11,16 @@ import {
   Star,
   ThumbsUp,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { useParams } from 'react-router-dom'
 import { useRouteNavigate } from '@/lib/route-motion'
 import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/common/EmptyState'
+import { SectionErrorBoundary } from '@/components/common/SectionErrorBoundary'
+import { useContentSnapshot } from '@/lib/content-context'
+import { useChapterPage } from '@/hooks/use-chapter-page'
 import { ImageUpload } from '@/components/common/ImageUpload'
 import { apiPatchBook } from '@/lib/api'
 import { BookRankItem } from '@/components/book/BookCard'
@@ -28,7 +31,6 @@ import { LevelBadge } from '@/components/common/LevelBadge'
 import { PromoCard } from '@/components/common/Promo'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { FollowButton } from '@/components/social/FollowButton'
-import { PostCard } from '@/components/social/PostCard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -38,31 +40,35 @@ import { Textarea } from '@/components/ui/textarea'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { PROMOS } from '@/data/promo'
 import { cn, formatCount, formatWords } from '@/lib/utils'
-import { relatedBooks, useBook, useBookService, useBooks, useChapter, useChapters } from '@/services/book.service'
+import { loadLibrary, relatedBooks, useBook, useBookService, useBooks, useChapter, useChapters } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { useReaderService } from '@/services/reader.service'
-import { useContentPosts, useContentPromos, useContentReviews } from '@/lib/content-hooks'
+import { useContentPromos, useContentReviews } from '@/lib/content-hooks'
 import { useHotParaComments, useSocialService } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
 import type { Comment } from '@/types'
 
 export default function BookDetailPage() {
+  const snapshot = useContentSnapshot()
+  const unavailable = snapshot?.unavailableSections
   const { id } = useParams()
   const navigate = useRouteNavigate()
   const book = useBook(id)
   const books = useBooks()
-  const chapters = useChapters(id)
+  const initialChapters = useChapters(id)
   const author = useUser(book?.authorId)
   const me = useCurrentUser()
   const inShelf = useBookService((s) => s.shelf.some((i) => i.bookId === id))
+  const shelfStatus = useBookService((state) => state.status)
+  const busy = useBookService((state) => state.busy[id ?? ''])
   const progress = useReaderService((s) => s.progress)
   const reviews = useContentReviews()
-  const posts = useContentPosts()
   const promos = useContentPromos(PROMOS)
   const hotPara = useHotParaComments(id ?? '', 10)
 
   const [tab, setTab] = useState('chapters')
   const [reverse, setReverse] = useState(false)
+  const [chapterPage, setChapterPage] = useState(1)
   const [showAll, setShowAll] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -72,6 +78,12 @@ export default function BookDetailPage() {
   const [expanded, setExpanded] = useState(false)
   const [coverOpen, setCoverOpen] = useState(false)
   const [coverBusy, setCoverBusy] = useState(false)
+  const initialPage = useMemo(() => {
+    const meta = snapshot?.chapterPages?.[id ?? '']
+    return meta ? { data: initialChapters, meta } : undefined
+  }, [snapshot, id, initialChapters])
+  const chapterResult = useChapterPage(id ?? '', chapterPage, reverse, '', true, initialPage)
+  const chapters = chapterResult.value?.data ?? []
 
   if (!book) {
     return (
@@ -84,16 +96,16 @@ export default function BookDetailPage() {
     )
   }
 
-  const first = chapters[0]
-  const latest = chapters[chapters.length - 1]
+  const first = initialChapters[0]
+  const recent = snapshot?.recentChaptersByBook?.[book.id] ?? initialChapters
+  const latest = recent[recent.length - 1]
   const prog = progress[book.id]
-  const resume = prog && chapters[prog.chapterIndex] ? chapters[prog.chapterIndex] : first
+  const resume = prog && (prog.chapterId ? { id: prog.chapterId, index: prog.chapterIndex } : initialChapters.find((item) => item.index === prog.chapterIndex))
   const bookReviews = reviews.filter((r) => r.bookId === book.id)
-  const bookPosts = posts.filter((p) => p.bookId === book.id)
   const related = relatedBooks(book, books, 6)
-  const visibleChapters = reverse ? [...chapters].reverse() : chapters
+  const visibleChapters = chapters
   const shown = showAll ? visibleChapters : visibleChapters.slice(0, 48)
-  const canEditCover = !!me && (me.id === book.authorId || me.role === 'admin' || me.role === 'editor')
+  const canEditCover = me?.role === 'admin' || (me?.role === 'author' && me.id === book.authorId)
 
   const saveCover = async (url: string) => {
     if (coverBusy) return
@@ -104,25 +116,18 @@ export default function BookDetailPage() {
       toast.success(url ? '封面已更新' : '封面已移除')
       setCoverOpen(false)
     } catch (err) {
-      const status = (err as { status?: number }).status
-      if (status === 404) {
-        useBookService.getState().patchBook(book.id, { coverUrl: url || null })
-        toast('已更新（仅保存在本机，未同步到服务器）')
-        setCoverOpen(false)
-      } else {
-        toast.error(err instanceof Error ? err.message : '保存失败')
-      }
+      toast.error(err instanceof Error ? err.message : '保存失败')
     } finally {
       setCoverBusy(false)
     }
   }
 
-  const submitReview = () => {
+  const submitReview = async () => {
     if (!rvContent.trim()) {
       toast.error('写点内容吧')
       return
     }
-    const ok = useSocialService.getState().addReview({ bookId: book.id, title: rvTitle, content: rvContent, rating })
+    const ok = await useSocialService.getState().addReview({ bookId: book.id, title: rvTitle, content: rvContent, rating })
     if (ok) {
       setReviewOpen(false)
       setRvTitle('')
@@ -152,7 +157,7 @@ export default function BookDetailPage() {
               <span className={cn('rounded-full px-2 py-0.5 text-xs', book.status === 'done' ? 'bg-primary/10 text-primary' : 'bg-primary/10 text-primary')}>
                 {book.status === 'done' ? '完结' : '连载中'}
               </span>
-              {book.featured === 'editor' && <Badge variant="secondary">编辑强推</Badge>}
+              {book.featured === 'editor' && <Badge variant="secondary">海风推荐</Badge>}
               {book.featured === 'new' && <Badge>新书</Badge>}
             </div>
 
@@ -193,15 +198,15 @@ export default function BookDetailPage() {
             <div className="mt-5 grid grid-cols-4 gap-2 rounded-lg bg-muted/50 p-3 sm:max-w-lg">
               <Stat label="评分" value={book.rating ? book.rating.toFixed(1) : '暂无'} icon={<Star className="size-3.5 fill-primary text-primary" />} />
               <Stat label="字数" value={formatWords(book.wordCount)} />
-              <Stat label="章节" value={`${chapters.length} 章`} />
+              <Stat label="章节" value={`${book.chapters} 章`} />
               <Stat label="收藏" value={formatCount(book.followers)} />
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
-              {chapters.length > 0 ? (
+              {initialChapters.length > 0 ? (
                 <Button size="lg" onClick={() => navigate(`/read/${book.id}/${resume?.id ?? first?.id}`)}>
                   <BookOpen className="size-4" />
-                  {prog ? `继续阅读 · 第 ${prog.chapterIndex + 1} 章` : '开始阅读'}
+                  {resume ? `继续阅读 · 第 ${resume.index + 1} 章` : '开始阅读'}
                 </Button>
               ) : (
                 <Button size="lg" variant="outline" onClick={() => navigate('/creator')}>
@@ -209,9 +214,10 @@ export default function BookDetailPage() {
                   去写第一章
                 </Button>
               )}
-              <Button variant={inShelf ? 'secondary' : 'outline'} size="lg" onClick={() => useBookService.getState().toggleShelf(book.id)}>
+              <Button variant={inShelf ? 'secondary' : 'outline'} size="lg" disabled={busy || (!!me && shelfStatus === 'loading')}
+                onClick={() => shelfStatus === 'error' ? loadLibrary() : useBookService.getState().changeShelf(book.id, inShelf ? 'remove' : 'add')}>
                 {inShelf ? <Check className="size-4" /> : <BookPlus className="size-4" />}
-                {inShelf ? '已在书架' : '加入书架'}
+                {shelfStatus === 'error' ? '重试加载书架' : inShelf ? '已在书架' : '加入书架'}
               </Button>
               <Button variant="ghost" size="lg" onClick={() => setShareOpen(true)}>
                 <Share2 className="size-4" />
@@ -229,12 +235,11 @@ export default function BookDetailPage() {
               <TabsTrigger value="chapters">目录</TabsTrigger>
               <TabsTrigger value="reviews">书评 {bookReviews.length}</TabsTrigger>
               <TabsTrigger value="para">段评精选 {hotPara.length}</TabsTrigger>
-              <TabsTrigger value="posts">相关动态 {bookPosts.length}</TabsTrigger>
             </TabsList>
 
             {/* 目录 */}
             <TabsContent value="chapters" className="mt-4">
-              {chapters.length === 0 ? (
+              {!chapterResult.value ? <p className="py-8 text-sm text-muted-foreground">{chapterResult.error ?? '正在加载目录…'}</p> : chapters.length === 0 ? (
                 <EmptyState icon="book" title="还没有章节" />
               ) : (
                 <>
@@ -243,7 +248,7 @@ export default function BookDetailPage() {
                       最新：{latest?.title}
                       {latest && <span className="ml-2"><TimeAgo date={latest.publishedAt} /></span>}
                     </span>
-                    <Button variant="ghost" size="xs" onClick={() => setReverse((v) => !v)}>
+                    <Button variant="ghost" size="xs" onClick={() => { setReverse((value) => !value); setChapterPage(1) }}>
                       <ArrowDownUp className="size-3.5" />
                       {reverse ? '正序' : '倒序'}
                     </Button>
@@ -265,15 +270,22 @@ export default function BookDetailPage() {
                   </div>
                   {chapters.length > 48 && (
                     <Button variant="ghost" size="sm" className="mt-3 w-full text-muted-foreground" onClick={() => setShowAll((v) => !v)}>
-                      {showAll ? '收起' : `展开全部 ${chapters.length} 章`}
+                      {showAll ? '收起' : `展开本页 ${chapters.length} 章`}
                     </Button>
                   )}
                 </>
               )}
             </TabsContent>
 
+            {(chapterResult.value?.meta.totalPages ?? 0) > 1 && tab === 'chapters' && <div className="mt-4 flex items-center justify-between gap-2 text-sm">
+              <Button variant="outline" size="sm" disabled={chapterPage <= 1} onClick={() => setChapterPage((value) => value - 1)}>上一页目录</Button>
+              <span>{chapterPage} / {chapterResult.value?.meta.totalPages}</span>
+              <Button variant="outline" size="sm" disabled={!chapterResult.value?.meta.hasMore} onClick={() => setChapterPage((value) => value + 1)}>下一页目录</Button>
+            </div>}
+
             {/* 书评 */}
             <TabsContent value="reviews" className="mt-4 space-y-4">
+              <SectionErrorBoundary key={`${book.id}-reviews`} label="书评" unavailable={unavailable?.includes('reviews')}>
               <div className="flex items-center justify-between">
                 <p className="text-sm text-muted-foreground">
                   共 {bookReviews.length} 篇书评 · 平均{' '}
@@ -290,10 +302,12 @@ export default function BookDetailPage() {
               {bookReviews.length === 0 && (
                 <EmptyState icon="review" title="还没有书评，来写第一篇吧" />
               )}
+              </SectionErrorBoundary>
             </TabsContent>
 
             {/* 段评精选 */}
             <TabsContent value="para" className="mt-4 space-y-3">
+              <SectionErrorBoundary key={`${book.id}-hotPara`} label="段评精选" unavailable={unavailable?.includes('hotPara')}>
               <p className="text-sm text-muted-foreground">来自阅读页的段落评论。点击可以跳到原文对应段落。</p>
               {hotPara.map((c) => (
                 <ParaCommentItem key={c.id} comment={c} />
@@ -301,16 +315,7 @@ export default function BookDetailPage() {
               {hotPara.length === 0 && (
                 <EmptyState icon="review" title="还没有段评，去阅读页点击段落试试" />
               )}
-            </TabsContent>
-
-            {/* 相关动态 */}
-            <TabsContent value="posts" className="mt-4 space-y-4">
-              {bookPosts.map((p) => (
-                <PostCard key={p.id} post={p} />
-              ))}
-              {bookPosts.length === 0 && (
-                <EmptyState icon="post" title="还没有相关动态" />
-              )}
+              </SectionErrorBoundary>
             </TabsContent>
           </Tabs>
         </div>
@@ -347,7 +352,7 @@ export default function BookDetailPage() {
             </div>
           </div>
 
-          <PromoCard promo={promos[2]!} />
+          {promos[2] && <PromoCard promo={promos[2]} />}
         </aside>
       </div>
 

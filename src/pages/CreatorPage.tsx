@@ -1,7 +1,7 @@
 import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine, Save, Send } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -15,31 +15,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { CATEGORIES } from '@/config/site'
-import { countWords, formatCount, hashString } from '@/lib/utils'
-import { useBook, useBookService, useBooks } from '@/services/book.service'
+import { countWords, formatCount } from '@/lib/utils'
+import { AuthorApplication, ReviewQueue } from './AuthorApplications'
+import { readDraft, useBookService, type Draft } from '@/services/book.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
-import { apiCreateBook } from '@/lib/api'
+import { apiCreateBook, apiPublishChapter, apiRequest } from '@/lib/api'
 import { toast } from 'sonner'
-import type { CategoryId } from '@/types'
+import { bookTitleError, chapterContentError, synopsisError } from '@/lib/content-rules'
+import type { Book, CategoryId, Chapter } from '@/types'
 
 export default function CreatorPage() {
   const me = useCurrentUser()
   const setAuthOpen = useUIStore((s) => s.setAuthOpen)
-  const books = useBooks()
-  const drafts = useBookService((s) => s.drafts)
-  const [tab, setTab] = useState('works')
-  const [createOpen, setCreateOpen] = useState(false)
-  const [bookId, setBookId] = useState<string>('')
-
-  const myBooks = useMemo(() => books.filter((b) => b.authorId === me?.id), [books, me])
-  const activeBookId = bookId || myBooks[0]?.id || ''
-
+  if (me?.role === 'reader') return <AuthorApplication key={me.id} />
   if (!me) {
     return (
       <div className="mx-auto max-w-md px-4 py-24 text-center">
-        <p className="text-xl">登录后开始创作</p>
-        <p className="mt-2 text-sm text-muted-foreground">创建作品、发布章节、查看数据</p>
+        <p className="text-xl">作者登录</p>
+        <p className="mt-2 text-sm text-muted-foreground">投稿需通过作者身份审核</p>
         <Button className="mt-4" onClick={() => setAuthOpen(true)}>
           登录 / 注册
         </Button>
@@ -47,6 +41,41 @@ export default function CreatorPage() {
     )
   }
 
+  return <Workspace key={me.id} userId={me.id} admin={me.role === 'admin'} />
+}
+
+function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
+  const [myBooks, setMyBooks] = useState<Book[]>([])
+  const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading')
+  const [revision, setRevision] = useState(0)
+  const [tab, setTab] = useState('works')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [bookId, setBookId] = useState('')
+  const activeBook = myBooks.find((b) => b.id === bookId) ?? myBooks[0]
+  const draftKey = userId + ':' + activeBook?.id
+
+  useEffect(() => {
+    let active = true
+    setLoadState('loading')
+    apiRequest<Book[]>('creator/books').then((books) => {
+      if (!active) return
+      setMyBooks(books)
+      setLoadState('ready')
+    }).catch(() => { if (active) setLoadState('error') })
+    return () => { active = false }
+  }, [revision])
+
+  function onPublished(chapter: Chapter) {
+    setMyBooks((books) => books.map((b) => b.id !== chapter.bookId ? b : {
+      ...b, chapters: b.chapters + 1, updatedAt: chapter.publishedAt,
+    }))
+  }
+
+  if (loadState !== 'ready') return (
+    <div className="py-16 text-center" role="status">
+      {loadState === 'loading' ? '正在加载作品…' : <Button variant="outline" onClick={() => setRevision((r) => r + 1)}>作品加载失败，重试</Button>}
+    </div>
+  )
   return (
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
@@ -78,7 +107,11 @@ export default function CreatorPage() {
             <Megaphone className="size-3.5" />
             推广位申请
           </TabsTrigger>
+          {admin && <TabsTrigger value="applications">作者审核</TabsTrigger>}
+          {admin && <TabsTrigger value="tieba">吧友审核</TabsTrigger>}
         </TabsList>
+        {admin && <TabsContent value="applications" className="mt-4"><ReviewQueue kind="author" /></TabsContent>}
+        {admin && <TabsContent value="tieba" className="mt-4"><ReviewQueue kind="tieba" /></TabsContent>}
 
         {/* 作品 */}
         <TabsContent value="works" className="mt-4">
@@ -136,10 +169,11 @@ export default function CreatorPage() {
 
         {/* 写作 */}
         <TabsContent value="write" className="mt-4">
-          {myBooks.length === 0 ? (
+          {!activeBook ? (
             <EmptyState icon="book" title="先创建一部作品，再来写章节" />
           ) : (
-            <ChapterEditor key={activeBookId} bookId={activeBookId} onBookChange={setBookId} books={myBooks.map((b) => ({ id: b.id, title: b.title }))} draft={drafts[activeBookId]} />
+            <ChapterEditor key={draftKey} draftKey={draftKey} book={activeBook} onBookChange={setBookId}
+              books={myBooks} onPublished={onPublished} />
           )}
         </TabsContent>
 
@@ -154,47 +188,95 @@ export default function CreatorPage() {
         </TabsContent>
       </Tabs>
 
-      <CreateBookDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={(id) => { setBookId(id); setTab('write') }} />
+      <CreateBookDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={(book) => {
+        setMyBooks((books) => [book, ...books])
+        setBookId(book.id)
+        setTab('write')
+      }} />
     </div>
   )
 }
 
 function ChapterEditor({
-  bookId,
+  draftKey,
+  book,
+  onPublished,
   books,
-  draft,
   onBookChange,
 }: {
-  bookId: string
+  book: Book
+  draftKey: string
+  onPublished: (chapter: Chapter) => void
   books: { id: string; title: string }[]
-  draft?: { title: string; content: string; updatedAt: string }
   onBookChange: (id: string) => void
 }) {
-  const book = useBook(bookId)
+  const bookId = book.id
+  const [draft] = useState(() => readDraft(draftKey))
+  const pending = useRef<Draft | undefined>(draft)
+  const [publishing, setPublishing] = useState(false)
   const [title, setTitle] = useState(draft?.title ?? '')
   const [content, setContent] = useState(draft?.content ?? '')
   const [savedAt, setSavedAt] = useState<string | null>(draft?.updatedAt ?? null)
   const words = countWords(content)
   const paragraphs = content.split(/\n\s*\n|\n/).filter((p) => p.trim()).length
 
-  // 自动保存草稿
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      if (!title.trim() && !content.trim()) return
-      const now = new Date().toISOString()
-      useBookService.getState().saveDraft(bookId, { title, content, updatedAt: now })
-      setSavedAt(now)
-    }, 1200)
-    return () => window.clearTimeout(t)
-  }, [title, content, bookId])
+  function save() {
+    const updatedAt = new Date().toISOString()
+    try {
+      const previous = pending.current
+      const requestId = previous?.title === title && previous.content === content ? previous.requestId : undefined
+      pending.current = { title, content, updatedAt, requestId }
+      useBookService.getState().saveDraft(draftKey, pending.current)
+      setSavedAt(updatedAt)
+    } catch {
+      setSavedAt(null)
+      toast.error('未能保存本机草稿，请先备份正文')
+    }
+  }
 
-  const publish = () => {
-    if (!content.trim()) return
-    const ch = useBookService.getState().publishChapter({ bookId, title, content })
-    if (ch) {
+  const flush = useEffectEvent(() => {
+    if (publishing || (!title && !content && !pending.current)) return
+    if (pending.current?.title !== title || pending.current.content !== content) save()
+  })
+  useEffect(() => {
+    const onHide = () => flush()
+    window.addEventListener('pagehide', onHide)
+    return () => {
+      window.removeEventListener('pagehide', onHide)
+      flush()
+    }
+  }, [])
+  useEffect(() => {
+    const timer = window.setTimeout(() => flush(), 800)
+    return () => window.clearTimeout(timer)
+  }, [title, content])
+
+  async function publish() {
+    if (publishing || !title.trim() || !content.trim()) return
+    const message = chapterContentError(content)
+    if (message) return toast.error(message)
+    const previous = pending.current
+    const existingId = previous?.title === title && previous.content === content ? previous.requestId : undefined
+    const requestId = existingId ?? crypto.randomUUID()
+    pending.current = { title, content, requestId, updatedAt: new Date().toISOString() }
+    save()
+    setPublishing(true)
+    try {
+      const chapter = await apiPublishChapter(bookId, title.trim(), content, requestId)
+      onPublished(chapter)
+      const store = useBookService.getState()
+      try {
+        if (readDraft(draftKey)?.requestId === requestId) store.clearDraft(draftKey)
+      } catch { toast.warning('章节已发布，本机草稿未能清除') }
+      pending.current = undefined
       setTitle('')
       setContent('')
       setSavedAt(null)
+      toast.success('章节已发布', { description: chapter.title })
+    } catch (err) {
+      toast.error('未确认发布，请先核对目录', { description: err instanceof Error ? err.message : '请稍后重试' })
+    } finally {
+      setPublishing(false)
     }
   }
 
@@ -204,7 +286,7 @@ function ChapterEditor({
         <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
           <div className="space-y-1.5">
             <Label>作品</Label>
-            <Select value={bookId} onValueChange={onBookChange}>
+            <Select value={bookId} disabled={publishing} onValueChange={(id) => { if (title || content) save(); onBookChange(id) }}>
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -219,11 +301,12 @@ function ChapterEditor({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ch-title">章节标题</Label>
-            <Input id="ch-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="如：第一章 山中一日" maxLength={40} />
+            <Input disabled={publishing} id="ch-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="如：第一章 山中一日" maxLength={40} />
           </div>
         </div>
 
         <Textarea
+          disabled={publishing}
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder="在这里写作。每行一段，发布时会自动按段落切分。"
@@ -237,20 +320,13 @@ function ChapterEditor({
             {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
           </p>
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                useBookService.getState().saveDraft(bookId, { title, content, updatedAt: new Date().toISOString() })
-                setSavedAt(new Date().toISOString())
-              }}
-            >
+            <Button variant="outline" size="sm" onClick={save} disabled={publishing}>
               <Save className="size-3.5" />
               保存草稿
             </Button>
-            <Button size="sm" disabled={!content.trim()} onClick={publish}>
+            <Button size="sm" disabled={publishing || !title.trim() || !content.trim()} onClick={publish}>
               <Send className="size-3.5" />
-              发布章节
+              {publishing ? '发布中…' : '发布章节'}
             </Button>
           </div>
         </div>
@@ -285,17 +361,11 @@ function ChapterEditor({
   )
 }
 
-function StatsBoard({ books }: { books: ReturnType<typeof useBooks> }) {
+function StatsBoard({ books }: { books: Book[] }) {
   const totals = books.reduce(
     (acc, b) => ({ views: acc.views + b.views, chapters: acc.chapters + b.chapters, followers: acc.followers + b.followers }),
     { views: 0, chapters: 0, followers: 0 },
   )
-  const seed = books[0]?.id ?? 'empty'
-  const days = Array.from({ length: 14 }, (_, i) => {
-    const h = hashString(`${seed}-${i}`)
-    return 20 + (h % 80)
-  })
-  const max = Math.max(...days)
 
   return (
     <div className="space-y-4">
@@ -306,20 +376,6 @@ function StatsBoard({ books }: { books: ReturnType<typeof useBooks> }) {
         <Metric label="作品数" value={formatCount(books.length)} icon={<BarChart3 className="size-4" />} />
       </div>
 
-      <div className="rounded-lg border border-border/70 bg-card p-5">
-        <h3 className="text-base font-bold">近 14 日阅读趋势</h3>
-        <p className="mt-0.5 text-xs text-muted-foreground">演示数据 · 接入后端后显示真实曲线</p>
-        <div className="mt-5 flex h-40 items-end gap-1.5">
-          {days.map((v, i) => (
-            <div key={i} className="flex flex-1 flex-col items-center gap-1">
-              <div className="flex w-full flex-1 items-end">
-                <div className="w-full rounded-t-sm bg-primary/70 transition-all hover:bg-primary" style={{ height: `${(v / max) * 100}%` }} />
-              </div>
-              <span className="text-[10px] text-muted-foreground">{i % 2 === 0 ? `D${i + 1}` : ''}</span>
-            </div>
-          ))}
-        </div>
-      </div>
 
       {books.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">创建作品后这里会显示数据</p>}
     </div>
@@ -338,7 +394,7 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
   )
 }
 
-function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (id: string) => void }) {
+function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (book: Book) => void }) {
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<CategoryId>('玄幻')
   const [tags, setTags] = useState('')
@@ -349,27 +405,26 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
 
   const submit = async () => {
     if (!title.trim() || busy) return
+    const message = bookTitleError(title) ?? synopsisError(synopsis)
+    if (message) return toast.error(message)
     setBusy(true)
     const input = {
       title,
       category,
       tags: tags.split(/[,，\s]+/).filter(Boolean).slice(0, 5),
-      synopsis: synopsis || '作者还没有写简介。',
+      synopsis: synopsis.trim(),
       tagline,
       coverUrl: coverUrl || undefined,
     }
     try {
-      // 已登录后端时直接创建到服务器；否则回退到本机演示数据
-      let book = await apiCreateBook(input)
-      if (book) useBookService.getState().upsertCreated(book)
-      else book = useBookService.getState().createBook(input)
+      const book = await apiCreateBook(input)
       setTitle('')
       setTags('')
       setSynopsis('')
       setTagline('')
       setCoverUrl('')
       onOpenChange(false)
-      onCreated(book.id)
+      onCreated(book)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '创建失败')
     } finally {
@@ -420,13 +475,13 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
               <Input id="book-tagline" value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="会显示在分享海报与推荐位上" maxLength={40} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="book-synopsis">简介</Label>
+              <Label htmlFor="book-synopsis">简介（至少 20 字）</Label>
               <Textarea id="book-synopsis" value={synopsis} onChange={(e) => setSynopsis(e.target.value)} rows={3} maxLength={300} />
             </div>
           </div>
         </div>
 
-        <Button onClick={() => void submit()} disabled={!title.trim() || busy}>
+        <Button onClick={() => void submit()} disabled={title.trim().length < 2 || synopsis.trim().length < 20 || busy}>
           {busy ? '创建中…' : '创建作品'}
         </Button>
       </DialogContent>

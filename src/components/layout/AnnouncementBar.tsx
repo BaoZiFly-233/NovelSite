@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useMotionMode } from '@/lib/route-motion'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Badge } from '@/components/ui/badge'
@@ -10,6 +11,7 @@ const KEY = 'zhiyuan-announcement-dismissed'
 
 /** 顶部公告条：站内活动 / 更新 / 招募 轮播 */
 export function AnnouncementBar() {
+  const motion = useMotionMode()
   const [index, setIndex] = useState(0)
   const [dismissed, setDismissed] = useState(() => {
     try {
@@ -20,10 +22,10 @@ export function AnnouncementBar() {
   })
 
   useEffect(() => {
-    if (dismissed) return
+    if (dismissed || motion !== 'full') return
     const t = window.setInterval(() => setIndex((v) => (v + 1) % ANNOUNCEMENTS.length), 5500)
     return () => window.clearInterval(t)
-  }, [dismissed])
+  }, [dismissed, motion])
 
   if (dismissed) return null
   const a = ANNOUNCEMENTS[index] ?? ANNOUNCEMENTS[0]!

@@ -43,7 +43,7 @@ export function ImageUpload({
     setError('')
     setUploading(true)
     try {
-      const url = await uploadImage(file)
+      const url = await uploadImage(file, shape)
       onChange(url)
     } catch (err) {
       setError(err instanceof Error ? err.message : '上传失败')

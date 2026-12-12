@@ -17,7 +17,7 @@ interface Selection {
 
 interface SelectionToolbarProps {
   containerRef: React.RefObject<HTMLElement | null>
-  onHighlight: (paraIndex: number, text: string, thought: string) => void
+  onHighlight: (paraIndex: number, text: string, thought: string) => Promise<boolean>
   onShare: (paraIndex: number, text: string) => void
 }
 
@@ -72,9 +72,9 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
     setSel(null)
   }
 
-  const saveNote = () => {
+  const saveNote = async () => {
     if (!pending) return
-    onHighlight(pending.paraIndex, pending.text, thought.trim())
+    if (!await onHighlight(pending.paraIndex, pending.text, thought.trim())) return
     setThought('')
     setNoteOpen(false)
     setPending(null)
@@ -115,7 +115,7 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
               variant="ghost"
               size="xs"
               onClick={() => {
-                void copyText(sel.text).then(() => toast.success('已复制'))
+                void copyText(sel.text).then((ok) => ok ? toast.success('已复制') : toast.error('复制失败'))
                 clear()
               }}
             >

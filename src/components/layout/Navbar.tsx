@@ -1,4 +1,4 @@
-import { Compass, Home, Library, Menu, Search, Users } from 'lucide-react'
+import { Compass, Home, Library, Menu, Search, Trophy } from 'lucide-react'
 import { RouteNavLink as NavLink, RouteLink as Link } from '@/lib/RouteLink'
 import { useLocation } from 'react-router-dom'
 
@@ -21,7 +21,7 @@ const MOBILE_TABS = [
   { label: '首页', href: '/', icon: Home },
   { label: '展览', href: '/browse', icon: Compass },
   { label: '书架', href: '/shelf', icon: Library },
-  { label: '社区', href: '/community', icon: Users },
+  { label: '排行', href: '/ranking', icon: Trophy },
 ]
 
 export function Navbar() {
@@ -31,7 +31,7 @@ export function Navbar() {
   const setAuthOpen = useUIStore((s) => s.setAuthOpen)
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-border bg-background/85 backdrop-blur-md">
+    <header data-site-header className="sticky top-0 z-40 w-full border-b border-border bg-background/85 backdrop-blur-md">
       <div className="mx-auto flex h-13 max-w-[1280px] items-center gap-1 px-3 sm:px-6">
         <MobileNav />
         <Logo />
@@ -121,9 +121,6 @@ function MobileNav() {
                 {item.label}
               </NavLink>
             ))}
-            <NavLink to="/shelf" className="rounded-md px-3 py-2 text-sm hover:bg-muted/60">
-              我的书架
-            </NavLink>
             <NavLink to="/promote" className="rounded-md px-3 py-2 text-sm hover:bg-muted/60">
               站内推广
             </NavLink>
@@ -148,7 +145,7 @@ export function MobileTabBar() {
   const user = useCurrentUser()
   const setAuthOpen = useUIStore((s) => s.setAuthOpen)
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-md md:hidden">
+    <nav data-site-tabs className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-md md:hidden">
       <div className="grid h-14 grid-cols-5">
         {MOBILE_TABS.map((t) => (
           <NavLink

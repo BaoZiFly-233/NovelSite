@@ -1,17 +1,17 @@
 import { Flame, Search, X } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { EmptyState } from '@/components/common/EmptyState'
 import { BookCard } from '@/components/book/BookCard'
 import { UserCard } from '@/components/social/UserCard'
-import { PostCard } from '@/components/social/PostCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { HOT_SEARCHES } from '@/config/site'
 import { searchBooks, useBooks } from '@/services/book.service'
-import { useContentBooklists, useContentPosts, useContentUsers } from '@/lib/content-hooks'
+import { useContentBooklists, useContentUsers } from '@/lib/content-hooks'
 import { useUIStore } from '@/services/ui.service'
 
 export default function SearchPage() {
@@ -19,7 +19,6 @@ export default function SearchPage() {
   const q = params.get('q') ?? ''
   const books = useBooks()
   const users = useContentUsers()
-  const posts = useContentPosts()
   const booklists = useContentBooklists()
   const history = useUIStore((s) => s.searchHistory)
   const addSearch = useUIStore((s) => s.addSearch)
@@ -31,7 +30,6 @@ export default function SearchPage() {
     () => (key ? Object.values(users).filter((u) => u.name.toLowerCase().includes(key) || u.bio.toLowerCase().includes(key)) : []),
     [users, key],
   )
-  const postResults = useMemo(() => (key ? posts.filter((p) => p.content.toLowerCase().includes(key)) : []), [posts, key])
   const listResults = useMemo(
     () => (key ? booklists.filter((l) => l.title.toLowerCase().includes(key) || l.description.toLowerCase().includes(key)) : []),
     [booklists, key],
@@ -57,7 +55,7 @@ export default function SearchPage() {
         <Input
           value={q}
           onChange={(e) => setParams({ q: e.target.value }, { replace: true })}
-          placeholder="搜索书名 / 作者 / 标签 / 用户 / 动态…"
+          placeholder="搜索书名 / 作者 / 标签 / 用户 / 书单…"
           className="h-11 rounded-full pr-20 pl-10"
           autoFocus
         />
@@ -115,7 +113,6 @@ export default function SearchPage() {
           <TabsList variant="line" className="h-9 w-full justify-start">
             <TabsTrigger value="books">作品 {bookResults.length}</TabsTrigger>
             <TabsTrigger value="users">用户 {userResults.length}</TabsTrigger>
-            <TabsTrigger value="posts">动态 {postResults.length}</TabsTrigger>
             <TabsTrigger value="lists">书单 {listResults.length}</TabsTrigger>
           </TabsList>
 
@@ -140,20 +137,13 @@ export default function SearchPage() {
             {userResults.length === 0 && <EmptyState icon="search" title="没有找到相关用户" />}
           </TabsContent>
 
-          <TabsContent value="posts" className="mt-5 space-y-4">
-            {postResults.map((p) => (
-              <PostCard key={p.id} post={p} />
-            ))}
-            {postResults.length === 0 && <EmptyState icon="search" title="没有找到相关动态" />}
-          </TabsContent>
-
           <TabsContent value="lists" className="mt-5 grid gap-3 sm:grid-cols-2">
             {listResults.map((l) => (
-              <div key={l.id} className="rounded-lg border border-border/70 bg-card p-4">
+              <Link key={l.id} to={`/community#list-${l.id}`} className="rounded-lg border border-border/70 bg-card p-4">
                 <h3 className="text-base font-bold">{l.title}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">{l.description}</p>
                 <p className="mt-2 text-[11px] text-muted-foreground">{l.bookIds.length} 本</p>
-              </div>
+              </Link>
             ))}
             {listResults.length === 0 && <EmptyState icon="search" title="没有找到相关书单" className="sm:col-span-2" />}
           </TabsContent>

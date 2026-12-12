@@ -10,17 +10,18 @@ interface BookCardProps {
   book: Book
   variant?: 'grid' | 'list'
   className?: string
+  priority?: boolean
 }
 
 /** 网格卡片：封面 + 书名 + 作者 */
-export function BookCard({ book, variant = 'grid', className }: BookCardProps) {
+export function BookCard({ book, variant = 'grid', className, priority = false }: BookCardProps) {
   if (variant === 'list') {
     return (
       <Link
         to={`/book/${book.id}`}
         className={cn('group flex gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-accent/40', className)}
       >
-        <BookCover book={book} size="sm" />
+        <BookCover book={book} size="sm" priority={priority} />
         <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="truncate text-sm font-medium group-hover:text-primary">{book.title}</h3>
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -42,7 +43,7 @@ export function BookCard({ book, variant = 'grid', className }: BookCardProps) {
 
   return (
     <Link to={`/book/${book.id}`} className={cn('group block', className)}>
-      <BookCover book={book} fluid />
+      <BookCover book={book} fluid priority={priority} />
       <h3 className="mt-2 truncate text-[13px] leading-snug font-medium group-hover:text-primary">{book.title}</h3>
       <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{book.author}</p>
     </Link>

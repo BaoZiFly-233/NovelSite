@@ -1,5 +1,5 @@
 import { Flame, Sparkles, Star, TrendingUp, Trophy } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { EmptyState } from '@/components/common/EmptyState'
@@ -7,7 +7,7 @@ import { BookCover } from '@/components/common/BookCover'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CATEGORIES } from '@/config/site'
 import { cn, formatCount, formatWords } from '@/lib/utils'
-import { type RankType, rankBooks, useBooks } from '@/services/book.service'
+import { type RankType, useBooks } from '@/services/book.service'
 import type { CategoryId } from '@/types'
 
 const TYPES: { id: RankType; label: string; desc: string; icon: typeof Flame }[] = [
@@ -19,9 +19,15 @@ const TYPES: { id: RankType; label: string; desc: string; icon: typeof Flame }[]
 
 export default function RankingPage() {
   const books = useBooks()
-  const [type, setType] = useState<RankType>('hot')
-  const [category, setCategory] = useState<CategoryId | '全部'>('全部')
-  const list = useMemo(() => rankBooks(books, type, category).slice(0, 20), [books, type, category])
+  const [params, setParams] = useSearchParams()
+  const type = (TYPES.some((entry) => entry.id === params.get('type')) ? params.get('type') : 'hot') as RankType
+  const category = (params.get('category') ?? '全部') as CategoryId | '全部'
+  const setFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(params)
+    next.set(key, value)
+    setParams(next)
+  }
+  const list = books
   const top3 = list.slice(0, 3)
   const rest = list.slice(3)
   const current = TYPES.find((t) => t.id === type)!
@@ -33,7 +39,7 @@ export default function RankingPage() {
         <p className="mt-1 text-sm text-muted-foreground">{current.desc} · 每日更新</p>
       </header>
 
-      <Tabs value={type} onValueChange={(v) => setType(v as RankType)}>
+      <Tabs value={type} onValueChange={(value) => setFilter('type', value)}>
         <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
           {TYPES.map((t) => (
             <TabsTrigger key={t.id} value={t.id} className="gap-1.5">
@@ -48,7 +54,7 @@ export default function RankingPage() {
         {(['全部', ...CATEGORIES.map((c) => c.id)] as const).map((c) => (
           <button
             key={c}
-            onClick={() => setCategory(c)}
+            onClick={() => setFilter('category', c)}
             className={cn(
               'shrink-0 rounded-full border px-3 py-1 text-xs transition-colors',
               category === c ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted',
