@@ -60,19 +60,7 @@ export interface Book {
   item?: string
 }
 
-export interface Chapter {
-  id: string
-  bookId: string
-  index: number
-  title: string
-  paragraphs: string[]
-  wordCount: number
-  publishedAt: string
-  /** true = 演示用自动生成文本 */
-  isDemo?: boolean
-  /** 手工配置的段评（段落序号 -> 评论内容） */
-  hot?: Record<number, string[]>
-}
+export type { ChapterContent as Chapter } from '../../shared/contracts/reader'
 
 export type CommentTargetType = 'paragraph' | 'chapter' | 'post' | 'review'
 
@@ -93,12 +81,14 @@ export interface Comment {
   paraIndex?: number
 }
 
-export type UserRole = 'reader' | 'author' | 'editor' | 'volunteer' | 'admin'
+export type UserRole = 'reader' | 'author' | 'admin'
 
 export interface User {
   id: string
   name: string
   handle: string
+  email?: string | null
+  emailVerified?: boolean
   /** 程序化头像色相 */
   hue: number
   /** 真实头像地址；没有时使用程序化头像 */
@@ -106,6 +96,7 @@ export interface User {
   bio: string
   role: UserRole
   badges: string[]
+  tieba?: { badge?: boolean; nickname?: string; followedBars?: string; profileUrl?: string }
   followers: number
   following: number
   location?: string
@@ -236,12 +227,16 @@ export interface ShelfItem {
 
 export interface HistoryItem {
   bookId: string
+  chapterId?: string
   chapterIndex: number
   chapterTitle: string
   at: string
 }
 
 export interface ReadProgress {
+  chapterId?: string
+  paraIndex?: number | null
+  paraOffset?: number | null
   chapterIndex: number
   percent: number
   at: string
@@ -307,5 +302,6 @@ export interface PromoRequest {
   reason: string
   contact: string
   createdAt: string
-  status: 'pending' | 'approved'
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  reviewNote?: string
 }

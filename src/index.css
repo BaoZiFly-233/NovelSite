@@ -6,17 +6,12 @@
 /* ── 字体 ───────────────────────────────────────────────────────────────
    UI：Geist（拉丁/数字）+ 思源黑体（中文）
    阅读字体：思源宋体 / 霞鹜文楷 / 站酷小薇 / 马善政楷书 / 龙藏体 / 庆科黄油体
-   全部自托管、按 unicode-range 分片，只有阅读页选中时才会被浏览器下载 */
+   UI 与默认文楷全局加载，其余阅读字体由 fonts.ts 动态导入 */
 @import "@fontsource-variable/geist";
 @import "@fontsource/noto-sans-sc/400.css";
 @import "@fontsource/noto-sans-sc/500.css";
 @import "@fontsource/noto-sans-sc/700.css";
-@import "@fontsource/noto-serif-sc/400.css";
 @import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
-@import "@fontsource/zcool-xiaowei/400.css";
-@import "@fontsource/ma-shan-zheng/400.css";
-@import "@fontsource/long-cang/400.css";
-@import "@fontsource/zcool-qingke-huangyou/400.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -106,19 +101,19 @@
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
   --muted: #f4f4f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #64646f;
   --accent: #f4f4f5;
   --accent-foreground: #18181b;
   --destructive: #dc2626;
   --destructive-foreground: #b91c1c;
   --info: #2563eb;
   --info-foreground: #1d4ed8;
-  --success: #16a34a;
+  --success: #15803d;
   --success-foreground: #15803d;
-  --warning: #d97706;
+  --warning: #b45309;
   --warning-foreground: #b45309;
   --border: #e4e4e7;
-  --input: #e4e4e7;
+  --input: #85858f;
   --chart-1: #e4e4e7;
   --chart-2: #a1a1aa;
   --chart-3: #71717a;
@@ -133,6 +128,14 @@
   --sidebar-accent-foreground: #18181b;
   --sidebar-border: #e4e4e7;
   --sidebar-ring: #a1a1aa;
+  --surface-page: var(--background);
+  --surface-card: var(--card);
+  --surface-overlay: var(--popover);
+  --surface-inset: var(--muted);
+  --text-primary: var(--foreground);
+  --text-secondary: var(--muted-foreground);
+  --text-hint: var(--muted-foreground);
+  --text-disabled: var(--muted-foreground);
 }
 
 .dark {
@@ -157,7 +160,7 @@
   --warning: #fbbf24;
   --warning-foreground: #fcd34d;
   --border: #27272a;
-  --input: #27272a;
+  --input: #85858f;
   --chart-1: #27272a;
   --chart-2: #52525b;
   --chart-3: #71717a;
@@ -182,7 +185,7 @@
 [data-theme="zinc"] {
   --primary: #18181b;
   --primary-foreground: #fafafa;
-  --ring: #a1a1aa;
+  --ring: #71717a;
   --theme-primary-light: #18181b;
   --theme-primary-light-fg: #fafafa;
   --theme-primary-dark: #fafafa;
@@ -193,7 +196,7 @@
 .dark[data-theme="zinc"] {
   --primary: #fafafa;
   --primary-foreground: #18181b;
-  --ring: #a1a1aa;
+  --ring: #71717a;
 }
 
 [data-theme="sakura"] {
@@ -213,10 +216,10 @@
 }
 
 [data-theme="sky"] {
-  --primary: #0284c7;
+  --primary: #0369a1;
   --primary-foreground: #ffffff;
-  --ring: #38bdf8;
-  --theme-primary-light: #0284c7;
+  --ring: #0369a1;
+  --theme-primary-light: #0369a1;
   --theme-primary-light-fg: #ffffff;
   --theme-primary-dark: #38bdf8;
   --theme-primary-dark-fg: #082f49;
@@ -231,7 +234,7 @@
 [data-theme="violet"] {
   --primary: #7c3aed;
   --primary-foreground: #ffffff;
-  --ring: #a78bfa;
+  --ring: #7c3aed;
   --theme-primary-light: #7c3aed;
   --theme-primary-light-fg: #ffffff;
   --theme-primary-dark: #a78bfa;
@@ -245,10 +248,10 @@
 }
 
 [data-theme="mint"] {
-  --primary: #059669;
+  --primary: #047857;
   --primary-foreground: #ffffff;
-  --ring: #34d399;
-  --theme-primary-light: #059669;
+  --ring: #047857;
+  --theme-primary-light: #047857;
   --theme-primary-light-fg: #ffffff;
   --theme-primary-dark: #34d399;
   --theme-primary-dark-fg: #022c22;
@@ -261,10 +264,10 @@
 }
 
 [data-theme="amber"] {
-  --primary: #d97706;
+  --primary: #b45309;
   --primary-foreground: #ffffff;
-  --ring: #fbbf24;
-  --theme-primary-light: #d97706;
+  --ring: #b45309;
+  --theme-primary-light: #b45309;
   --theme-primary-light-fg: #ffffff;
   --theme-primary-dark: #fbbf24;
   --theme-primary-dark-fg: #2a1803;
@@ -279,7 +282,7 @@
 [data-theme="indigo"] {
   --primary: #4f46e5;
   --primary-foreground: #ffffff;
-  --ring: #818cf8;
+  --ring: #4f46e5;
   --theme-primary-light: #4f46e5;
   --theme-primary-light-fg: #ffffff;
   --theme-primary-dark: #818cf8;
@@ -295,7 +298,7 @@
 [data-theme="crimson"] {
   --primary: #dc2626;
   --primary-foreground: #ffffff;
-  --ring: #f87171;
+  --ring: #dc2626;
   --theme-primary-light: #dc2626;
   --theme-primary-light-fg: #ffffff;
   --theme-primary-dark: #f87171;
@@ -373,7 +376,7 @@
   --accent: color-mix(in oklab, var(--reader-fg) 9%, var(--reader-bg));
   --accent-foreground: var(--reader-fg);
   --border: var(--reader-border);
-  --input: var(--reader-border);
+  --input: var(--reader-muted);
   --primary: var(--theme-primary-light);
   --primary-foreground: var(--theme-primary-light-fg);
   --ring: var(--theme-primary-light);
@@ -382,7 +385,7 @@
 .reader-root[data-theme="sepia"] {
   --reader-bg: #faf6ef;
   --reader-fg: #3b332b;
-  --reader-muted: #8a7f72;
+  --reader-muted: #756958;
   --reader-surface: #fffdf8;
   --reader-border: #e8dfd0;
 }
@@ -390,7 +393,7 @@
 .reader-root[data-theme="green"] {
   --reader-bg: #e9f1e1;
   --reader-fg: #26301f;
-  --reader-muted: #6c7a5c;
+  --reader-muted: #566448;
   --reader-surface: #f1f7ea;
   --reader-border: #d2dfc3;
 }
@@ -398,7 +401,7 @@
 .reader-root[data-theme="gray"] {
   --reader-bg: #f4f4f5;
   --reader-fg: #18181b;
-  --reader-muted: #71717a;
+  --reader-muted: #64646f;
   --reader-surface: #fafafa;
   --reader-border: #e4e4e7;
 }
@@ -413,7 +416,7 @@
 .reader-root[data-theme="night"] {
   --reader-bg: #0b0b0c;
   --reader-fg: #d4d4d8;
-  --reader-muted: #71717a;
+  --reader-muted: #a1a1aa;
   --reader-surface: #121214;
   --reader-border: #27272a;
 }
@@ -428,6 +431,11 @@
 
 /* 段落：点击后「画出」主题色虚线。
    虚线画在行内文字上：每一行文字多长，虚线就多长，文字结束虚线就停。 */
+.reader-paragraph {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 3em;
+}
+
 .reader-para {
   position: relative;
   margin-inline: -0.5rem;
@@ -507,70 +515,6 @@
 }
 
 
-/* 原生页面转场；不支持的浏览器由页面容器兜底。 */
-@media (prefers-reduced-motion: no-preference) {
-  [data-cover-transition] {
-    view-transition-name: book-cover;
-  }
-  ::view-transition-old(root) {
-    animation: vt-page-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
-  }
-
-  ::view-transition-new(root) {
-    animation: vt-page-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  ::view-transition-group(book-cover) {
-    animation-duration: 320ms;
-    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-  }
-}
-
-@keyframes vt-page-out {
-  to {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
-
-@keyframes vt-page-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
-/* 减少动态效果：去掉位移、缩放和循环动画，保留淡入淡出，而不是完全不动。
-   Firefox 的 privacy.resistFingerprinting 会把这个设置强制打开。 */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    --tw-enter-scale: 1 !important;
-    --tw-exit-scale: 1 !important;
-    --tw-enter-translate-x: 0 !important;
-    --tw-enter-translate-y: 0 !important;
-    --tw-exit-translate-x: 0 !important;
-    --tw-exit-translate-y: 0 !important;
-    --tw-enter-rotate: 0 !important;
-    --tw-exit-rotate: 0 !important;
-    --tw-enter-blur: 0 !important;
-    --tw-exit-blur: 0 !important;
-    scroll-behavior: auto !important;
-  }
-
-  .animate-marquee,
-  .animate-skeleton,
-  .danmaku-item {
-    animation: none !important;
-  }
-
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
-}
 
 /* 横向滚动但隐藏滚动条 */
 .no-scrollbar {
@@ -580,4 +524,18 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+@media (pointer: coarse) {
+  button:not([role="switch"]),
+  a[role="button"],
+  [role="tab"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+[data-slot="sheet-content"],
+[data-slot="drawer-content"] {
+  padding-bottom: env(safe-area-inset-bottom);
 }

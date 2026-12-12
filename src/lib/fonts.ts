@@ -1,13 +1,32 @@
 import type { ReaderFont } from '@/types'
 
+const fontLoaders: Record<string, () => Promise<unknown>> = {
+  serif: () => import('@fontsource/noto-serif-sc/400.css'),
+  xiaowei: () => import('@fontsource/zcool-xiaowei/400.css'),
+  mashan: () => import('@fontsource/ma-shan-zheng/400.css'),
+  longcang: () => import('@fontsource/long-cang/400.css'),
+  huangyou: () => import('@fontsource/zcool-qingke-huangyou/400.css'),
+}
+const loadedFonts = new Map<string, Promise<unknown>>()
+
+export function loadReaderFont(id: string): Promise<unknown> {
+  const loader = fontLoaders[id]
+  if (!loader) return Promise.resolve()
+  const existing = loadedFonts.get(id)
+  if (existing) return existing
+  const request = loader().catch((error) => { loadedFonts.delete(id); throw error })
+  loadedFonts.set(id, request)
+  return request
+}
+
 /**
  * 阅读字体注册表。
  * 全部为开源字体（SIL OFL 1.1），通过 fontsource / lxgw-wenkai-webfont 自托管，
- * 在 src/index.css 里按需引入，浏览器会按 unicode-range 分片懒加载。
+ * UI 与默认阅读字体在 src/index.css 引入，其余字体由 loadReaderFont 按需加载。
  *
  * 新增字体：
  *   1. `pnpm add @fontsource/<font>`（或把字体文件放进 public/fonts）
- *   2. 在 src/index.css 里 @import 对应 css
+ *   2. 在 fontLoaders 里登记对应的 CSS 动态导入
  *   3. 在下面加一项即可，阅读页会自动出现在字体列表里
  */
 export const READER_FONTS: ReaderFont[] = [

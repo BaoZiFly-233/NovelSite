@@ -4,6 +4,7 @@ import { persist } from 'zustand/middleware'
 import { persistStorage } from '@/lib/persist-storage'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
+export type MotionPreference = 'system' | 'full' | 'light' | 'off'
 
 /**
  * 主题色系统
@@ -14,16 +15,18 @@ export type ColorTheme = 'zinc' | 'sakura' | 'sky' | 'violet' | 'mint' | 'amber'
 export const COLOR_THEMES: { id: ColorTheme; name: string; swatch: string }[] = [
   { id: 'zinc', name: '默认', swatch: '#18181b' },
   { id: 'sakura', name: '樱粉', swatch: '#db2777' },
-  { id: 'sky', name: '天青', swatch: '#0284c7' },
+  { id: 'sky', name: '天青', swatch: '#0369a1' },
   { id: 'violet', name: '堇紫', swatch: '#7c3aed' },
-  { id: 'mint', name: '薄荷', swatch: '#059669' },
-  { id: 'amber', name: '琥珀', swatch: '#d97706' },
+  { id: 'mint', name: '薄荷', swatch: '#047857' },
+  { id: 'amber', name: '琥珀', swatch: '#b45309' },
   { id: 'indigo', name: '靛蓝', swatch: '#4f46e5' },
   { id: 'crimson', name: '绯红', swatch: '#dc2626' },
 ]
 
 interface UIState {
   theme: ThemeMode
+  motion: MotionPreference
+  setMotion: (motion: MotionPreference) => void
   colorTheme: ColorTheme
   commandOpen: boolean
   authOpen: boolean
@@ -58,6 +61,8 @@ export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
       theme: 'light',
+      motion: 'system',
+      setMotion: (motion) => set({ motion }),
       colorTheme: 'sky',
       commandOpen: false,
       authOpen: false,
@@ -92,7 +97,7 @@ export const useUIStore = create<UIState>()(
       name: 'zhiyuan-ui',
       storage: persistStorage,
       skipHydration: true,
-      partialize: (s) => ({ theme: s.theme, colorTheme: s.colorTheme, searchHistory: s.searchHistory }),
+      partialize: (s) => ({ theme: s.theme, colorTheme: s.colorTheme, motion: s.motion, searchHistory: s.searchHistory }),
     },
   ),
 )
