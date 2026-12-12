@@ -12,7 +12,10 @@ services:
       HOST: 0.0.0.0
       DB_FILE: /app/server/data/novelsite.db
       UPLOAD_DIR: /app/server/data/uploads
-      AUTO_SEED: "true"
+      AUTO_SEED: "false"
+      TRUST_PROXY: "true"
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-http://localhost:8080}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
@@ -22,6 +25,7 @@ services:
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       ALLOW_DEMO_LOGIN: ${ALLOW_DEMO_LOGIN:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      SSE_MAX_CONNECTIONS: ${SSE_MAX_CONNECTIONS:-5000}
     volumes:
       - ml-data:/app/server/data
     healthcheck:
@@ -75,6 +79,7 @@ services:
       - "8080:80"
     volumes:
       - ./deploy/nginx.docker.conf:/etc/nginx/conf.d/default.conf:ro
+      - ml-data:/srv/novelsite-data:ro
     depends_on:
       - web
       - api

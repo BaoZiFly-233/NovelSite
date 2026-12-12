@@ -1,4 +1,4 @@
-# 后端运行镜像：Node 24 原生 TypeScript + node:sqlite，无第三方运行时依赖
+# 后端运行镜像：Node 24 原生 TypeScript + node:sqlite + sharp 图片处理
 FROM node:24-bookworm-slim
 
 ENV NODE_ENV=production \
@@ -14,11 +14,16 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
+
 # package.json 提供 "type": "module"
 COPY package.json ./
+COPY pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --prod --frozen-lockfile --ignore-scripts
 COPY server ./server
 # 种子数据会读取前端 src/data / src/config（不运行前端，仅复用演示内容）
 COPY src ./src
+COPY shared ./shared
 
 RUN mkdir -p /app/server/data/uploads && chown -R node:node /app/server/data
 

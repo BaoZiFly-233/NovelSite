@@ -23,6 +23,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Oxlint 检查
+        run: pnpm lint
+
+      - name: 主题对比度检查
+        run: pnpm test:contrast
+
       - name: 前端 / SSR 类型检查
         run: pnpm typecheck
 
@@ -34,6 +40,12 @@ jobs:
 
       - name: SSR 冒烟测试
         run: pnpm test:ssr
+
+      - name: 客户端产物预算
+        run: pnpm test:budget
+
+      - name: 隔离 API 性能基线
+        run: pnpm test:performance
 
       - name: 后端集成测试
         run: pnpm server:test

@@ -1,0 +1,9 @@
+[Unit]
+Description=NovelSite daily SQLite backup
+
+[Service]
+Type=oneshot
+User=novelsite
+WorkingDirectory=/srv/novelsite
+EnvironmentFile=/srv/novelsite/.env
+ExecStart=/bin/sh /srv/novelsite/deploy/backup.sh

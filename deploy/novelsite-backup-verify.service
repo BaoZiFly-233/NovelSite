@@ -1,0 +1,9 @@
+[Unit]
+Description=NovelSite backup integrity and restore drill
+
+[Service]
+Type=oneshot
+User=novelsite
+WorkingDirectory=/srv/novelsite
+EnvironmentFile=/srv/novelsite/.env
+ExecStart=/usr/bin/env node server/scripts/backup.ts --verify-all --restore-drill

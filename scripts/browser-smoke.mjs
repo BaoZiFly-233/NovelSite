@@ -1,265 +1,301 @@
-/**
- * 真浏览器冒烟测试：使用本机 ego lite（Chromium 内核），不下载 Chromium。
- * 需要：后端 8787 + React Router dev 5173（或 BASE_URL 指向带 /api 代理的地址）
- *
- * EGO_LITE_PATH=C:\Program Files\Citro Labs\ego lite\Application\ego.exe
- */
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 
-const BASE = process.env.BASE_URL ?? 'http://localhost:5173'
-const EGO = process.env.EGO_LITE_PATH ?? 'C:/Program Files/Citro Labs/ego lite/Application/ego.exe'
-const port = 9300 + Math.floor(Math.random() * 300)
-const profile = mkdtempSync(path.join(tmpdir(), 'ego-lite-'))
-const log = []
-
-const child = spawn(EGO, [
-  `--remote-debugging-port=${port}`,
-  '--headless=new',
-  '--no-first-run',
-  '--no-default-browser-check',
-  `--user-data-dir=${profile}`,
-  'about:blank',
-], { stdio: ['ignore', 'pipe', 'pipe'] })
-child.stdout.on('data', (d) => log.push(d.toString()))
-child.stderr.on('data', (d) => log.push(d.toString()))
-
-async function waitForCdp() {
-  for (let i = 0; i < 100; i++) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/version`)
-      if (res.ok) return
-    } catch {
-      /* retry */
-    }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error(`ego lite DevTools 未启动\n${log.join('').slice(-3000)}`)
+if (typeof globalThis.useTaskSpace !== 'function') {
+  const base = new URL(process.env.BASE_URL ?? 'http://127.0.0.1:5724')
+  assert.equal(base.hostname, '127.0.0.1')
+  const script = `await (await import('${import.meta.url}')).smoke('${base.origin}')`
+  const result = spawnSync('ego-browser', ['nodejs', '-e', script], { stdio: 'inherit', windowsHide: true })
+  if (result.error) throw result.error
+  process.exitCode = result.status ?? 1
 }
 
-let browser
-try {
-  await waitForCdp()
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const context = browser.contexts()[0] ?? (await browser.newContext())
-  const page = context.pages()[0] ?? (await context.newPage())
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
-  const pageErrors = []
-  page.on('pageerror', (err) => pageErrors.push(err.message))
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') console.log('  [console]', msg.text())
-  })
-
-  await page.goto(BASE, { waitUntil: 'networkidle' })
-  await page.waitForFunction(() => document.documentElement.dataset.hydrated === 'true', { timeout: 15000 })
-  console.log('✓ 首页加载', await page.title())
-
-  // 1. 退出本地演示账号，走真实登录
-  const menu = page.locator('[aria-label="账号菜单"]')
-  if (await menu.count()) {
-    await menu.first().click()
-    await page.getByRole('menuitem', { name: '退出登录' }).click()
-    await page.waitForTimeout(300)
+export async function smoke(base) {
+  assert.equal((await (await fetch(base + '/__isolated_preview')).json()).isolated, true)
+  const name = 'NovelSite 阅读转场检查'
+  const space = (await listTaskSpaces()).find((entry) => entry.name === name)
+  const task = space ? await globalThis.useTaskSpace(name) : await createTaskSpace(name)
+  const page = task.page('p1')
+  const wait = (predicate, argument) => page.waitForFunction(predicate, argument, { timeout: 8000 })
+  const ready = () => wait(() => document.documentElement.dataset.hydrated === 'true')
+  async function visit(path) {
+    await page.goto(base + path)
+    await ready()
+    assert.equal(await page.evaluate(() => location.origin), base)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, path + ' 横向溢出')
   }
-  await page.getByRole('button', { name: '登录', exact: true }).first().click()
-  await page.locator('#login-name').fill('banzhan')
-  await page.locator('#login-password').fill('demo1234')
-  await page.locator('#login-password').press('Enter')
-  await page.waitForTimeout(1200)
-  const token = await page.evaluate(() => localStorage.getItem('zhiyuan-api-token'))
-  if (!token) throw new Error('真实登录后没有拿到 API token')
-  console.log('✓ 真实登录，token 已写入')
-
-  // 2. 上传头像（走 /api/v1/uploads）
-  await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
-  const fileInput = page.locator('input[type="file"]').first()
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=', 'base64')
-  await fileInput.setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: png })
-  await page.waitForTimeout(1800)
-  const avatarSrc = await page.locator('img[alt="头像"]').first().getAttribute('src')
-  if (!avatarSrc || !avatarSrc.includes('/uploads/')) throw new Error(`头像上传失败：${avatarSrc}`)
-  console.log('✓ 头像上传', avatarSrc)
-
-  // 3. 首次打开弹层的 enter 动画必须真的可感知
-  await page.goto(BASE, { waitUntil: 'networkidle' })
-  await page.locator('[aria-label="外观"]').first().click()
-  const enterTiming = await page.locator('[data-slot="popover-content"]').evaluate((el) => {
-    const styles = getComputedStyle(el)
-    return { name: styles.animationName, duration: styles.animationDuration, delay: styles.animationDelay, fill: styles.animationFillMode }
-  })
-  if (enterTiming.name !== 'ui-surface-in' || enterTiming.duration !== '0.18s' || enterTiming.fill !== 'backwards') {
-    throw new Error(`弹层打开动画未生效：${JSON.stringify(enterTiming)}`)
+  const observe = () => page.snapshot({ scope: 'full_page' })
+  const click = async (selector) => { await observe(); await page.click(selector) }
+  const button = (text) => click(`button:text-is("${text}") >> nth=0`)
+  const text = (value) => wait((marker) => document.body?.innerText.includes(marker), value)
+  const motion = (mode) => wait((value) => document.documentElement.dataset.motion === value, mode)
+  const media = (value) => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
+  const mobile = () => page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  const desktop = () => page.cdp('Emulation.clearDeviceMetricsOverride')
+  const settings = async (label, mode) => {
+    await visit('/settings')
+    await click('loc=role:tab[name="外观"]')
+    await text('界面动效')
+    await click(`[aria-labelledby="motion-label"] [role="tab"]:text-is("${label}")`)
+    await motion(mode)
+    await page.reload()
+    await ready()
+    await motion(mode)
   }
-  console.log(`✓ 首次打开弹层动画 ${enterTiming.name} ${enterTiming.duration} / delay ${enterTiming.delay} / fill ${enterTiming.fill}`)
-  const overlayStyles = await page.locator('[data-slot="popover-content"]').evaluate((el) => {
-    const s = getComputedStyle(el)
-    return { backface: s.backfaceVisibility, willChange: s.willChange }
-  })
-  if (overlayStyles.willChange !== 'auto') {
-    throw new Error(`弹层启用了常驻 will-change：${JSON.stringify(overlayStyles)}`)
+  async function journey(mode, fallback = false) {
+    await visit('/')
+    await motion(mode)
+    await page.evaluate(() => {
+      window.transitions = []
+      window.entries = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (frames, options) {
+        if (this.matches('main,article')) window.entries.push([this.tagName, options.duration])
+        return animate.call(this, frames, options)
+      }
+      if (!document.startViewTransition) return
+      const transition = document.startViewTransition.bind(document)
+      document.startViewTransition = (...args) => {
+        const result = transition(...args)
+        window.transitions.push(result.ready.then(() => true, () => false))
+        return result
+      }
+    })
+    await click('section a[href="/book/b1"]:has(h3) >> nth=0')
+    await text('段评精选')
+    await wait(() => !document.activeViewTransition)
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-book-id="b1"]')).viewTransitionName), 'book-cover')
+    await click('a[href="/read/b1/b1-c1"] >> nth=0')
+    await wait(() => document.querySelector('article')?.innerText.includes('第一章 山中一日'))
+    await wait(() => !document.activeViewTransition)
+    await button('下一章')
+    await wait(() => location.pathname === '/read/b1/b1-c2' && document.querySelector('article') && !document.activeViewTransition)
+    const result = await page.evaluate(async () => ({
+      native: await Promise.all(window.transitions), animations: window.entries,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      danmaku: !!document.querySelector('.danmaku-layer'),
+    }))
+    console.log(mode, fallback ? '无原生接口' : '', result)
+    assert.deepEqual(result.native, mode === 'full' && !fallback ? [true, true] : [])
+    const expected = mode === 'light' ? [['MAIN', 120], ['ARTICLE', 120], ['ARTICLE', 120]]
+      : mode === 'off' ? [] : fallback ? [['MAIN', 220], ['ARTICLE', 240], ['ARTICLE', 160]] : [['ARTICLE', 160]]
+    assert.deepEqual(result.animations, expected)
+    assert.ok(result.overflow <= 0, `页面横向溢出 ${result.overflow}px`)
+    if (mode !== 'full') assert.equal(result.danmaku, false)
   }
-  console.log('✓ 弹层没有常驻合成层开销')
-  await page.keyboard.press('Escape')
-  await page.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' })
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '外观')
-
-  // 4. 原生 View Transition + 封面共享元素
-  await page.goto(BASE, { waitUntil: 'networkidle' })
-  const hasVT = await page.evaluate(() => typeof document.startViewTransition === 'function')
-  if (!hasVT) throw new Error('ego lite 不支持 View Transitions，转场测试无法进行')
+  await mobile()
+  await media('reduce')
+  await settings('跟随系统', 'light')
+  await media('no-preference')
+  await motion('full')
+  await settings('关闭', 'off')
+  await journey('off')
+  await settings('轻柔', 'light')
+  await journey('light')
+  await desktop()
+  await settings('完整', 'full')
+  await journey('full')
+  const disabled = await page.cdp('Page.addScriptToEvaluateOnNewDocument', {
+    source: "Object.defineProperty(document, 'startViewTransition', {value:undefined})",
+  })
+  try { await journey('full', true) }
+  finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: disabled.identifier }) }
+  await media('reduce')
+  await settings('跟随系统', 'light')
+  await page.cdp('Emulation.setEmulatedMedia', { features: [] })
+  await visit('/browse')
+  const firstPageIds = await page.evaluate(() => [...document.querySelectorAll('[data-book-id]')].map((element) => element.dataset.bookId))
+  await click('a[aria-label="下一页"]')
+  await wait(() => new URLSearchParams(location.search).get('page') === '2')
+  await wait((previous) => [...document.querySelectorAll('[data-book-id]')].some((element) => !previous.includes(element.dataset.bookId)), firstPageIds)
+  await visit('/book/b1')
+  await button('下一页目录')
+  await text('2 /')
+  await click('a[href="/read/b1/b1-c101"]')
+  await wait(() => location.pathname === '/read/b1/b1-c101' && !!document.querySelector('article h1'))
+  await click('[aria-label="目录 (T)"]')
+  await text('2 /')
+  await page.press('[data-slot="sheet-content"]', 'Escape')
+  console.log('服务端书库分页、百章目录分页与阅读目录定位通过')
+  for (const [path, marker] of [['/community', '主题书单'], ['/community?tab=feed', '主题书单'], ['/u/u_me', '半盏清茶'], ['/search?q=青崖', '书单']]) {
+    await visit(path)
+    await text(marker)
+    assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /发布动态|热门话题|演示工具/)
+  }
+  const username = '海风试读' + Date.now().toString(36)
+  const handle = 'reader_' + Date.now().toString(36)
+  const password = 'read-' + crypto.randomUUID()
+  const fill = async (selector, value) => {
+    await page.waitForSelector(selector)
+    await observe()
+    await page.fill(selector, value)
+  }
+  const logout = async () => {
+    await click('[aria-label="账号菜单"]')
+    await click('loc=role:menuitem[name="退出登录"]')
+    await wait(() => !document.querySelector('[aria-label="账号菜单"]'))
+  }
+  const login = async (account, secret) => {
+    await visit('/creator')
+    await button('登录 / 注册')
+    await fill('#login-name', account)
+    await fill('#login-password', secret)
+    await page.press('#login-password', 'Enter')
+    await page.waitForSelector('[aria-label="账号菜单"]')
+  }
+  await visit('/creator')
+  if (await page.evaluate(() => !!localStorage.getItem('zhiyuan-api-token'))) {
+    await wait(() => document.querySelector('[aria-label="账号菜单"]') || !localStorage.getItem('zhiyuan-api-token'))
+    if (await page.evaluate(() => !!document.querySelector('[aria-label="账号菜单"]'))) await logout()
+    await visit('/creator')
+  }
+  await button('登录 / 注册')
+  await mobile()
+  await fill('#login-password', 'do-not-carry-over')
+  await click('loc=role:tab[name="注册"]')
+  assert.equal(await page.evaluate(() => document.querySelector('#reg-password').value), '')
+  await fill('#reg-name', username)
+  await fill('#reg-handle', 'BANZHAN')
+  await text('账号已被使用')
+  await fill('#reg-handle', handle)
+  await text(`@${handle} 可以使用`)
+  await fill('#reg-password', password)
+  await fill('#reg-confirm', 'different')
+  await button('注册并登录')
+  await text('两次输入的密码不一致')
+  await wait(() => document.activeElement?.id === 'reg-confirm')
+  assert.equal(await page.evaluate(() => {
+    const dialog = document.querySelector('[role="dialog"]')
+    return dialog.scrollWidth <= dialog.clientWidth && dialog.clientHeight <= innerHeight && !localStorage.getItem('zhiyuan-api-token')
+  }), true)
+  await fill('#reg-confirm', password)
+  await page.press('#reg-confirm', 'Enter')
+  await page.waitForSelector('#author-statement')
+  await visit('/settings')
+  await text('@' + handle)
+  await button('修改密码')
+  const newPassword = 'new-' + crypto.randomUUID()
+  await fill('#current-password', 'incorrect')
+  await fill('#change-password', newPassword)
+  await fill('#change-confirm', newPassword)
+  await button('确认修改密码')
+  await text('当前密码不正确')
+  await fill('#current-password', password)
+  await button('确认修改密码')
+  await text('密码已更新')
+  await fill('#tieba-name', '书友' + handle)
+  await fill('#tieba-bars', '有男不玩ML吧')
+  assert.ok(await page.evaluate(() => {
+    const submit = document.querySelector('#tieba-bars').form.querySelector('button[type="submit"]')
+    submit.scrollIntoView({ block: 'end', behavior: 'instant' })
+    const rect = submit.getBoundingClientRect()
+    return submit.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+  }), '手机底栏遮挡了提交按钮')
+  await button('提交资料')
+  await text('资料已提交，等待管理员审核')
+  await desktop()
+  await visit('/creator')
+  await fill('#author-statement', '我准备创作一本关于海边书店与夏日相遇的原创长篇小说，计划每周更新两章。')
+  await button('提交申请')
+  await text('等待管理员审核')
+  await logout()
+  await login('admin', 'demo1234')
+  await text('吧友审核')
+  await click('loc=role:tab[name="吧友审核"]')
+  await text('贴吧昵称：书友' + handle)
+  await text('关注的贴吧：有男不玩ML吧')
+  await button('通过审核')
+  await text('贴吧资料审核已通过')
+  await text('作者审核')
+  await click('loc=role:tab[name="作者审核"]')
+  await text(username)
+  await click(`xpath=//article[.//h3[contains(.,'${username}')]]//button[normalize-space(.)='通过认证']`)
+  await text('已通过作者认证')
+  await logout()
+  await login(handle, newPassword)
+  await text('创建新作品')
+  await click('[aria-label="账号菜单"] >> nth=0')
+  await click('a:text-is("个人主页") >> nth=0')
+  await text('认证吧友')
+  await text('书友' + handle)
+  const profilePath = await page.evaluate(() => location.pathname)
+  await button('主页公开设置')
+  await text('保存公开设置')
+  await click('[role="switch"][aria-label="贴吧昵称"]')
+  await button('保存公开设置')
+  await wait(nickname => !document.body.innerText.includes(nickname), '书友' + handle)
+  const profileResponse = await page.fetch(profilePath)
+  assert.equal(profileResponse.status, 200)
+  assert.ok(!profileResponse.body.includes('书友' + handle))
+  assert.ok(profileResponse.body.includes('认证吧友'))
+  await visit(profilePath)
+  await text('认证吧友')
+  assert.ok(!(await page.evaluate(() => document.body.innerText)).includes('书友' + handle))
+  await visit('/creator')
+  await text('创建新作品')
+  await click('[aria-label^="通知"] >> nth=0')
+  await text('作者认证已通过')
+  await click('[data-slot="popover-content"] [role="button"] >> nth=0')
+  await page.waitForSelector('[data-slot="popover-content"]', { state: 'hidden' })
+  await button('创建新作品')
+  await fill('#book-title', username)
+  await fill('#book-synopsis', '在一个夏日的午后，海边书店收到一封寄给未来的信，故事由此开始。')
+  await button('创建作品')
+  await fill('#ch-title', '第一章 海风来信')
+  await fill('textarea[placeholder^="在这里写作"]', '海风掀起了书页。\n她将信封放在窗前。')
+  await button('保存草稿')
+  await text('草稿已保存')
+  await button('发布章节')
+  await text('章节已发布')
+  await click('a:text-is("查看书页") >> nth=0')
+  await text('第一章 海风来信')
   await page.evaluate(() => {
-    const original = document.startViewTransition.bind(document)
-    window.__vtCalls = 0
-    document.startViewTransition = (...args) => {
-      window.__vtCalls += 1
-      const transition = original(...args)
-      window.__vtReady = transition.ready.then(() => true, () => false)
-      return transition
+    window.savedFetch = window.fetch
+    window.shelfStates = []
+    window.shelfObserver = new MutationObserver(() => {
+      window.shelfStates.push([...document.querySelectorAll('button')].some((button) => button.innerText === '已在书架'))
+    })
+    window.shelfObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
+    window.fetch = (url, options) => {
+      if (String(url).includes('/api/v1/me/shelf/') && options?.method === 'POST') {
+        return new Promise((resolve, reject) => setTimeout(() => reject(new TypeError('模拟网络失败，请重试')), 300))
+      }
+      return window.savedFetch(url, options)
     }
   })
-  const bookLink = page.locator('a[href="/book/b1"]').filter({ has: page.locator('[data-book-id="b1"]') }).first()
-  await bookLink.click()
-  await page.waitForURL('**/book/b1', { timeout: 10000 })
-  // 只等详情页的主标题：转场期间首页 DOM 还在，轮播里也有同名标题
-  await page.locator('h1').filter({ hasText: '青崖白鹿' }).waitFor()
-  const vtCalls = await page.evaluate(() => window.__vtCalls)
-  if (vtCalls !== 1 || !(await page.evaluate(() => window.__vtReady))) throw new Error(`原生转场未成功启动一次：${vtCalls}`)
-  await page.locator('[data-cover-transition]').waitFor({ state: 'detached' })
-  const vtName = await page.locator('[data-book-id="b1"]').first().evaluate((el) => getComputedStyle(el).viewTransitionName)
-  console.log(`✓ View Transition 触发 ${vtCalls} 次，详情页封面 view-transition-name=${vtName}`)
-  if (vtName !== 'book-cover') throw new Error(`详情页封面没有共享元素名：${vtName}`)
-
-  // 4. 通知弹层跳转后必须关闭，不能盖在新页面上
-  await page.goto(BASE, { waitUntil: 'networkidle' })
-  await page.locator('[aria-label^="通知"]').first().click()
-  const popover = page.locator('[data-slot="popover-content"]')
-  await popover.waitFor({ state: 'visible' })
-  const layout = await popover.evaluate((el) => {
-    const scroll = el.querySelector('[data-slot="scroll-area"]')
-    const viewport = el.querySelector('[data-slot="scroll-area-viewport"]')
-    const footer = el.lastElementChild
-    if (!scroll || !viewport || !footer) return null
-    const sr = scroll.getBoundingClientRect()
-    const fr = footer.getBoundingClientRect()
-    return {
-      scrollHeight: scroll.clientHeight,
-      viewportHeight: viewport.clientHeight,
-      contentHeight: viewport.scrollHeight,
-      overflow: getComputedStyle(scroll).overflow,
-      overlap: sr.bottom > fr.top + 1,
-    }
-  })
-  if (!layout) throw new Error('通知面板结构异常')
-  if (layout.overlap) throw new Error(`通知列表溢出到 footer：${JSON.stringify(layout)}`)
-  if (layout.scrollHeight > 400) throw new Error(`通知列表未被 max-height 限制：${JSON.stringify(layout)}`)
-  if (layout.contentHeight <= layout.viewportHeight) throw new Error(`通知列表无法滚动：${JSON.stringify(layout)}`)
-  console.log('✓ 通知面板滚动区域与 footer 不再重叠')
-  await popover.locator('[role="button"]').first().click()
-  await popover.waitFor({ state: 'detached', timeout: 5000 })
-  console.log('✓ 通知跳转后弹层已关闭')
-
-  // 5. 其他 SSR 页面水合检查
-  for (const [pathname, marker] of [
-    ['/book/b1', '青崖白鹿'],
-    ['/read/b1/b1-c1', '第一章 山中一日'],
-    ['/community', '社区'],
-    ['/u/u_me', '半盏清茶'],
-  ]) {
-    await page.goto(`${BASE}${pathname}`, { waitUntil: 'networkidle' })
-    const body = await page.locator('body').innerText()
-    if (!body.includes(marker)) throw new Error(`${pathname} 没有渲染出内容：${marker}`)
-    console.log(`✓ 水合 ${pathname}`)
-  }
-
-  // 6. 首屏主题：localStorage 里的 dark + sakura 必须在首次绘制前生效
-  const themePage = await context.newPage()
-  await themePage.addInitScript(() => {
-    localStorage.setItem('zhiyuan-ui', JSON.stringify({ state: { theme: 'dark', colorTheme: 'sakura', searchHistory: [] }, version: 0 }))
-  })
-  await themePage.goto(BASE, { waitUntil: 'domcontentloaded' })
-  const bootTheme = await themePage.evaluate(() => ({
-    dark: document.documentElement.classList.contains('dark'),
-    colorTheme: document.documentElement.dataset.theme,
-    colorScheme: document.documentElement.style.colorScheme,
-  }))
-  if (!bootTheme.dark || bootTheme.colorTheme !== 'sakura' || bootTheme.colorScheme !== 'dark') {
-    throw new Error(`首屏主题闪烁：${JSON.stringify(bootTheme)}`)
-  }
-  await themePage.close()
-  console.log('✓ 首屏主题无闪烁（dark/sakura）')
-
-  // 7. 减少动态效果：弹层只做淡入淡出（不带位移和缩放），不请求原生页面转场
-  const reducedPage = await context.newPage()
-  await reducedPage.emulateMedia({ reducedMotion: 'reduce' })
-  await reducedPage.goto(BASE, { waitUntil: 'networkidle' })
-  await reducedPage.waitForFunction(() => document.documentElement.dataset.hydrated === 'true', { timeout: 15000 })
-  await reducedPage.locator('[aria-label="外观"]').first().click()
-  const reducedAnim = await reducedPage.locator('[data-slot="popover-content"]').evaluate((el) => {
-    const style = getComputedStyle(el)
-    const frames = el.getAnimations()[0]?.effect?.getKeyframes?.() ?? []
-    return { name: style.animationName, transforms: frames.filter((f) => f.transform && f.transform !== 'none').length }
-  })
-  if (reducedAnim.name !== 'ui-fade-in' || reducedAnim.transforms > 0) {
-    throw new Error(`减少动态设置下应只有淡入动画：${JSON.stringify(reducedAnim)}`)
-  }
-  console.log('✓ reduced-motion 下弹层只做淡入（无位移缩放）')
-  await reducedPage.keyboard.press('Escape')
-  await reducedPage.locator('[data-slot="popover-content"]').waitFor({ state: 'detached' })
-  await reducedPage.evaluate(() => {
-    if (typeof document.startViewTransition !== 'function') return
-    const original = document.startViewTransition.bind(document)
-    window.__vtCalls = 0
-    document.startViewTransition = (...args) => {
-      window.__vtCalls++
-      return original(...args)
-    }
-  })
-  await reducedPage.locator('a[href="/book/b1"]').first().click()
-  await reducedPage.locator('h1').filter({ hasText: '青崖白鹿' }).waitFor()
-  if (await reducedPage.evaluate(() => window.__vtCalls)) throw new Error('减少动态设置下不应发起原生转场')
-  await reducedPage.close()
-  console.log('✓ 减少动态设置下弹层与导航正常，无转场动画')
-
-  // 8. 禁用原生 API：首屏不重播，路径切换只动画主内容容器一次
-  const fallbackPage = await context.newPage()
-  await fallbackPage.emulateMedia({ reducedMotion: 'no-preference' })
-  await fallbackPage.addInitScript(() => {
-    Object.defineProperty(document, 'startViewTransition', { value: undefined })
-    window.__mainAnimations = 0
-    const animate = Element.prototype.animate
-    Element.prototype.animate = function (...args) {
-      if (this.tagName === 'MAIN') window.__mainAnimations++
-      return animate.apply(this, args)
-    }
-  })
-  await fallbackPage.goto(BASE, { waitUntil: 'networkidle' })
-  // 水合完成后再点击：否则点击会落在被替换的节点上，导航不会发生
-  await fallbackPage.waitForFunction(() => document.documentElement.dataset.hydrated === 'true', { timeout: 15000 })
-  if (await fallbackPage.evaluate(() => window.__mainAnimations !== 0)) throw new Error('首屏不应播放兜底动画')
-  await fallbackPage.locator('a[href="/book/b1"]').first().click()
-  await fallbackPage.locator('h1').filter({ hasText: '青崖白鹿' }).waitFor()
-  await fallbackPage.waitForFunction(() => window.__mainAnimations === 1)
-  await fallbackPage.close()
-  console.log('✓ 无原生 API 时正常导航并播放兜底动画')
-
-  const hydrationErrors = pageErrors.filter(
-    (message) => message.includes('Hydration failed') || message.includes('hydration mismatch') || message.includes('Minified React error #418'),
-  )
-  if (hydrationErrors.length) throw new Error(`发现 hydration 错误：\n${hydrationErrors.join('\n')}`)
-
+  await button('加入书架')
+  await text('模拟网络失败，请重试')
+  assert.equal(await page.evaluate(() => window.shelfStates.includes(true)), true)
+  await text('加入书架')
+  await page.evaluate(() => { window.fetch = window.savedFetch; window.shelfObserver.disconnect() })
+  await button('重试')
+  await text('已在书架')
+  console.log('收藏乐观更新、失败回滚与重试通过')
+  await visit('/shelf')
+  await text(username)
+  await click('a:text-is("开始") >> nth=0')
+  await text('她将信封放在窗前。')
+  await wait(() => performance.getEntriesByType('resource').some((item) => item.name.endsWith('/view')))
+  await visit('/shelf')
+  await text('继续')
+  const unreadBefore = await page.evaluate(() => document.querySelector('[aria-label^="通知"]')?.getAttribute('aria-label'))
+  const realtimeTitle = 'SSE 实时通知验证 ' + Date.now()
+  assert.equal(await page.evaluate(async (title) => {
+    const response = await fetch('/api/v1/notifications/test', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + localStorage.getItem('zhiyuan-api-token') },
+      body: JSON.stringify({ title, content: '浏览器验证通知流' }),
+    })
+    return response.status
+  }, realtimeTitle), 200)
+  await wait((previous) => document.querySelector('[aria-label^="通知"]')?.getAttribute('aria-label') !== previous, unreadBefore)
+  await click('[aria-label^="通知"] >> nth=0')
+  await text(realtimeTitle)
+  await page.press('[data-slot="popover-content"]', 'Escape')
+  console.log('SSE 自动更新未读角标与通知列表通过')
+  await logout()
+  await visit('/shelf')
+  await text('登录后查看你的书架')
+  assert.ok(!(await page.evaluate(() => document.body.innerText)).includes(username))
+  console.log('注册、认证、通知、投稿、收藏与退出隔离通过')
   console.log('Browser smoke passed')
-} finally {
-  try {
-    await browser?.close()
-  } catch {
-    /* ignore */
-  }
-  child.kill('SIGTERM')
-  setTimeout(() => {
-    child.kill('SIGKILL')
-    rmSync(profile, { recursive: true, force: true })
-  }, 500).unref()
 }
