@@ -1,22 +1,25 @@
 import {
   ArrowDownUp,
-  BellRing,
   BookOpen,
   BookPlus,
   Check,
   Eye,
-  Heart,
+  ImagePlus,
   MessageCircle,
   PenLine,
   Share2,
   Star,
   ThumbsUp,
-  Ticket,
 } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
+import { useParams } from 'react-router-dom'
+import { useRouteNavigate } from '@/lib/route-motion'
 import { toast } from 'sonner'
 
+import { EmptyState } from '@/components/common/EmptyState'
+import { ImageUpload } from '@/components/common/ImageUpload'
+import { apiPatchBook } from '@/lib/api'
 import { BookRankItem } from '@/components/book/BookCard'
 import { ReviewCard, Stars } from '@/components/book/ReviewCard'
 import { ShareDialog } from '@/components/book/ShareDialog'
@@ -35,7 +38,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { PROMOS } from '@/data/promo'
 import { cn, formatCount, formatWords } from '@/lib/utils'
-import { relatedBooks, useBook, useBookService, useBooks, useChapter, useChapters, useVoteQuota } from '@/services/book.service'
+import { relatedBooks, useBook, useBookService, useBooks, useChapter, useChapters } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { useReaderService } from '@/services/reader.service'
 import { useContentPosts, useContentPromos, useContentReviews } from '@/lib/content-hooks'
@@ -45,20 +48,18 @@ import type { Comment } from '@/types'
 
 export default function BookDetailPage() {
   const { id } = useParams()
-  const navigate = useNavigate()
+  const navigate = useRouteNavigate()
   const book = useBook(id)
   const books = useBooks()
   const chapters = useChapters(id)
   const author = useUser(book?.authorId)
   const me = useCurrentUser()
   const inShelf = useBookService((s) => s.shelf.some((i) => i.bookId === id))
-  const liked = useBookService((s) => s.likedBooks.includes(id ?? ''))
   const progress = useReaderService((s) => s.progress)
   const reviews = useContentReviews()
   const posts = useContentPosts()
   const promos = useContentPromos(PROMOS)
   const hotPara = useHotParaComments(id ?? '', 10)
-  const quota = useVoteQuota()
 
   const [tab, setTab] = useState('chapters')
   const [reverse, setReverse] = useState(false)
@@ -69,6 +70,8 @@ export default function BookDetailPage() {
   const [rvTitle, setRvTitle] = useState('')
   const [rvContent, setRvContent] = useState('')
   const [expanded, setExpanded] = useState(false)
+  const [coverOpen, setCoverOpen] = useState(false)
+  const [coverBusy, setCoverBusy] = useState(false)
 
   if (!book) {
     return (
@@ -90,6 +93,29 @@ export default function BookDetailPage() {
   const related = relatedBooks(book, books, 6)
   const visibleChapters = reverse ? [...chapters].reverse() : chapters
   const shown = showAll ? visibleChapters : visibleChapters.slice(0, 48)
+  const canEditCover = !!me && (me.id === book.authorId || me.role === 'admin' || me.role === 'editor')
+
+  const saveCover = async (url: string) => {
+    if (coverBusy) return
+    setCoverBusy(true)
+    try {
+      const updated = await apiPatchBook(book.id, { coverUrl: url || null })
+      useBookService.getState().patchBook(book.id, { coverUrl: updated.coverUrl ?? (url || null) })
+      toast.success(url ? '封面已更新' : '封面已移除')
+      setCoverOpen(false)
+    } catch (err) {
+      const status = (err as { status?: number }).status
+      if (status === 404) {
+        useBookService.getState().patchBook(book.id, { coverUrl: url || null })
+        toast('已更新（仅保存在本机，未同步到服务器）')
+        setCoverOpen(false)
+      } else {
+        toast.error(err instanceof Error ? err.message : '保存失败')
+      }
+    } finally {
+      setCoverBusy(false)
+    }
+  }
 
   const submitReview = () => {
     if (!rvContent.trim()) {
@@ -112,6 +138,12 @@ export default function BookDetailPage() {
         <div className="flex flex-col gap-6 sm:flex-row">
           <div className="mx-auto sm:mx-0">
             <BookCover book={book} size="xl" className="w-[160px] sm:w-[200px]" shared />
+            {canEditCover && (
+              <Button variant="outline" size="xs" className="mt-2 w-full" onClick={() => setCoverOpen(true)}>
+                <ImagePlus className="size-3" />
+                更换封面
+              </Button>
+            )}
           </div>
 
           <div className="min-w-0 flex-1">
@@ -130,7 +162,7 @@ export default function BookDetailPage() {
               <Link to={`/u/${book.authorId}`} className="hover:text-primary">
                 {book.author}
               </Link>
-              {author && <LevelBadge level={levelOf(author.exp).level} size="xs" />}
+              {author && <LevelBadge level={levelOf(author.exp)} size="xs" />}
               <span>·</span>
               <span>更新于 <TimeAgo date={book.updatedAt} /></span>
             </div>
@@ -181,27 +213,6 @@ export default function BookDetailPage() {
                 {inShelf ? <Check className="size-4" /> : <BookPlus className="size-4" />}
                 {inShelf ? '已在书架' : '加入书架'}
               </Button>
-              <Button variant="outline" size="lg" onClick={() => useBookService.getState().vote(book.id)}>
-                <Ticket className="size-4" />
-                推荐票 {formatCount(book.votes)}
-                <span className="text-xs text-muted-foreground">（剩 {quota.remain}）</span>
-              </Button>
-              <Button
-                variant="outline"
-                size="lg"
-                className={cn(liked && 'border-primary/50 text-primary')}
-                onClick={() => {
-                  const on = useBookService.getState().toggleLike(book.id)
-                  if (on) toast.success('赞赏 +1')
-                }}
-              >
-                <Heart className={cn('size-4', liked && 'fill-primary')} />
-                赞赏 {formatCount(book.likes)}
-              </Button>
-              <Button variant="ghost" size="lg" onClick={() => useBookService.getState().urge(book.id)}>
-                <BellRing className="size-4" />
-                催更
-              </Button>
               <Button variant="ghost" size="lg" onClick={() => setShareOpen(true)}>
                 <Share2 className="size-4" />
                 分享
@@ -224,7 +235,7 @@ export default function BookDetailPage() {
             {/* 目录 */}
             <TabsContent value="chapters" className="mt-4">
               {chapters.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有章节</p>
+                <EmptyState icon="book" title="还没有章节" />
               ) : (
                 <>
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -277,7 +288,7 @@ export default function BookDetailPage() {
                 <ReviewCard key={r.id} review={r} />
               ))}
               {bookReviews.length === 0 && (
-                <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有书评，来写第一篇吧</p>
+                <EmptyState icon="review" title="还没有书评，来写第一篇吧" />
               )}
             </TabsContent>
 
@@ -288,7 +299,7 @@ export default function BookDetailPage() {
                 <ParaCommentItem key={c.id} comment={c} />
               ))}
               {hotPara.length === 0 && (
-                <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有段评，去阅读页点击段落试试</p>
+                <EmptyState icon="review" title="还没有段评，去阅读页点击段落试试" />
               )}
             </TabsContent>
 
@@ -298,7 +309,7 @@ export default function BookDetailPage() {
                 <PostCard key={p.id} post={p} />
               ))}
               {bookPosts.length === 0 && (
-                <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有相关动态</p>
+                <EmptyState icon="post" title="还没有相关动态" />
               )}
             </TabsContent>
           </Tabs>
@@ -315,7 +326,7 @@ export default function BookDetailPage() {
                     <Link to={`/u/${author.id}`} className="truncate font-medium hover:text-primary">
                       {author.name}
                     </Link>
-                    <LevelBadge level={levelOf(author.exp).level} size="xs" />
+                    <LevelBadge level={levelOf(author.exp)} size="xs" />
                   </div>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
                     粉丝 {formatCount(author.followers)} · 关注 {author.following}
@@ -345,7 +356,7 @@ export default function BookDetailPage() {
         <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle className="">写书评 · 《{book.title}》</DialogTitle>
-            <DialogDescription>书评会显示在作品页，并获得 5 点经验</DialogDescription>
+            <DialogDescription>书评会显示在作品页</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="flex items-center gap-2">
@@ -369,6 +380,18 @@ export default function BookDetailPage() {
       </Dialog>
 
       <ShareDialog book={book} open={shareOpen} onOpenChange={setShareOpen} />
+
+      <Dialog open={coverOpen} onOpenChange={setCoverOpen}>
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle>更换封面</DialogTitle>
+            <DialogDescription>所有封面统一为 2:3，建议 600×900，≤ 4MB</DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-center">
+            <ImageUpload value={book.coverUrl ?? ''} onChange={(url) => void saveCover(url)} label="" hint="PNG / JPEG / WebP，≤ 4MB" disabled={coverBusy} />
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

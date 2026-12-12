@@ -1,5 +1,5 @@
 import { Heart } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Logo } from '@/components/common/Logo'
 import { SITE } from '@/config/site'
@@ -20,7 +20,6 @@ const COLUMNS = [
       { label: '站内推广位', href: '/promote#apply' },
       { label: '志愿者招募', href: '/promote#volunteer' },
       { label: '共建者名单', href: '/promote#credits' },
-      { label: '等级中心', href: '/level' },
     ],
   },
   {
@@ -55,7 +54,7 @@ export function Footer() {
             <ul className="mt-3 space-y-2">
               {col.links.map((l) => (
                 <li key={l.href + l.label}>
-                  <Link to={l.href} className="text-xs text-muted-foreground transition-colors hover:text-foreground">
+                  <Link to={l.href} className="inline-block py-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
                     {l.label}
                   </Link>
                 </li>

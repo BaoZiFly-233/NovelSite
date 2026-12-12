@@ -12,11 +12,35 @@
       {
         "allowConstantExport": true
       }
+    ],
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": [
+              "@/components/coss/*"
+            ],
+            "message": "业务代码只能从 @/components/ui/* 引入组件；COSS 源码只允许在 src/components/ui/ 与 src/components/coss/ 内部引用。"
+          }
+        ]
+      }
     ]
   },
   "ignorePatterns": [
     "build/**",
     "dist/**",
     "server/data/**"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/components/ui/**/*.tsx",
+        "src/components/coss/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    }
   ]
 }

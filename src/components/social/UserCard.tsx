@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { LevelBadge } from '@/components/common/LevelBadge'
 import { UserAvatar } from '@/components/common/UserAvatar'
@@ -26,7 +26,7 @@ export function UserCard({ userId, showFollow = true, showRole = true, className
           <Link to={`/u/${user.id}`} className="truncate text-sm font-medium hover:text-primary">
             {user.name}
           </Link>
-          <LevelBadge level={levelOf(user.exp).level} size="xs" />
+          <LevelBadge level={levelOf(user.exp)} size="xs" />
           {showRole && user.role !== 'reader' && (
             <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-[10px] leading-none text-primary">
               {ROLE_LABEL[user.role]}

@@ -1,5 +1,5 @@
 import { ArrowRight, Award, BookOpen, Heart, Megaphone, Sparkles, Users } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

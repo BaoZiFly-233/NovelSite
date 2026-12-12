@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { copyText } from '@/lib/utils'
-import { rewardDaily } from '@/services/level.service'
 import { useSocialService } from '@/services/social.service'
 import type { Book } from '@/types'
 
@@ -39,8 +38,7 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
 
   const copy = async () => {
     await copyText(link)
-    const got = rewardDaily('share', '分享作品')
-    toast.success(`链接已复制${got ? `，经验 +${got}` : ''}`)
+    toast.success('链接已复制')
   }
 
   const shareToCommunity = () => {
@@ -50,7 +48,6 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
       bookId: book.id,
     })
     if (post) {
-      rewardDaily('share', '分享作品')
       onOpenChange(false)
     }
   }
@@ -65,11 +62,8 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
 
         {/* 分享卡片 */}
         <div className="mx-auto w-full max-w-[300px] overflow-hidden rounded-lg border border-border">
-          <div
-            style={{ '--cover-h': book.hue } as React.CSSProperties}
-            className="flex gap-3 bg-[hsl(var(--cover-h)_58%_93%)] p-4 dark:bg-[hsl(var(--cover-h)_30%_21%)]"
-          >
-            <BookCover book={book} size="sm" showAuthor={false} />
+          <div className="flex gap-3 bg-muted/50 p-4">
+            <BookCover book={book} size="sm" />
             <div className="min-w-0">
               <p className="truncate text-base font-semibold">{book.title}</p>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">

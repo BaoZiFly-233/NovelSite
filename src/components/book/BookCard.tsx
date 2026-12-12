@@ -1,5 +1,5 @@
 import { Star } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
@@ -76,7 +76,7 @@ export function BookRow({ book, meta, className }: BookRowProps) {
   )
 }
 
-export type RankMetric = 'hot' | 'votes' | 'rating' | 'trend' | 'views'
+export type RankMetric = 'hot' | 'rating' | 'trend' | 'views'
 
 interface BookRankItemProps {
   book: Book
@@ -89,9 +89,7 @@ interface BookRankItemProps {
 export function BookRankItem({ book, rank, metric = 'hot', showCover = true, className }: BookRankItemProps) {
   const value =
     metric === 'hot'
-      ? `${book.hot} 热度`
-      : metric === 'votes'
-        ? `${formatCount(book.votes)} 票`
+      ? `${formatCount(book.views)} 阅读`
         : metric === 'rating'
           ? book.rating.toFixed(1)
           : metric === 'views'

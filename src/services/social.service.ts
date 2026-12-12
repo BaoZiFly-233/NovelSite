@@ -10,19 +10,17 @@ import { FLAGSHIP_CHAPTERS } from '@/data/chapters'
 import { AUTHOR_REPLIES, seedChapterComments } from '@/data/comments'
 import { SEED_BOOKLISTS, SEED_POSTS, SEED_REVIEWS } from '@/data/community'
 import { hoursAgo } from '@/config/site'
-import { navigateTo } from '@/lib/navigate'
 import { useContentSnapshot } from '@/lib/content-context'
-import { pick, uid } from '@/lib/utils'
+import { mergeById, pick, uid } from '@/lib/utils'
 import type { BookList, Chapter, Comment, CommentTargetType, Post, Review } from '@/types'
 import { useBookService } from './book.service'
-import { LEVELS, levelOf, rewardDaily, useLevelService } from './level.service'
 import { useNotificationService } from './notification.service'
 import { useUserService } from './user.service'
 
 /**
  * 社交服务
  * ─ 关注 / 粉丝、动态、评论（段评 / 章评 / 动态评论 / 书评回复）、点赞、转发、书评、书单
- * ─ 所有互动都会驱动等级服务（发经验）与通知服务（被互动提醒）
+ * ─ 所有互动都会驱动通知服务（被互动提醒）
  * ─ 演示环境内置「回声」：你评论别人的内容后，作者会在几秒后回复你并推送通知
  */
 
@@ -132,19 +130,6 @@ function requireLogin(): string | null {
   return id
 }
 
-/** 等级门槛：LV1 可评论，LV2 可发动态 */
-function requireLevel(min: number, action: string): boolean {
-  const { exp } = useLevelService.getState()
-  const level = levelOf(exp).level
-  if (level >= min) return true
-  const need = (LEVELS[min]?.need ?? 0) - exp
-  toast.error(`LV${min} 才能${action}`, {
-    description: `还差 ${need} 经验。去签到、阅读、点赞都能涨经验`,
-    action: { label: '去升级', onClick: () => navigateTo('/level') },
-  })
-  return false
-}
-
 export const useSocialService = create<SocialState>()(
   persist(
     (set, get) => ({
@@ -178,7 +163,6 @@ export const useSocialService = create<SocialState>()(
         useUserService.getState().adjust(userId, { followers: target.followers + 1 })
         const meUser = users[me]
         if (meUser) useUserService.getState().adjust(me, { following: meUser.following + 1 })
-        useLevelService.getState().completeGrowth('follow')
         toast.success(`已关注 ${target.name}`)
 
         // 演示：对方稍后回关并推送通知
@@ -212,13 +196,11 @@ export const useSocialService = create<SocialState>()(
           likedPosts: liked ? s.likedPosts.filter((id) => id !== postId) : [...s.likedPosts, postId],
           posts: s.posts.map((p) => (p.id === postId ? { ...p, likes: p.likes + (liked ? -1 : 1) } : p)),
         })
-        if (!liked) rewardDaily('like', '点赞动态')
       },
 
       createPost: ({ content, topics = [], bookId, quote }) => {
         const me = requireLogin()
         if (!me) return null
-        if (!requireLevel(2, '发布动态')) return null
         const post: Post = {
           id: uid('p'),
           authorId: me,
@@ -231,8 +213,7 @@ export const useSocialService = create<SocialState>()(
           reposts: 0,
         }
         set((s) => ({ posts: [post, ...s.posts] }))
-        const got = rewardDaily('post', '发布动态')
-        toast.success(`动态已发布${got ? `，经验 +${got}` : ''}`)
+        toast.success('动态已发布')
 
         if (useNotificationService.getState().prefs.demoRealtime) {
           window.setTimeout(() => {
@@ -284,7 +265,6 @@ export const useSocialService = create<SocialState>()(
         set((s) => ({
           posts: [post, ...s.posts.map((p) => (p.id === postId ? { ...p, reposts: p.reposts + 1 } : p))],
         }))
-        rewardDaily('share', '转发动态')
         toast.success('已转发')
         return post
       },
@@ -298,13 +278,11 @@ export const useSocialService = create<SocialState>()(
           likedComments: liked ? s.likedComments.filter((id) => id !== commentId) : [...s.likedComments, commentId],
           comments: s.comments.map((c) => (c.id === commentId ? { ...c, likes: Math.max(0, c.likes + (liked ? -1 : 1)) } : c)),
         })
-        if (!liked) rewardDaily('like', '点赞评论')
       },
 
       addComment: (input) => {
         const me = requireLogin()
         if (!me) return null
-        if (!requireLevel(1, '发布评论')) return null
         const content = input.content.trim()
         if (!content) return null
         const comment: Comment = {
@@ -316,8 +294,7 @@ export const useSocialService = create<SocialState>()(
           content,
         }
         set((s) => ({ comments: [comment, ...s.comments] }))
-        const got = rewardDaily('comment', '发表评论')
-        if (got) toast.success(`评论已发布，经验 +${got}`)
+        toast.success('评论已发布')
 
         // 演示回声：对方作者稍后回复
         if (useNotificationService.getState().prefs.demoRealtime) {
@@ -384,7 +361,6 @@ export const useSocialService = create<SocialState>()(
           likedReviews: liked ? s.likedReviews.filter((id) => id !== reviewId) : [...s.likedReviews, reviewId],
           reviews: s.reviews.map((r) => (r.id === reviewId ? { ...r, likes: Math.max(0, r.likes + (liked ? -1 : 1)) } : r)),
         })
-        if (!liked) rewardDaily('like', '点赞书评')
       },
 
       addReview: ({ bookId, title, content, rating }) => {
@@ -401,8 +377,7 @@ export const useSocialService = create<SocialState>()(
           likes: 0,
         }
         set((s) => ({ reviews: [review, ...s.reviews] }))
-        const got = rewardDaily('post', '发布书评')
-        toast.success(`书评已发布${got ? `，经验 +${got}` : ''}`)
+        toast.success('书评已发布')
         return review
       },
 
@@ -432,7 +407,6 @@ export const useSocialService = create<SocialState>()(
           tags,
         }
         set((s) => ({ booklists: [list, ...s.booklists] }))
-        useLevelService.getState().completeGrowth('list')
         toast.success('书单已创建')
         return list
       },
@@ -446,7 +420,6 @@ export const useSocialService = create<SocialState>()(
           likedLists: liked ? s.likedLists.filter((id) => id !== listId) : [...s.likedLists, listId],
           booklists: s.booklists.map((l) => (l.id === listId ? { ...l, likes: Math.max(0, l.likes + (liked ? -1 : 1)) } : l)),
         })
-        if (!liked) rewardDaily('like', '点赞书单')
       },
 
       toggleSaveList: (listId) => {
@@ -557,14 +530,15 @@ export function paraStats(comments: Comment[], chapterId: string): Record<number
 export function useThread(targetType: CommentTargetType, targetId: string, sort: 'hot' | 'new' = 'hot'): CommentNode[] {
   const snap = useContentSnapshot()
   const comments = useSocialService((s) => s.comments)
-  const list = snap?.comments ?? comments
+  const list = useMemo(() => mergeById(comments, snap?.comments), [comments, snap?.comments])
   return useMemo(() => buildThread(list, targetType, targetId, sort), [list, targetType, targetId, sort])
 }
 
 export function useParaStats(chapterId: string): Record<number, ParaStat> {
   const snap = useContentSnapshot()
   const comments = useSocialService((s) => s.comments)
-  return useMemo(() => snap?.paraStats ?? paraStats(comments, chapterId), [snap?.paraStats, comments, chapterId])
+  const merged = useMemo(() => mergeById(comments, snap?.comments), [comments, snap?.comments])
+  return useMemo(() => paraStats(merged, chapterId), [merged, chapterId])
 }
 
 export function useIsFollowing(userId: string | undefined): boolean {
@@ -577,11 +551,13 @@ export function useHotParaComments(bookId: string, limit = 8): Comment[] {
   const snap = useContentSnapshot()
   const hotPara = snap?.hotPara
   const comments = useSocialService((s) => s.comments)
+  const merged = useMemo(() => mergeById(comments, snap?.comments), [comments, snap?.comments])
   return useMemo(() => {
-    if (hotPara?.length) return hotPara.slice(0, limit)
-    return [...comments]
+    // 本地没有新增段评时沿用后端的精选排序；有新增就按合并后的数据重排
+    if (hotPara?.length && merged.length === (snap?.comments?.length ?? 0)) return hotPara.slice(0, limit)
+    return [...merged]
       .filter((c) => c.targetType === 'paragraph' && c.bookId === bookId && !c.replyToId)
       .sort((a, b) => b.likes - a.likes)
       .slice(0, limit)
-  }, [hotPara, comments, bookId, limit])
+  }, [hotPara, merged, snap?.comments?.length, bookId, limit])
 }

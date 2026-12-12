@@ -153,3 +153,42 @@ export async function uploadImage(file: File): Promise<string> {
   if (!url) throw new Error('上传返回异常')
   return assetUrl(url)
 }
+
+export interface ApiBookInput {
+  title: string
+  category: string
+  tags?: string[]
+  synopsis: string
+  tagline?: string
+  coverUrl?: string
+}
+
+/** 创建作品（需要登录）；未登录后端时返回 null，由调用方回退到本地演示数据 */
+export async function apiCreateBook(input: ApiBookInput): Promise<import('@/types').Book | null> {
+  const bearer = token()
+  if (!bearer) return null
+  const res = await fetch(apiUrl('/api/v1/books'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) throw new Error(await readError(res, '创建失败'))
+  const payload = (await res.json()) as { data?: import('@/types').Book }
+  return payload.data ?? null
+}
+
+/** 编辑作品（作者、编辑、管理员）；失败时抛出带 status 的错误 */
+export async function apiPatchBook(id: string, patch: Record<string, unknown>): Promise<import('@/types').Book> {
+  const bearer = await ensureToken()
+  const res = await fetch(apiUrl(`/api/v1/books/${encodeURIComponent(id)}`), {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) {
+    throw Object.assign(new Error(await readError(res, '保存失败')), { status: res.status })
+  }
+  const payload = (await res.json()) as { data?: import('@/types').Book }
+  if (!payload.data) throw new Error('保存返回异常')
+  return payload.data
+}

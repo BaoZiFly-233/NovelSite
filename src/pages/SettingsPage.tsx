@@ -2,6 +2,7 @@ import { Bell, BookOpen, Database, Monitor, Moon, Palette, Sun, User } from 'luc
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+import { EmptyState } from '@/components/common/EmptyState'
 import { ImageUpload } from '@/components/common/ImageUpload'
 import { NotificationPrefsPanel } from '@/components/notification/NotificationPrefsPanel'
 import {
@@ -16,6 +17,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Frame, FramePanel } from '@/components/ui/frame'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -27,7 +29,6 @@ import { apiUpdateProfile } from '@/lib/api'
 import { READER_FONTS } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
 import { useBookService } from '@/services/book.service'
-import { useLevelService } from '@/services/level.service'
 import { useNotificationService } from '@/services/notification.service'
 import { READER_THEMES, useReaderService } from '@/services/reader.service'
 import { useSocialService } from '@/services/social.service'
@@ -63,7 +64,6 @@ export default function SettingsPage() {
       const updated = await apiUpdateProfile(patch)
       if (updated) useUserService.getState().upsertApiUser(updated)
       useUserService.getState().updateProfile(patch)
-      useLevelService.getState().completeGrowth('profile')
       toast.success('资料已保存')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '保存失败')
@@ -71,7 +71,6 @@ export default function SettingsPage() {
   }
 
   const resetAll = () => {
-    useLevelService.getState().reset()
     useBookService.getState().reset()
     useSocialService.getState().reset()
     useNotificationService.getState().reset()
@@ -113,24 +112,30 @@ export default function SettingsPage() {
 
         <TabsContent value="profile" className="mt-5">
           {me ? (
-            <div className="max-w-lg space-y-4 rounded-lg border border-border/70 bg-card p-5">
-              <ImageUpload value={avatarUrl} onChange={setAvatarUrl} shape="avatar" label="头像" hint="不上传时使用程序化头像" />
-              <div className="space-y-1.5">
-                <Label htmlFor="s-name">昵称</Label>
-                <Input id="s-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={16} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="s-bio">签名</Label>
-                <Textarea id="s-bio" value={bio} onChange={(e) => setBio(e.target.value)} rows={3} maxLength={80} placeholder="一句话介绍自己" />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="s-loc">所在地</Label>
-                <Input id="s-loc" value={location} onChange={(e) => setLocation(e.target.value)} maxLength={16} />
-              </div>
-              <Button onClick={saveProfile}>保存资料</Button>
-            </div>
+            <Frame className="max-w-3xl">
+              <FramePanel className="grid gap-6 md:grid-cols-[180px_minmax(0,1fr)]">
+                <div className="md:border-e md:border-border/60 md:pe-6">
+                  <ImageUpload value={avatarUrl} onChange={setAvatarUrl} shape="avatar" label="头像" hint="不上传时使用默认头像" />
+                </div>
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="s-name">昵称</Label>
+                    <Input id="s-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={16} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="s-bio">签名</Label>
+                    <Textarea id="s-bio" value={bio} onChange={(e) => setBio(e.target.value)} rows={3} maxLength={80} placeholder="一句话介绍自己" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="s-loc">所在地</Label>
+                    <Input id="s-loc" value={location} onChange={(e) => setLocation(e.target.value)} maxLength={16} />
+                  </div>
+                  <Button onClick={saveProfile}>保存资料</Button>
+                </div>
+              </FramePanel>
+            </Frame>
           ) : (
-            <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">请先登录</p>
+            <EmptyState icon="inbox" title="请先登录" />
           )}
         </TabsContent>
 
@@ -226,7 +231,7 @@ export default function SettingsPage() {
             <div>
               <h3 className="text-base font-bold">演示数据</h3>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                当前是纯前端演示：等级、书架、动态、评论、通知等数据都保存在你的浏览器 localStorage 里。重置会恢复到初始状态。
+                当前是纯前端演示：书架、动态、评论、通知等数据都保存在你的浏览器 localStorage 里。重置会恢复到初始状态。
               </p>
             </div>
             <AlertDialog>
@@ -236,7 +241,7 @@ export default function SettingsPage() {
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>确定要重置吗？</AlertDialogTitle>
-                  <AlertDialogDescription>你的等级、书架、动态、评论与通知都会恢复到初始状态，此操作无法撤销。</AlertDialogDescription>
+                  <AlertDialogDescription>你的书架、动态、评论与通知都会恢复到初始状态，此操作无法撤销。</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>取消</AlertDialogCancel>

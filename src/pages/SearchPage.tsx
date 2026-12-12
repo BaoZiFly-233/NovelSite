@@ -2,6 +2,7 @@ import { Flame, Search, X } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
+import { EmptyState } from '@/components/common/EmptyState'
 import { BookCard } from '@/components/book/BookCard'
 import { UserCard } from '@/components/social/UserCard'
 import { PostCard } from '@/components/social/PostCard'
@@ -61,7 +62,7 @@ export default function SearchPage() {
           autoFocus
         />
         {q && (
-          <Button type="button" variant="ghost" size="icon-xs" className="absolute top-1/2 right-14 -translate-y-1/2" onClick={() => setParams({}, { replace: true })}>
+          <Button type="button" variant="ghost" size="icon-xs" className="absolute top-1/2 right-14 -translate-y-1/2" onClick={() => setParams({}, { replace: true })} aria-label="清空搜索">
             <X className="size-3.5" />
           </Button>
         )}
@@ -126,7 +127,7 @@ export default function SearchPage() {
                 ))}
               </div>
             ) : (
-              <p className="py-16 text-center text-sm text-muted-foreground">没有找到「{q}」相关的作品</p>
+              <EmptyState icon="search" title={<>没有找到「{q}」相关的作品</>} />
             )}
           </TabsContent>
 
@@ -136,14 +137,14 @@ export default function SearchPage() {
                 <UserCard key={u.id} userId={u.id} className="rounded-lg border border-border/70 bg-card p-4" />
               ))}
             </div>
-            {userResults.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground">没有找到相关用户</p>}
+            {userResults.length === 0 && <EmptyState icon="search" title="没有找到相关用户" />}
           </TabsContent>
 
           <TabsContent value="posts" className="mt-5 space-y-4">
             {postResults.map((p) => (
               <PostCard key={p.id} post={p} />
             ))}
-            {postResults.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground">没有找到相关动态</p>}
+            {postResults.length === 0 && <EmptyState icon="search" title="没有找到相关动态" />}
           </TabsContent>
 
           <TabsContent value="lists" className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -154,7 +155,7 @@ export default function SearchPage() {
                 <p className="mt-2 text-[11px] text-muted-foreground">{l.bookIds.length} 本</p>
               </div>
             ))}
-            {listResults.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground sm:col-span-2">没有找到相关书单</p>}
+            {listResults.length === 0 && <EmptyState icon="search" title="没有找到相关书单" className="sm:col-span-2" />}
           </TabsContent>
         </Tabs>
       )}

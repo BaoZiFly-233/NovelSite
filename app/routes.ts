@@ -11,7 +11,6 @@ export default [
     route('shelf', 'routes/shelf.tsx'),
     route('notifications', 'routes/notifications.tsx'),
     route('u/:id', 'routes/profile.tsx'),
-    route('level', 'routes/level.tsx'),
     route('creator', 'routes/creator.tsx'),
     route('promote', 'routes/promote.tsx'),
     route('search', 'routes/search.tsx'),

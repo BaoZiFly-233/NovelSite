@@ -1,7 +1,9 @@
 import { Award, BookOpen, Calendar, List, MapPin, MessageSquare, PenLine, Settings, Star } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
+import { useParams } from 'react-router-dom'
 
+import { EmptyState } from '@/components/common/EmptyState'
 import { BookCard } from '@/components/book/BookCard'
 import { ReviewCard } from '@/components/book/ReviewCard'
 import { LevelBadge } from '@/components/common/LevelBadge'
@@ -13,7 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatCount, formatDate } from '@/lib/utils'
 import { useContentBooklists, useContentComments, useContentPosts, useContentReviews } from '@/lib/content-hooks'
 import { useBookService, useBooks } from '@/services/book.service'
-import { levelProgress } from '@/services/level.service'
+import { levelOf } from '@/services/level.service'
 import { ROLE_LABEL, useCurrentUser, useUser } from '@/services/user.service'
 
 export default function ProfilePage() {
@@ -53,28 +55,26 @@ export default function ProfilePage() {
   }
 
   const isMe = me?.id === user.id
-  const prog = levelProgress(user.exp)
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
       <section className="overflow-hidden rounded-lg border border-border/70 bg-card">
         <div
-          className="h-24 bg-muted/60 sm:h-32"
+          className="h-14 bg-muted/60 sm:h-16"
           style={{
             backgroundImage: 'radial-gradient(color-mix(in oklab, var(--foreground) 14%, transparent) 1px, transparent 1px)',
             backgroundSize: '14px 14px',
           }}
         />
         <div className="px-5 pb-5 sm:px-8">
-          <div className="-mt-10 flex flex-wrap items-end gap-4 sm:-mt-12">
+          <div className="-mt-8 flex flex-wrap items-end gap-4 sm:-mt-10">
             <UserAvatar user={user} size="xl" className="ring-4 ring-card" />
             <div className="min-w-0 flex-1 pb-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold sm:text-2xl">{user.name}</h1>
-                <LevelBadge level={prog.level.level} size="md" />
+                <LevelBadge level={levelOf(user.exp)} size="md" />
                 <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary">{ROLE_LABEL[user.role]}</span>
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">{prog.level.title}</p>
             </div>
             {isMe ? (
               <Button asChild variant="outline" size="sm">
@@ -101,16 +101,6 @@ export default function ProfilePage() {
               <Calendar className="size-3" />
               {formatDate(user.joinedAt)} 加入
             </span>
-          </div>
-
-          {/* 等级进度 */}
-          <div className="mt-4 max-w-md">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full transition-all" style={{ width: `${prog.percent}%`, background: prog.level.color }} />
-            </div>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              {prog.next ? `经验 ${user.exp} / ${prog.next.need} · 距离 LV${prog.next.level} 还差 ${prog.remain}` : `经验 ${user.exp} · 已满级`}
-            </p>
           </div>
 
           <div className="mt-5 grid max-w-lg grid-cols-4 gap-2 rounded-lg bg-muted/50 p-3">
@@ -158,14 +148,14 @@ export default function ProfilePage() {
           {userPosts.map((p) => (
             <PostCard key={p.id} post={p} />
           ))}
-          {userPosts.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有发布动态</p>}
+          {userPosts.length === 0 && <EmptyState icon="post" title="还没有发布动态" />}
         </TabsContent>
 
         <TabsContent value="reviews" className="mt-4 space-y-4">
           {userReviews.map((r) => (
             <ReviewCard key={r.id} review={r} showBook />
           ))}
-          {userReviews.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有写书评</p>}
+          {userReviews.length === 0 && <EmptyState icon="review" title="还没有写书评" />}
         </TabsContent>
 
         <TabsContent value="lists" className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -178,7 +168,7 @@ export default function ProfilePage() {
               </p>
             </Link>
           ))}
-          {userLists.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground sm:col-span-2">还没有创建书单</p>}
+          {userLists.length === 0 && <EmptyState icon="list" title="还没有创建书单" className="sm:col-span-2" />}
         </TabsContent>
 
         {authorBooks.length > 0 && (
@@ -201,7 +191,7 @@ export default function ProfilePage() {
                 <span className="text-sm font-medium">{b}</span>
               </div>
             ))}
-            {user.badges.length === 0 && <p className="col-span-full py-10 text-center text-sm text-muted-foreground">还没有徽章</p>}
+            {user.badges.length === 0 && <EmptyState icon="award" title="还没有徽章" className="col-span-full" />}
           </div>
         </TabsContent>
 
@@ -212,7 +202,7 @@ export default function ProfilePage() {
                 <BookCard key={b.id} book={b} />
               ))}
             </div>
-            {shelfBooks.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">书架还是空的</p>}
+            {shelfBooks.length === 0 && <EmptyState icon="inbox" title="书架还是空的" />}
           </TabsContent>
         )}
       </Tabs>

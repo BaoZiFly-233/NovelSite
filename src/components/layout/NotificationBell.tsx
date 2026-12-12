@@ -1,19 +1,17 @@
 import { Bell, CheckCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useRouteNavigate } from '@/lib/route-motion'
 
-import { LevelBadge } from '@/components/common/LevelBadge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
-import { levelProgress, useLevelService } from '@/services/level.service'
 import { unreadCount, useNotificationService } from '@/services/notification.service'
 import { NotificationItem } from '../notification/NotificationItem'
 
 /** 顶部铃铛：未读角标 + 通知预览面板 */
 export function NotificationBell() {
-  const navigate = useNavigate()
+  const navigate = useRouteNavigate()
   const [open, setOpen] = useState(false)
   const items = useNotificationService((s) => s.items)
   const ping = useNotificationService((s) => s.ping)
@@ -90,26 +88,5 @@ export function NotificationBell() {
         </div>
       </PopoverContent>
     </Popover>
-  )
-}
-
-/** 等级小徽章：显示当前等级与升级进度 */
-export function LevelChip() {
-  const exp = useLevelService((s) => s.exp)
-  const { level, next, percent, remain } = levelProgress(exp)
-  return (
-    <Link
-      to="/level"
-      className="hidden items-center gap-2 rounded-md border border-border px-2 py-1 transition-colors hover:bg-muted sm:inline-flex"
-      title={next ? `距离 LV${next.level} 还差 ${remain} 经验` : '已满级'}
-    >
-      <LevelBadge level={level.level} size="sm" />
-      <span className="flex flex-col gap-0.5">
-        <span className="text-[10px] leading-none text-muted-foreground">{next ? `差 ${remain} 升级` : '满级'}</span>
-        <span className="h-1 w-12 overflow-hidden rounded-full bg-muted">
-          <span className="block h-full rounded-full transition-all" style={{ width: `${percent}%`, background: level.color }} />
-        </span>
-      </span>
-    </Link>
   )
 }

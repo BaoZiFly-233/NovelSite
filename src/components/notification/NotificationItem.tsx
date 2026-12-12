@@ -1,6 +1,6 @@
 import { AtSign, Award, Bell, BookOpen, Heart, Megaphone, MessageCircle, Trash2, UserPlus } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useNavigate } from 'react-router-dom'
+import { useRouteNavigate } from '@/lib/route-motion'
 
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
@@ -29,25 +29,25 @@ interface NotificationItemProps {
 }
 
 export function NotificationItem({ n, onRead, onRemove, onClose, compact = false }: NotificationItemProps) {
-  const navigate = useNavigate()
+  const navigate = useRouteNavigate()
   const actor = useUser(n.actorId)
   const Icon = NOTIFICATION_ICONS[n.type]
   const meta = NOTIFICATION_META[n.type]
+  const openNotification = () => {
+    onRead(n.id)
+    onClose?.()
+    if (n.link) navigate(n.link)
+  }
 
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={() => {
-        onRead(n.id)
-        onClose?.()
-        if (n.link) navigate(n.link)
-      }}
+      onClick={openNotification}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          onRead(n.id)
-          onClose?.()
-          if (n.link) navigate(n.link)
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          openNotification()
         }
       }}
       className={cn(

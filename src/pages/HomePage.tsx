@@ -1,7 +1,8 @@
 import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, Flame, Heart, MessageCircle, RefreshCw, Sparkles, Star, ThumbsUp, TrendingUp, Users } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
+import { useRouteNavigate } from '@/lib/route-motion'
 
 import { BookCard, BookRankItem, BookRow } from '@/components/book/BookCard'
 import { BookCover } from '@/components/common/BookCover'
@@ -10,7 +11,6 @@ import { LevelBadge } from '@/components/common/LevelBadge'
 import { PromoBanner, PromoCard } from '@/components/common/Promo'
 import { SectionHeader } from '@/components/common/SectionHeader'
 import { UserAvatar } from '@/components/common/UserAvatar'
-import { NumberTicker } from '@/components/magicui/NumberTicker'
 import { PostCard } from '@/components/social/PostCard'
 import { UserCard } from '@/components/social/UserCard'
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
@@ -96,7 +96,7 @@ export default function HomePage() {
           <div key={s.label} className="flex items-baseline justify-between rounded-lg border border-border bg-card px-4 py-3">
             <span className="text-xs text-muted-foreground">{s.label}</span>
             <span className="text-xl font-semibold tracking-tight">
-              <NumberTicker value={s.value} />
+              {s.value}
             </span>
           </div>
         ))}
@@ -296,7 +296,7 @@ export default function HomePage() {
 }
 
 function HeroCarousel() {
-  const navigate = useNavigate()
+  const navigate = useRouteNavigate()
   const hero = useContentHero(HERO_SLIDES)
   const [api, setApi] = useState<CarouselApi>()
   const [current, setCurrent] = useState(0)
@@ -330,7 +330,7 @@ function HeroCarousel() {
             <button
               key={s.id}
               onClick={() => api?.scrollTo(i)}
-              className={cn('h-1 rounded-full transition-all', i === current ? 'w-4 bg-primary' : 'w-1 bg-border')}
+              className={cn("relative h-1 rounded-full transition-all after:absolute after:-inset-2 after:content-['']", i === current ? 'w-4 bg-primary' : 'w-1 bg-border')}
               aria-label={`第 ${i + 1} 张`}
             />
           ))}
@@ -431,7 +431,7 @@ function HeroVisual({ promo, icon: Icon }: { promo: Promo; icon: typeof Sparkles
   return (
     <div className="mx-auto grid aspect-[2/3] w-[120px] shrink-0 grid-cols-2 gap-1.5 sm:mx-0 sm:w-[160px]">
       {picks.map((b) => (
-        <BookCover key={b.id} book={b} fluid showAuthor={false} />
+        <BookCover key={b.id} book={b} fluid />
       ))}
     </div>
   )
@@ -465,7 +465,7 @@ function VoiceCard({ comment }: { comment: { id: string; authorId: string; conte
       <div className="flex items-center gap-2">
         <UserAvatar user={user} size="xs" />
         <span className="truncate text-xs font-medium">{user?.name ?? '书友'}</span>
-        <LevelBadge level={levelOf(user?.exp ?? 0).level} size="xs" />
+        <LevelBadge level={levelOf(user?.exp ?? 0)} size="xs" />
         <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground">
           <ThumbsUp className="size-3" />
           {formatCount(comment.likes)}
@@ -474,7 +474,7 @@ function VoiceCard({ comment }: { comment: { id: string; authorId: string; conte
       <p className="line-clamp-2 text-[13px] leading-relaxed">{comment.content}</p>
       <Item size="xs" className="bg-muted/50 px-2">
         <ItemMedia>
-          <BookCover book={book ?? { id: '', title: '作品', author: '', hue: 220 }} size="xs" />
+          <BookCover book={book ?? { id: '', title: '作品', author: '' }} size="xs" />
         </ItemMedia>
         <ItemContent>
           <ItemTitle className="text-[11px]">《{book?.title ?? '作品'}》</ItemTitle>

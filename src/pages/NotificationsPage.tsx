@@ -1,6 +1,7 @@
 import { BellRing, CheckCheck, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { EmptyState } from '@/components/common/EmptyState'
 import { NotificationItem } from '@/components/notification/NotificationItem'
 import { NotificationPrefsPanel } from '@/components/notification/NotificationPrefsPanel'
 import { Button } from '@/components/ui/button'
@@ -51,23 +52,23 @@ export default function NotificationsPage() {
 
       <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
         <div className="min-w-0">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <Tabs value={type} onValueChange={(v) => setType(v as typeof type)} className="min-w-0 flex-1">
+          <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Tabs value={type} onValueChange={(v) => setType(v as typeof type)} className="min-w-full flex-1 sm:min-w-0">
               <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
                 {NOTIFICATION_TABS.map((t) => {
                   const c = countBy(t.id)
                   return (
-                    <TabsTrigger key={t.id} value={t.id} className="gap-1">
+                    <TabsTrigger key={t.id} value={t.id} className="gap-1" aria-label={c > 0 ? `${t.label}，${c} 条未读` : t.label}>
                       {t.label}
-                      {c > 0 && <span className="rounded-full bg-primary/10 px-1.5 text-[10px] text-primary">{c}</span>}
+                      {c > 0 && <span className="rounded-full bg-primary/10 px-1.5 text-[10px] text-primary max-sm:hidden">{c}</span>}
                     </TabsTrigger>
                   )
                 })}
               </TabsList>
             </Tabs>
-            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+            <label className="ml-auto flex shrink-0 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
               只看未读
-              <Switch checked={onlyUnread} onCheckedChange={setOnlyUnread} />
+              <Switch checked={onlyUnread} onCheckedChange={setOnlyUnread} aria-label="只看未读" />
             </label>
           </div>
 
@@ -79,7 +80,7 @@ export default function NotificationsPage() {
                 ))}
               </div>
             ) : (
-              <p className="py-20 text-center text-sm text-muted-foreground">没有符合条件的通知</p>
+              <EmptyState icon="inbox" title="没有符合条件的通知" />
             )}
           </div>
         </div>
@@ -94,7 +95,7 @@ export default function NotificationsPage() {
             </p>
             <label className="mt-3 flex cursor-pointer items-center justify-between gap-3">
               <span className="text-sm">模拟实时互动</span>
-              <Switch checked={prefs.demoRealtime} onCheckedChange={(v) => setPref('demoRealtime', v)} />
+              <Switch checked={prefs.demoRealtime} onCheckedChange={(v) => setPref('demoRealtime', v)} aria-label="模拟实时互动" />
             </label>
             <Button variant="outline" size="sm" className="mt-3 w-full" onClick={() => simulate()}>
               <BellRing className="size-3.5" />

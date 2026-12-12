@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -37,7 +37,7 @@ export function AnnouncementBar() {
         <Link
           key={a.id}
           to={a.href}
-          className="min-w-0 flex-1 truncate text-xs text-muted-foreground transition-colors hover:text-foreground animate-in fade-in slide-in-from-bottom-1 duration-300"
+          className="min-w-0 flex-1 truncate text-xs text-muted-foreground transition-colors hover:text-foreground animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none"
         >
           {a.text}
         </Link>

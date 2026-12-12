@@ -52,8 +52,8 @@ export interface Book {
   trend: number
   /** 一句话推荐语（站内推广用） */
   tagline?: string
-  /** 真实封面图地址；有则优先于程序化封面 */
-  coverUrl?: string
+  /** 封面图片地址（作者或管理员上传）；没有时显示统一占位块 */
+  coverUrl?: string | null
   /** 自动生成演示章节时使用的占位设定 */
   hero?: string
   place?: string
@@ -93,7 +93,7 @@ export interface Comment {
   paraIndex?: number
 }
 
-export type UserRole = 'reader' | 'author' | 'editor' | 'volunteer'
+export type UserRole = 'reader' | 'author' | 'editor' | 'volunteer' | 'admin'
 
 export interface User {
   id: string

@@ -1,7 +1,7 @@
 import { MessageCircle, ThumbsUp } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { LevelBadge } from '@/components/common/LevelBadge'
 import { UserAvatar } from '@/components/common/UserAvatar'
@@ -189,7 +189,7 @@ function CommentItem({ c, ownerId, targetType, targetId, bookId, chapterId, para
   const deleteComment = useSocialService((s) => s.deleteComment)
   const [replying, setReplying] = useState(false)
 
-  const level = levelOf(user?.exp ?? 0).level
+  const level = levelOf(user?.exp)
   const isOwner = !!ownerId && c.authorId === ownerId
   const isMine = me?.id === c.authorId
   const replyToUser = c.replyToUserId ? users[c.replyToUserId] : undefined
@@ -201,7 +201,7 @@ function CommentItem({ c, ownerId, targetType, targetId, bookId, chapterId, para
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <Link
             to={`/u/${c.authorId}`}
-            className={cn('text-xs font-medium hover:text-primary', level >= 6 && 'text-primary')}
+            className="text-xs font-medium hover:text-primary"
           >
             {user?.name ?? '书友'}
           </Link>

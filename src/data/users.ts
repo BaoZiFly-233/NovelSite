@@ -2,7 +2,7 @@ import type { User } from '@/types'
 import { daysAgo } from '@/config/site'
 
 /**
- * 演示用户。exp 决定等级（见 services/level.service.ts 的 LEVELS）。
+ * 演示用户。exp 只用于展示等级图标，不带来任何权限。
  * u_me 是默认登录的读者账号。
  */
 export const SEED_USERS: User[] = [

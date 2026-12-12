@@ -7,8 +7,9 @@ import { CategoryIcon } from '@/components/common/CategoryIcon'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination'
+import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { CATEGORIES, type SortId, SORT_OPTIONS } from '@/config/site'
 import { cn } from '@/lib/utils'
 import { useBooks } from '@/services/book.service'
@@ -29,7 +30,8 @@ export default function BrowsePage() {
 
   const category = params.get('category') ?? '全部'
   const status = params.get('status') ?? 'all'
-  const sort = (params.get('sort') ?? 'hot') as SortId
+  const sortParam = params.get('sort')
+  const sort = (SORT_OPTIONS.some((o) => o.id === sortParam) ? sortParam : 'hot') as SortId
   const words = params.get('words') ?? 'all'
   const tags = params.getAll('tag')
 
@@ -80,9 +82,6 @@ export default function BrowsePage() {
       case 'new':
         list.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
         break
-      case 'votes':
-        list.sort((a, b) => b.votes - a.votes)
-        break
       case 'rating':
         list.sort((a, b) => b.rating - a.rating)
         break
@@ -121,24 +120,23 @@ export default function BrowsePage() {
 
       <div>
         <h3 className="mb-2.5 text-xs font-medium text-muted-foreground">状态</h3>
-        <div className="flex gap-1.5">
+        <SegmentedControl className="w-full" size="sm" aria-label="连载状态">
           {[
             { id: 'all', label: '全部' },
             { id: 'serial', label: '连载' },
             { id: 'done', label: '完结' },
           ].map((s) => (
-            <button
+            <SegmentedControlItem
               key={s.id}
+              className="flex-1"
+              data-checked={status === s.id ? '' : undefined}
+              aria-pressed={status === s.id}
               onClick={() => setParam('status', s.id)}
-              className={cn(
-                'flex-1 rounded-full border px-2 py-1 text-xs transition-colors',
-                status === s.id ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted',
-              )}
             >
               {s.label}
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
       </div>
 
       <div>
@@ -208,7 +206,8 @@ export default function BrowsePage() {
               </SheetTrigger>
               <SheetContent side="left" className="w-[300px] overflow-y-auto p-4">
                 <SheetHeader className="mb-4 p-0">
-                  <SheetTitle className="">筛选</SheetTitle>
+                  <SheetTitle>筛选</SheetTitle>
+                  <SheetDescription className="sr-only">按分类、状态、字数或标签筛选作品</SheetDescription>
                 </SheetHeader>
                 {filterPanel}
               </SheetContent>
@@ -243,19 +242,29 @@ export default function BrowsePage() {
                   ))}
                 </SelectContent>
               </Select>
-              <div className="hidden rounded-lg border border-border p-0.5 sm:flex">
-                <Button variant={view === 'grid' ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => setView('grid')} aria-label="网格视图">
+              <SegmentedControl className="hidden sm:flex" size="sm" aria-label="视图切换">
+                <SegmentedControlItem
+                  data-checked={view === 'grid' ? '' : undefined}
+                  aria-pressed={view === 'grid'}
+                  onClick={() => setView('grid')}
+                  aria-label="网格视图"
+                >
                   <LayoutGrid className="size-3.5" />
-                </Button>
-                <Button variant={view === 'list' ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => setView('list')} aria-label="列表视图">
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  data-checked={view === 'list' ? '' : undefined}
+                  aria-pressed={view === 'list'}
+                  onClick={() => setView('list')}
+                  aria-label="列表视图"
+                >
                   <LayoutList className="size-3.5" />
-                </Button>
-              </div>
+                </SegmentedControlItem>
+              </SegmentedControl>
             </div>
           </div>
 
           {paged.length === 0 ? (
-            <Empty className="border border-border/70 py-16">
+            <Empty className="gap-3 rounded-lg border border-dashed border-border py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <BookOpen className="size-4" />

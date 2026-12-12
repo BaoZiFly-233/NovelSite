@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { isRouteErrorResponse, Links, Meta, Outlet, Scripts, ScrollRestoration, useRouteError } from 'react-router'
 
 import { ViewTransitions } from '@/components/layout/ViewTransitions'
@@ -7,9 +7,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { SITE } from '@/config/site'
 import { THEME_SCRIPT } from './lib/theme-script'
 import { apiMe, getApiToken } from '@/lib/api'
+import { NativeRouteMotion, reducedMotionQuery } from '@/lib/route-motion'
 import { resolveDark, useUIStore } from '@/services/ui.service'
 import { useBookService } from '@/services/book.service'
-import { useLevelService } from '@/services/level.service'
 import { useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
 import { useSocialService } from '@/services/social.service'
@@ -24,7 +24,6 @@ function HydrateStores() {
     let cancelled = false
     Promise.all([
       Promise.resolve(useBookService.persist.rehydrate()),
-      Promise.resolve(useLevelService.persist.rehydrate()),
       Promise.resolve(useNotificationService.persist.rehydrate()),
       Promise.resolve(useReaderService.persist.rehydrate()),
       Promise.resolve(useSocialService.persist.rehydrate()),
@@ -68,15 +67,28 @@ export function Layout({ children }: { children: React.ReactNode }) {
   )
 }
 
+function subscribeToMotionPreference(notify: () => void) {
+  const query = window.matchMedia(reducedMotionQuery)
+  query.addEventListener('change', notify)
+  return () => query.removeEventListener('change', notify)
+}
+
+function canUseNativeMotion() {
+  return typeof document.startViewTransition === 'function' && !window.matchMedia(reducedMotionQuery).matches
+}
+
 export default function App() {
   const theme = useUIStore((s) => s.theme)
+  const nativeMotion = useSyncExternalStore(subscribeToMotionPreference, canUseNativeMotion, () => false)
   return (
-    <TooltipProvider>
-      <HydrateStores />
-      <ViewTransitions />
-      <Outlet />
-      <Toaster position="top-center" theme={resolveDark(theme) ? 'dark' : 'light'} />
-    </TooltipProvider>
+    <NativeRouteMotion.Provider value={nativeMotion}>
+      <TooltipProvider>
+        <HydrateStores />
+        <ViewTransitions />
+        <Outlet />
+        <Toaster position="top-center" theme={resolveDark(theme) ? 'dark' : 'light'} />
+      </TooltipProvider>
+    </NativeRouteMotion.Provider>
   )
 }
 

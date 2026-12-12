@@ -1,0 +1,138 @@
+/* 弹层动画
+   ─ 统一用 CSS 关键帧 + 状态属性触发，这是兼容性最好的官方做法：
+       Radix   → data-state="open" / "closed"
+       Base UI → data-open / data-closed
+   ─ 不依赖 @starting-style 与 transition-behavior（旧版 Firefox 不支持），
+     也不依赖 tw-animate-css 的 @property 变量。
+   ─ 不再整体关闭：系统开启「减少动态效果」时只去掉位移和缩放，保留淡入淡出。
+     Firefox 的 privacy.resistFingerprinting 会把该设置强制打开。 */
+
+:is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet, .ui-motion-overlay) {
+  --ui-enter-time: 100ms;
+  --ui-exit-time: 100ms;
+  --ui-enter-delay: 0ms;
+  --ui-enter-x: 0px;
+  --ui-enter-y: 0px;
+  --ui-exit-x: 0px;
+  --ui-exit-y: 0px;
+  --ui-scale: 1;
+}
+
+.ui-motion-pop {
+  --ui-enter-time: 180ms;
+  --ui-exit-time: 100ms;
+  --ui-enter-delay: 24ms;
+  --ui-scale: 0.95;
+  --ui-distance: 0.5rem;
+}
+
+.ui-motion-pop:where([data-slot="dropdown-menu-sub-content"]) {
+  --ui-enter-time: 100ms;
+  --ui-enter-delay: 0ms;
+}
+
+.ui-motion-pop:where([data-slot="tooltip-content"], [data-slot="tooltip-popup"]) {
+  --ui-enter-time: 150ms;
+  --ui-exit-time: 150ms;
+  --ui-enter-delay: 0ms;
+}
+
+.ui-motion-modal {
+  --ui-scale: 0.95;
+}
+
+.ui-motion-sheet {
+  --ui-enter-time: 200ms;
+  --ui-exit-time: 200ms;
+  --ui-distance: 2.5rem;
+  --ui-exit-x: var(--ui-enter-x);
+  --ui-exit-y: var(--ui-enter-y);
+}
+
+.ui-motion-sheet[data-side="left"], .ui-motion-pop[data-side="right"] {
+  --ui-enter-x: calc(-1 * var(--ui-distance));
+}
+
+.ui-motion-sheet[data-side="right"], .ui-motion-pop[data-side="left"] {
+  --ui-enter-x: var(--ui-distance);
+}
+
+.ui-motion-sheet[data-side="top"], .ui-motion-pop[data-side="bottom"] {
+  --ui-enter-y: calc(-1 * var(--ui-distance));
+}
+
+.ui-motion-sheet[data-side="bottom"], .ui-motion-pop[data-side="top"] {
+  --ui-enter-y: var(--ui-distance);
+}
+
+/* 打开：Radix 的 open / delayed-open，Base UI 的 open（instant 不播） */
+:is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="open"], [data-state="delayed-open"], [data-open]):not([data-instant]) {
+  animation: ui-surface-in var(--ui-enter-time) cubic-bezier(0.22, 1, 0.36, 1) var(--ui-enter-delay) backwards;
+}
+
+/* 关闭 */
+:is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="closed"], [data-closed]) {
+  animation: ui-surface-out var(--ui-exit-time) cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.ui-motion-overlay:is([data-state="open"], [data-open]) {
+  animation: ui-overlay-in var(--ui-enter-time) ease-out;
+}
+
+.ui-motion-overlay:is([data-state="closed"], [data-closed]) {
+  animation: ui-overlay-out var(--ui-exit-time) ease-in forwards;
+}
+
+@keyframes ui-surface-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--ui-enter-x), var(--ui-enter-y)) scale(var(--ui-scale));
+  }
+}
+
+@keyframes ui-surface-out {
+  to {
+    opacity: 0;
+    transform: translate(var(--ui-exit-x), var(--ui-exit-y)) scale(var(--ui-scale));
+  }
+}
+
+@keyframes ui-overlay-in {
+  from { opacity: 0; }
+}
+
+@keyframes ui-overlay-out {
+  to { opacity: 0; }
+}
+
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes ui-fade-out {
+  to { opacity: 0; }
+}
+
+/* 减少动态效果：只保留不透明度变化 */
+@media (prefers-reduced-motion: reduce) {
+  :is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet) {
+    --ui-enter-delay: 0ms;
+  }
+
+  :is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="open"], [data-state="delayed-open"], [data-open]):not([data-instant]) {
+    animation-name: ui-fade-in;
+  }
+
+  :is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="closed"], [data-closed]) {
+    animation-name: ui-fade-out;
+  }
+}
+
+/* Vaul 自己管理抽屉的关键帧和手势过渡，这里只缩短时长 */
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="drawer-content"][data-vaul-drawer],
+  [data-slot="drawer-overlay"][data-vaul-overlay] {
+    animation-duration: 120ms !important;
+    transition-duration: 120ms !important;
+  }
+}

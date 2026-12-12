@@ -1,11 +1,13 @@
 import { BookMarked, History, Library, NotebookPen, Pin, Trash2 } from 'lucide-react'
+import { EmptyState } from '@/components/common/EmptyState'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn, formatMinutes } from '@/lib/utils'
 import { type ChapterMeta, useBookService, useBooks, useChapters } from '@/services/book.service'
@@ -13,6 +15,7 @@ import { recentReading, useReaderService } from '@/services/reader.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { Book, HistoryItem, ShelfItem } from '@/types'
+import { useMounted } from '@/hooks/use-mounted'
 
 function chapterIdAt(chapters: ChapterMeta[], index: number): string | undefined {
   return chapters[index]?.id ?? chapters[0]?.id
@@ -21,10 +24,12 @@ function chapterIdAt(chapters: ChapterMeta[], index: number): string | undefined
 function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
   const chapters = useChapters(book.id)
   const p = useReaderService((s) => s.progress[book.id])
-  const loadedAt = useMemo(() => Date.now(), [])
+  const mounted = useMounted()
+  const [loadedAt, setLoadedAt] = useState<number | null>(null)
+  useEffect(() => setLoadedAt(Date.now()), [])
   const total = Math.max(1, chapters.length)
   const pct = p ? Math.min(100, Math.round(((p.chapterIndex + (p.percent ?? 0) / 100) / total) * 100)) : 0
-  const fresh = loadedAt - +new Date(book.updatedAt) < 3 * 86400_000 && (!p || p.chapterIndex < total - 1)
+  const fresh = mounted && loadedAt !== null && loadedAt - +new Date(book.updatedAt) < 3 * 86400_000 && (!p || p.chapterIndex < total - 1)
   const target = chapterIdAt(chapters, p?.chapterIndex ?? 0)
 
   return (
@@ -41,9 +46,11 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Book }) {
           {book.author} · {book.status === 'done' ? '完结' : `连载 ${chapters.length} 章`}
         </p>
         <div className="mt-2">
-          <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-primary/80" style={{ width: `${pct}%` }} />
-          </div>
+          <Meter value={pct} className="gap-0" aria-label={`阅读进度 ${pct}%`}>
+            <MeterTrack className="h-1 rounded-full">
+              <MeterIndicator className="rounded-full" />
+            </MeterTrack>
+          </Meter>
           <p className="mt-1 text-[11px] text-muted-foreground">{p ? `读至第 ${p.chapterIndex + 1} 章 · ${pct}%` : '尚未开始'}</p>
         </div>
         <div className="mt-auto flex items-center gap-1 pt-2">
@@ -121,7 +128,8 @@ export default function ShelfPage() {
         .sort((a, b) => Number(!!b.item.pinned) - Number(!!a.item.pinned)),
     [shelf, books],
   )
-  const week = recentReading(readingLog, 7)
+  const mounted = useMounted()
+  const week = recentReading(mounted ? readingLog : {}, 7)
   const total = week.reduce((n, d) => n + d.minutes, 0)
   const max = Math.max(60, ...week.map((d) => d.minutes))
   const today = week[week.length - 1]?.minutes ?? 0
@@ -129,7 +137,7 @@ export default function ShelfPage() {
   if (!me) {
     return (
       <div className="mx-auto max-w-md px-4 py-24 text-center">
-        <Empty className="border border-border/70">
+        <Empty className="gap-3 rounded-lg border border-dashed border-border py-10">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Library className="size-4" />
@@ -213,7 +221,7 @@ export default function ShelfPage() {
         {/* 收藏 */}
         <TabsContent value="shelf" className="mt-4">
           {shelfBooks.length === 0 ? (
-            <Empty className="border border-border/70 py-16">
+            <Empty className="gap-3 rounded-lg border border-dashed border-border py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <Library className="size-4" />
@@ -237,7 +245,7 @@ export default function ShelfPage() {
         {/* 历史 */}
         <TabsContent value="history" className="mt-4">
           {history.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有阅读记录</p>
+            <EmptyState icon="book" title="还没有阅读记录" />
           ) : (
             <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
               {history.map((h) => (
@@ -265,13 +273,13 @@ export default function ShelfPage() {
                   <p className="mt-1 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed text-muted-foreground">{b.excerpt}…</p>
                   <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={b.createdAt} /></p>
                 </div>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeBookmark(b.id)}>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeBookmark(b.id)} aria-label="删除书签">
                   <Trash2 className="size-4" />
                 </Button>
               </div>
             )
           })}
-          {bookmarks.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">阅读时点右上角的书签图标即可添加</p>}
+          {bookmarks.length === 0 && <EmptyState icon="book" title="阅读时点右上角的书签图标即可添加" />}
         </TabsContent>
 
         {/* 笔记 */}
@@ -288,13 +296,13 @@ export default function ShelfPage() {
                   {n.thought && <p className="mt-2 text-sm leading-relaxed">{n.thought}</p>}
                   <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={n.createdAt} /></p>
                 </div>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeNote(n.id)}>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeNote(n.id)} aria-label="删除笔记">
                   <Trash2 className="size-4" />
                 </Button>
               </div>
             )
           })}
-          {notes.length === 0 && <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">在阅读页选中一段文字，点「写想法」就能记下来</p>}
+          {notes.length === 0 && <EmptyState icon="file" title="在阅读页选中一段文字，点「写想法」就能记下来" />}
         </TabsContent>
       </Tabs>
     </div>

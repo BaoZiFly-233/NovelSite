@@ -1,4 +1,5 @@
 import type { BookList, Comment, Post, Promo, Review, Topic } from '@/types'
+import { mergeById } from '@/lib/utils'
 import { useSocialService } from '@/services/social.service'
 import { useUserService } from '@/services/user.service'
 
@@ -9,25 +10,25 @@ import { useContentSnapshot } from './content-context'
 export function useContentPosts(): Post[] {
   const snap = useContentSnapshot()
   const posts = useSocialService((s) => s.posts)
-  return snap?.posts ?? posts
+  return mergeById(posts, snap?.posts)
 }
 
 export function useContentComments(): Comment[] {
   const snap = useContentSnapshot()
   const comments = useSocialService((s) => s.comments)
-  return snap?.comments ?? comments
+  return mergeById(comments, snap?.comments)
 }
 
 export function useContentReviews(): Review[] {
   const snap = useContentSnapshot()
   const reviews = useSocialService((s) => s.reviews)
-  return snap?.reviews ?? reviews
+  return mergeById(reviews, snap?.reviews)
 }
 
 export function useContentBooklists(): BookList[] {
   const snap = useContentSnapshot()
   const booklists = useSocialService((s) => s.booklists)
-  return snap?.booklists ?? booklists
+  return mergeById(booklists, snap?.booklists)
 }
 
 export function useContentUsers() {

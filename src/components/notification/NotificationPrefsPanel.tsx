@@ -10,7 +10,6 @@ const PREF_KEYS: { key: keyof NotificationPrefs; label: string; desc: string }[]
   { key: 'follow', label: '关注', desc: '有人关注或回关了你' },
   { key: 'update', label: '作品更新', desc: '书架里的作品更新了章节' },
   { key: 'mention', label: '提及', desc: '有人在书单或动态里提到你' },
-  { key: 'level', label: '等级', desc: '升级与任务提醒' },
   { key: 'system', label: '系统公告', desc: '站内活动、征稿、维护通知' },
 ]
 
@@ -30,7 +29,7 @@ export function NotificationPrefsPanel() {
                 <span className="block text-sm">{p.label}</span>
                 <span className="block text-[11px] text-muted-foreground">{p.desc}</span>
               </span>
-              <Switch checked={prefs[p.key] as boolean} onCheckedChange={(v) => setPref(p.key, v)} />
+              <Switch checked={prefs[p.key] as boolean} onCheckedChange={(v) => setPref(p.key, v)} aria-label={p.label} />
             </label>
           ))}
         </div>
@@ -40,7 +39,7 @@ export function NotificationPrefsPanel() {
         <h3 className="text-base font-bold">免打扰</h3>
         <label className="mt-3 flex cursor-pointer items-center justify-between gap-3">
           <span className="text-sm">开启免打扰时段</span>
-          <Switch checked={prefs.quiet} onCheckedChange={(v) => setPref('quiet', v)} />
+          <Switch checked={prefs.quiet} onCheckedChange={(v) => setPref('quiet', v)} aria-label="开启免打扰时段" />
         </label>
         <div className={cn('mt-3 flex items-center gap-2', !prefs.quiet && 'opacity-50')}>
           <Input

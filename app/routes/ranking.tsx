@@ -23,7 +23,7 @@ export default function RankingRoute() {
 export function meta() {
   return seoMeta({
     title: `排行榜 · ${SITE_NAME}`,
-    description: '人气、上升、新书、完本与推荐票榜单，看看据点在读什么。',
+    description: '人气、上升、新书与完本榜单，看看据点在读什么。',
     path: '/ranking',
   })
 }

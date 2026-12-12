@@ -1,6 +1,6 @@
 import { Compass, Flame, History, Search, Sparkles, Trophy, User, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useRouteNavigate } from '@/lib/route-motion'
 
 import { BookCover } from '@/components/common/BookCover'
 import { HOT_SEARCHES } from '@/config/site'
@@ -27,7 +27,7 @@ const QUICK_NAV = [
 
 /** 全站搜索面板（⌘K / Ctrl+K） */
 export function SearchCommand() {
-  const navigate = useNavigate()
+  const navigate = useRouteNavigate()
   const open = useUIStore((s) => s.commandOpen)
   const setOpen = useUIStore((s) => s.setCommandOpen)
   const history = useUIStore((s) => s.searchHistory)
@@ -67,9 +67,6 @@ export function SearchCommand() {
           value={q}
           onValueChange={setQ}
           placeholder="搜索书名 / 作者 / 标签…"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && q.trim()) search(q.trim())
-          }}
         />
         <CommandList>
           {q.trim() ? (

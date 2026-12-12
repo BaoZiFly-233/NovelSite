@@ -11,7 +11,7 @@ import type { Notification, NotificationPrefs, NotificationType } from '@/types'
 
 /**
  * 通知服务
- * ─ 所有站内通知（系统 / 点赞 / 评论 / 关注 / 更新 / 等级 / 提及）统一从这里出入
+ * ─ 所有站内通知（系统 / 点赞 / 评论 / 关注 / 更新 / 提及）统一从这里出入
  * ─ 支持未读计数、按类型过滤、全部已读、免打扰时段、类型开关
  * ─ 演示环境内置「实时互动模拟」：定时或手动触发他人互动
  */
@@ -36,7 +36,6 @@ export const NOTIFICATION_TABS: { id: 'all' | NotificationType; label: string }[
   { id: 'follow', label: '关注' },
   { id: 'update', label: '更新' },
   { id: 'system', label: '系统' },
-  { id: 'level', label: '等级' },
 ]
 
 const DEFAULT_PREFS: NotificationPrefs = {
@@ -62,15 +61,6 @@ const SEED_NOTIFICATIONS: Notification[] = [
     actorId: 'u_e1',
     link: '/promote',
     createdAt: hoursAgo(1),
-    read: false,
-  },
-  {
-    id: 'n2',
-    type: 'level',
-    title: '你距离 LV3 只差 8 点经验',
-    content: '完成今日任务即可升级，解锁「彩色评论与表情 / 划线笔记 / 每日推荐票 +1」。',
-    link: '/level',
-    createdAt: hoursAgo(2),
     read: false,
   },
   {

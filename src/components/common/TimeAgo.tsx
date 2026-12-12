@@ -19,5 +19,9 @@ export function TimeAgo({ date, className }: { date?: string; className?: string
     return () => window.clearInterval(timer)
   }, [date])
 
-  return <span className={className}>{label}</span>
+  return (
+    <span className={className} suppressHydrationWarning>
+      {label}
+    </span>
+  )
 }

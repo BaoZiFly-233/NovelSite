@@ -8,7 +8,6 @@ import { SEED_USERS } from '@/data/users'
 import { useContentSnapshot } from '@/lib/content-context'
 import { uid } from '@/lib/utils'
 import type { User } from '@/types'
-import { useLevelService } from './level.service'
 
 /**
  * 用户服务（账号 + 资料）
@@ -21,6 +20,7 @@ export const ROLE_LABEL: Record<User['role'], string> = {
   author: '作者',
   editor: '编辑志愿者',
   volunteer: '志愿者',
+  admin: '管理员',
 }
 
 interface UserState {
@@ -111,17 +111,11 @@ export const useUserService = create<UserState>()(
   ),
 )
 
-/** 读取用户（当前用户的 exp 以等级服务为准） */
+/** 读取用户 */
 export function useUser(id: string | undefined | null): User | undefined {
   const snap = useContentSnapshot()
   const users = useUserService((s) => s.users)
-  const currentUserId = useUserService((s) => s.currentUserId)
-  const exp = useLevelService((s) => s.exp)
-  const user = id ? (snap?.users?.[id] ?? users[id]) : undefined
-  return useMemo(() => {
-    if (!user) return undefined
-    return user.id === currentUserId ? { ...user, exp } : user
-  }, [user, currentUserId, exp])
+  return id ? (snap?.users?.[id] ?? users[id]) : undefined
 }
 
 export function useCurrentUser(): User | null {

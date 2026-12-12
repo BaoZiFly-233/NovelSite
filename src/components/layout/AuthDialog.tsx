@@ -132,7 +132,7 @@ export function AuthDialog() {
                         <p className="truncate text-sm font-medium">{u.name}</p>
                         <p className="text-[11px] text-muted-foreground">{ROLE_LABEL[u.role]}</p>
                       </div>
-                      <LevelBadge level={levelOf(u.exp).level} size="sm" />
+                      <LevelBadge level={levelOf(u.exp)} size="sm" />
                     </button>
                   )
                 })}

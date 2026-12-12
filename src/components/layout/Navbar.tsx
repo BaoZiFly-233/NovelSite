@@ -1,20 +1,19 @@
 import { Compass, Home, Library, Menu, Search, Users } from 'lucide-react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { RouteNavLink as NavLink, RouteLink as Link } from '@/lib/RouteLink'
+import { useLocation } from 'react-router-dom'
 
-import { LevelBadge } from '@/components/common/LevelBadge'
 import { Logo } from '@/components/common/Logo'
 import { PromoCard } from '@/components/common/Promo'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { NAV, SITE } from '@/config/site'
 import { PROMOS } from '@/data/promo'
 import { cn } from '@/lib/utils'
-import { levelProgress } from '@/services/level.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
-import { LevelChip, NotificationBell } from './NotificationBell'
+import { NotificationBell } from './NotificationBell'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { UserMenu } from './UserMenu'
 
@@ -66,7 +65,6 @@ export function Navbar() {
             <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
           </button>
 
-          {user && <LevelChip />}
           <NotificationBell />
           <ThemeSwitcher />
           {user ? (
@@ -85,8 +83,6 @@ export function Navbar() {
 function MobileNav() {
   const user = useCurrentUser()
   const setAuthOpen = useUIStore((s) => s.setAuthOpen)
-  const prog = levelProgress(user?.exp ?? 0)
-
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -99,6 +95,7 @@ function MobileNav() {
           <SheetTitle className="text-left">
             <Logo />
           </SheetTitle>
+          <SheetDescription className="sr-only">站点导航与账号入口</SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-4 overflow-y-auto p-4">
           {user ? (
@@ -106,10 +103,6 @@ function MobileNav() {
               <UserAvatar user={user} size="md" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{user.name}</p>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <LevelBadge level={prog.level.level} size="xs" />
-                  <span className="text-[11px] text-muted-foreground">{prog.level.title}</span>
-                </div>
               </div>
             </Link>
           ) : (
@@ -130,9 +123,6 @@ function MobileNav() {
             ))}
             <NavLink to="/shelf" className="rounded-md px-3 py-2 text-sm hover:bg-muted/60">
               我的书架
-            </NavLink>
-            <NavLink to="/level" className="rounded-md px-3 py-2 text-sm hover:bg-muted/60">
-              等级中心
             </NavLink>
             <NavLink to="/promote" className="rounded-md px-3 py-2 text-sm hover:bg-muted/60">
               站内推广

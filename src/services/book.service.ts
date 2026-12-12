@@ -9,16 +9,15 @@ import { SEED_BOOKS } from '@/data/books'
 import { FLAGSHIP_CHAPTERS } from '@/data/chapters'
 import { generateChapter } from '@/data/generator'
 import { useContentSnapshot } from '@/lib/content-context'
-import { countWords, todayKey, uid } from '@/lib/utils'
+import { countWords, uid } from '@/lib/utils'
 import type { Book, CategoryId, Chapter, HistoryItem, PromoKind, PromoRequest, ShelfItem } from '@/types'
-import { levelOf, rewardDaily, useLevelService } from './level.service'
 import { useUserService } from './user.service'
 
 /**
  * 书籍服务
  * ─ 书库 = 内置演示书（SEED_BOOKS）+ 用户在创作中心创建的书
  * ─ 章节 = 手写章节（FLAGSHIP_CHAPTERS）+ 演示生成器 + 用户发布的章节
- * ─ 书架 / 历史 / 推荐票 / 赞赏 / 草稿 / 推广位申请 都在这里
+ * ─ 书架 / 历史 / 草稿 / 推广位申请 都在这里
  */
 
 export interface ChapterMeta {
@@ -41,8 +40,8 @@ export interface CreateBookInput {
   category: CategoryId
   tags: string[]
   synopsis: string
-  /** 封面色相 0-360 */
-  hue: number
+  /** 后端字段，前端不再使用（封面统一用图片） */
+  hue?: number
   tagline?: string
   coverUrl?: string
 }
@@ -103,31 +102,23 @@ interface BookState {
   createdChapters: Chapter[]
   shelf: ShelfItem[]
   history: HistoryItem[]
-  /** 今日已投推荐票：bookId -> 票数 */
-  votes: Record<string, number>
-  votesDay: string
-  voteDelta: Record<string, number>
-  likeDelta: Record<string, number>
   followerDelta: Record<string, number>
-  likedBooks: string[]
-  /** 催更：bookId -> 今日次数 */
-  urges: Record<string, number>
-  urgesDay: string
   drafts: Record<string, Draft>
   promoRequests: PromoRequest[]
+  /** 本地覆盖：前端改过的书目字段（如封面），后端返回的快照不会立刻变 */
+  bookPatches: Record<string, Partial<Book>>
 
   toggleShelf: (bookId: string) => boolean
   togglePin: (bookId: string) => void
   recordHistory: (bookId: string, chapterIndex: number, chapterTitle: string) => void
   clearHistory: () => void
-  vote: (bookId: string) => { ok: boolean; remain: number }
-  toggleLike: (bookId: string) => boolean
-  urge: (bookId: string) => boolean
   createBook: (input: CreateBookInput) => Book
   publishChapter: (input: PublishChapterInput) => Chapter
   saveDraft: (bookId: string, draft: Draft) => void
   clearDraft: (bookId: string) => void
   submitPromo: (input: SubmitPromoInput) => PromoRequest
+  patchBook: (bookId: string, patch: Partial<Book>) => void
+  upsertCreated: (book: Book) => void
   reset: () => void
 }
 
@@ -148,16 +139,10 @@ export const useBookService = create<BookState>()(
         { bookId: 'b2', chapterIndex: 2, chapterTitle: '第三章 灯塔', at: new Date(Date.now() - 7 * 3600_000).toISOString() },
         { bookId: 'b3', chapterIndex: 0, chapterTitle: '第一章 邮差与雾', at: new Date(Date.now() - 26 * 3600_000).toISOString() },
       ],
-      votes: {},
-      votesDay: todayKey(),
-      voteDelta: {},
-      likeDelta: {},
       followerDelta: {},
-      likedBooks: ['b1'],
-      urges: {},
-      urgesDay: todayKey(),
       drafts: {},
       promoRequests: [],
+      bookPatches: {},
 
       toggleShelf: (bookId) => {
         const s = get()
@@ -175,7 +160,6 @@ export const useBookService = create<BookState>()(
           followerDelta: delta,
         })
         toast.success('已加入书架')
-        useLevelService.getState().completeGrowth('shelf')
         return true
       },
 
@@ -193,56 +177,6 @@ export const useBookService = create<BookState>()(
         })),
 
       clearHistory: () => set({ history: [] }),
-
-      vote: (bookId) => {
-        const s = get()
-        const today = todayKey()
-        const votes = s.votesDay === today ? s.votes : {}
-        const used = votes[bookId] ?? 0
-        const level = levelOf(useLevelService.getState().exp).level
-        const quota = 2 + (level >= 1 ? 1 : 0) + (level >= 3 ? 1 : 0)
-        if (used >= quota) {
-          toast.error('今日推荐票已用完', { description: '明天再来，或者升到更高等级获得更多票数' })
-          return { ok: false, remain: 0 }
-        }
-        set({
-          votes: { ...votes, [bookId]: used + 1 },
-          votesDay: today,
-          voteDelta: { ...s.voteDelta, [bookId]: (s.voteDelta[bookId] ?? 0) + 1 },
-        })
-        const got = rewardDaily('vote', '投推荐票')
-        toast.success(`推荐票 +1${got ? `，经验 +${got}` : ''}`)
-        return { ok: true, remain: quota - used - 1 }
-      },
-
-      toggleLike: (bookId) => {
-        const s = get()
-        const liked = s.likedBooks.includes(bookId)
-        const delta = { ...s.likeDelta }
-        if (liked) {
-          delta[bookId] = (delta[bookId] ?? 0) - 1
-          set({ likedBooks: s.likedBooks.filter((b) => b !== bookId), likeDelta: delta })
-          return false
-        }
-        delta[bookId] = (delta[bookId] ?? 0) + 1
-        set({ likedBooks: [...s.likedBooks, bookId], likeDelta: delta })
-        rewardDaily('like', '赞赏作品')
-        return true
-      },
-
-      urge: (bookId) => {
-        const s = get()
-        const today = todayKey()
-        const urges = s.urgesDay === today ? s.urges : {}
-        const used = urges[bookId] ?? 0
-        if (used >= 3) {
-          toast('今天已经催过三次了', { description: '让作者安静写一会儿' })
-          return false
-        }
-        set({ urges: { ...urges, [bookId]: used + 1 }, urgesDay: today })
-        toast.success('催更成功', { description: '作者会收到提醒（演示）' })
-        return true
-      },
 
       createBook: (input) => {
         const userId = useUserService.getState().currentUserId ?? 'u_me'
@@ -265,7 +199,7 @@ export const useBookService = create<BookState>()(
           likes: 0,
           followers: 0,
           synopsis: input.synopsis.trim(),
-          hue: input.hue,
+          hue: input.hue ?? 0,
           updatedAt: now,
           createdAt: now,
           featured: 'new',
@@ -275,7 +209,6 @@ export const useBookService = create<BookState>()(
           coverUrl: input.coverUrl?.trim() || undefined,
         }
         set((s) => ({ createdBooks: [book, ...s.createdBooks] }))
-        useLevelService.getState().completeGrowth('author')
         toast.success('作品创建成功', { description: '现在可以发布第一章了' })
         return book
       },
@@ -302,7 +235,6 @@ export const useBookService = create<BookState>()(
           delete drafts[bookId]
           return { createdChapters: [...state.createdChapters, chapter], drafts }
         })
-        useLevelService.getState().completeGrowth('publish')
         toast.success('章节已发布', { description: `${chapter.title} · ${chapter.wordCount} 字` })
         return chapter
       },
@@ -327,17 +259,20 @@ export const useBookService = create<BookState>()(
         return req
       },
 
+      patchBook: (bookId, patch) =>
+        set((s) => ({ bookPatches: { ...s.bookPatches, [bookId]: { ...s.bookPatches[bookId], ...patch } } })),
+
+      upsertCreated: (book) =>
+        set((s) => ({ createdBooks: [book, ...s.createdBooks.filter((b) => b.id !== book.id)] })),
+
       reset: () =>
         set({
           createdBooks: [],
           createdChapters: [],
-          votes: {},
-          voteDelta: {},
-          likeDelta: {},
           followerDelta: {},
-          likedBooks: [],
           drafts: {},
           promoRequests: [],
+          bookPatches: {},
         }),
     }),
     { name: 'zhiyuan-books', storage: persistStorage, skipHydration: true },
@@ -350,32 +285,32 @@ export function useBooks(): Book[] {
   const snap = useContentSnapshot()
   const createdBooks = useBookService((s) => s.createdBooks)
   const createdChapters = useBookService((s) => s.createdChapters)
+  const patches = useBookService((s) => s.bookPatches)
   return useMemo(() => {
-    if (snap?.books?.length) return snap.books
-    return [...createdBooks.map((b) => mergeBook(b, createdChapters)), ...SEED_BOOKS.map((b) => mergeBook(b, createdChapters))]
-  }, [snap?.books, createdBooks, createdChapters])
+    const created = createdBooks.map((b) => mergeBook(b, createdChapters))
+    const base = snap?.books?.length ? snap.books : SEED_BOOKS.map((b) => mergeBook(b, createdChapters))
+    const createdIds = new Set(created.map((b) => b.id))
+    const list = [...created, ...base.filter((b) => !createdIds.has(b.id))]
+    return list.map((b) => (patches[b.id] ? { ...b, ...patches[b.id] } : b))
+  }, [snap?.books, createdBooks, createdChapters, patches])
 }
 
 export function useBook(id: string | undefined): Book | undefined {
   const snap = useContentSnapshot()
   const createdBooks = useBookService((s) => s.createdBooks)
   const createdChapters = useBookService((s) => s.createdChapters)
-  const voteDelta = useBookService((s) => s.voteDelta)
-  const likeDelta = useBookService((s) => s.likeDelta)
   const followerDelta = useBookService((s) => s.followerDelta)
+  const patches = useBookService((s) => s.bookPatches)
   return useMemo(() => {
     if (!id) return undefined
-    if (snap?.bookById?.[id]) return snap.bookById[id]
+    const patch = patches[id]
+    const fromSnap = snap?.bookById?.[id]
+    if (fromSnap) return { ...fromSnap, followers: fromSnap.followers + (followerDelta[id] ?? 0), ...patch }
     const base = findBase(id, createdBooks)
     if (!base) return undefined
     const merged = mergeBook(base, createdChapters)
-    return {
-      ...merged,
-      votes: merged.votes + (voteDelta[id ?? ''] ?? 0),
-      likes: merged.likes + (likeDelta[id ?? ''] ?? 0),
-      followers: merged.followers + (followerDelta[id ?? ''] ?? 0),
-    }
-  }, [id, snap?.bookById, createdBooks, createdChapters, voteDelta, likeDelta, followerDelta])
+    return { ...merged, followers: merged.followers + (followerDelta[id] ?? 0), ...patch }
+  }, [id, snap?.bookById, createdBooks, createdChapters, followerDelta, patches])
 }
 
 /** 章节列表（目录） */
@@ -424,17 +359,6 @@ export function useChapter(bookId: string | undefined, chapterId: string | undef
   }, [bookId, chapterId, snap?.chapterById, createdChapters, createdBooks])
 }
 
-/** 今日推荐票额度 */
-export function useVoteQuota(): { quota: number; used: number; remain: number } {
-  const votes = useBookService((s) => s.votes)
-  const votesDay = useBookService((s) => s.votesDay)
-  const exp = useLevelService((s) => s.exp)
-  const level = levelOf(exp).level
-  const quota = 2 + (level >= 1 ? 1 : 0) + (level >= 3 ? 1 : 0)
-  const used = votesDay === todayKey() ? Object.values(votes).reduce((a, b) => a + b, 0) : 0
-  return { quota, used, remain: Math.max(0, quota - used) }
-}
-
 /* ───────────────────────── 纯函数查询 ───────────────────────── */
 
 export function searchBooks(books: Book[], q: string): Book[] {
@@ -450,7 +374,7 @@ export function searchBooks(books: Book[], q: string): Book[] {
   )
 }
 
-export type RankType = 'hot' | 'rise' | 'new' | 'done' | 'votes'
+export type RankType = 'hot' | 'rise' | 'new' | 'done'
 
 export function rankBooks(books: Book[], type: RankType, category?: CategoryId | '全部'): Book[] {
   let list = category && category !== '全部' ? books.filter((b) => b.category === category) : [...books]
@@ -467,9 +391,6 @@ export function rankBooks(books: Book[], type: RankType, category?: CategoryId |
     case 'done':
       list = list.filter((b) => b.status === 'done')
       list.sort((a, b) => b.rating - a.rating)
-      break
-    case 'votes':
-      list.sort((a, b) => b.votes - a.votes)
       break
   }
   return list

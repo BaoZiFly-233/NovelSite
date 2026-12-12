@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Button } from '@/components/ui/button'
 

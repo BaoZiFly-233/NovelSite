@@ -1,20 +1,19 @@
-import { Flame, Sparkles, Star, Ticket, TrendingUp, Trophy } from 'lucide-react'
+import { Flame, Sparkles, Star, TrendingUp, Trophy } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
+import { EmptyState } from '@/components/common/EmptyState'
 import { BookCover } from '@/components/common/BookCover'
-import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CATEGORIES } from '@/config/site'
 import { cn, formatCount, formatWords } from '@/lib/utils'
-import { type RankType, rankBooks, useBookService, useBooks } from '@/services/book.service'
+import { type RankType, rankBooks, useBooks } from '@/services/book.service'
 import type { CategoryId } from '@/types'
 
 const TYPES: { id: RankType; label: string; desc: string; icon: typeof Flame }[] = [
   { id: 'hot', label: '人气榜', desc: '按综合热度排序', icon: Flame },
   { id: 'rise', label: '飙升榜', desc: '本周名次上升最快', icon: TrendingUp },
   { id: 'new', label: '新书榜', desc: '最新上架的作品', icon: Sparkles },
-  { id: 'votes', label: '推荐票榜', desc: '书友投出的推荐票', icon: Ticket },
   { id: 'done', label: '完本榜', desc: '已完结的高分作品', icon: Trophy },
 ]
 
@@ -92,7 +91,6 @@ export default function RankingPage() {
                   {b.rating ? b.rating.toFixed(1) : '新'}
                 </span>
                 <span>{formatWords(b.wordCount)}</span>
-                <span>{formatCount(b.votes)} 票</span>
               </div>
             </div>
           </Link>
@@ -118,17 +116,13 @@ export default function RankingPage() {
             </div>
             <div className="hidden shrink-0 text-right text-xs text-muted-foreground sm:block">
               <p className="font-medium text-foreground tabular-nums">
-                {type === 'votes' ? `${formatCount(b.votes)} 票` : type === 'rise' ? `↑${Math.max(0, b.trend)}` : type === 'done' ? b.rating.toFixed(1) : `${b.hot} 热度`}
+                {type === 'rise' ? `↑${Math.max(0, b.trend)}` : type === 'done' ? b.rating.toFixed(1) : `${formatCount(b.views)} 阅读`}
               </p>
-              <p>{formatCount(b.views)} 阅读</p>
+              <p>{b.wordCount.toFixed(1)} 万字</p>
             </div>
-            <Button variant="outline" size="xs" className="shrink-0" onClick={() => useBookService.getState().vote(b.id)}>
-              <Ticket className="size-3" />
-              投一票
-            </Button>
           </div>
         ))}
-        {list.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground">这个分类下暂时没有作品</p>}
+        {list.length === 0 && <EmptyState icon="book" title="这个分类下暂时没有作品" />}
       </section>
     </div>
   )

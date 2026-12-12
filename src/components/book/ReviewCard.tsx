@@ -1,7 +1,7 @@
 import { MessageCircle, Star, ThumbsUp, Trash2 } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
 import { LevelBadge } from '@/components/common/LevelBadge'
@@ -51,7 +51,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
             <Link to={`/u/${review.authorId}`} className="truncate text-sm font-medium hover:text-primary">
               {author?.name ?? '书友'}
             </Link>
-            <LevelBadge level={levelOf(author?.exp ?? 0).level} size="xs" />
+            <LevelBadge level={levelOf(author?.exp ?? 0)} size="xs" />
           </div>
           <div className="mt-0.5 flex items-center gap-2">
             <Stars value={review.rating} />
@@ -85,7 +85,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
           {review.likes || '赞'}
         </Button>
         {isMine && (
-          <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => deleteReview(review.id)}>
+          <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => deleteReview(review.id)} aria-label="删除书评">
             <Trash2 className="size-4" />
           </Button>
         )}

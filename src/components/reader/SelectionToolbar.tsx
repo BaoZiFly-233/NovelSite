@@ -87,7 +87,7 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
           <div
             style={{ left: sel.x, top: sel.y }}
             onMouseDown={(e) => e.preventDefault()}
-            className="fixed z-50 flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg animate-in fade-in zoom-in-95"
+            className="fixed z-50 flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg animate-in fade-in zoom-in-95 motion-reduce:animate-none"
           >
             <Button
               variant="ghost"

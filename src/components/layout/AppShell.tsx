@@ -2,13 +2,13 @@ import { Suspense, useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 
 import { Skeleton } from '@/components/ui/skeleton'
+import { reducedMotionQuery, usePageMotion } from '@/lib/route-motion'
 import { useNotificationService } from '@/services/notification.service'
 import { applyTheme, useUIStore } from '@/services/ui.service'
 import { AnnouncementBar } from './AnnouncementBar'
 import { AuthDialog } from './AuthDialog'
 import { Footer } from './Footer'
 import { MobileTabBar, Navbar } from './Navbar'
-import { PageTransition } from './PageTransition'
 import { SearchCommand } from './SearchCommand'
 
 /** 演示：模拟站内实时互动通知 */
@@ -42,6 +42,7 @@ export function PageFallback() {
 
 export function AppShell() {
   const location = useLocation()
+  const pageRef = usePageMotion(location.pathname)
   const theme = useUIStore((s) => s.theme)
   const colorTheme = useUIStore((s) => s.colorTheme)
   const hydrated = useUIStore((s) => s.hydrated)
@@ -64,13 +65,22 @@ export function AppShell() {
   // 路由切换回顶部；有锚点时滚到锚点
   useEffect(() => {
     if (location.hash) {
-      const el = document.querySelector(location.hash)
+      let id = location.hash.slice(1)
+      try {
+        id = decodeURIComponent(id)
+      } catch {
+        // A malformed percent escape can still be a literal element ID.
+      }
+      const el = document.getElementById(id)
       if (el) {
-        window.setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
-        return
+        const timer = window.setTimeout(() => el.scrollIntoView({
+          behavior: window.matchMedia(reducedMotionQuery).matches ? 'auto' : 'smooth',
+          block: 'start',
+        }), 60)
+        return () => window.clearTimeout(timer)
       }
     }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+    window.scrollTo(0, 0)
   }, [location.pathname, location.hash])
 
   if (isReader) {
@@ -85,9 +95,9 @@ export function AppShell() {
     <div className="flex min-h-svh flex-col overflow-x-clip">
       <AnnouncementBar />
       <Navbar />
-      <main className="flex-1 pb-16 md:pb-0">
+      <main ref={pageRef} className="flex-1 pb-16 md:pb-0">
         <Suspense fallback={<PageFallback />}>
-          <PageTransition />
+          <Outlet />
         </Suspense>
       </main>
       <Footer />

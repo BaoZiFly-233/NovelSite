@@ -1,7 +1,8 @@
-import { BarChart3, BookPlus, Eye, FileText, Heart, Megaphone, PenLine, Save, Send, Ticket } from 'lucide-react'
+import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine, Save, Send } from 'lucide-react'
+import { EmptyState } from '@/components/common/EmptyState'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
 import { ImageUpload } from '@/components/common/ImageUpload'
@@ -14,13 +15,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { CATEGORIES } from '@/config/site'
-import { cn, countWords, formatCount, hashString } from '@/lib/utils'
+import { countWords, formatCount, hashString } from '@/lib/utils'
 import { useBook, useBookService, useBooks } from '@/services/book.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
+import { apiCreateBook } from '@/lib/api'
+import { toast } from 'sonner'
 import type { CategoryId } from '@/types'
-
-const HUE_SWATCHES = [6, 28, 40, 148, 178, 218, 262, 322, 344]
 
 export default function CreatorPage() {
   const me = useCurrentUser()
@@ -82,14 +83,17 @@ export default function CreatorPage() {
         {/* 作品 */}
         <TabsContent value="works" className="mt-4">
           {myBooks.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border py-16 text-center">
-              <p className="text-lg">还没有作品</p>
-              <p className="mt-1 text-sm text-muted-foreground">创建第一本书，发布第一章，获得 150 点经验</p>
-              <Button className="mt-4" onClick={() => setCreateOpen(true)}>
-                <BookPlus className="size-4" />
-                创建新作品
-              </Button>
-            </div>
+            <EmptyState
+              icon="book"
+              title="还没有作品"
+              description="创建第一本书，发布第一章，作品会出现在展览与你的主页"
+              action={
+                <Button onClick={() => setCreateOpen(true)}>
+                  <BookPlus className="size-4" />
+                  创建新作品
+                </Button>
+              }
+            />
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {myBooks.map((b) => (
@@ -106,7 +110,6 @@ export default function CreatorPage() {
                     <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
                       <span>{b.chapters} 章</span>
                       <span>{formatCount(b.views)} 阅读</span>
-                      <span>{formatCount(b.votes)} 票</span>
                       <span>更新于 <TimeAgo date={b.updatedAt} /></span>
                     </div>
                     <div className="mt-3 flex gap-2">
@@ -134,7 +137,7 @@ export default function CreatorPage() {
         {/* 写作 */}
         <TabsContent value="write" className="mt-4">
           {myBooks.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">先创建一部作品，再来写章节</p>
+            <EmptyState icon="book" title="先创建一部作品，再来写章节" />
           ) : (
             <ChapterEditor key={activeBookId} bookId={activeBookId} onBookChange={setBookId} books={myBooks.map((b) => ({ id: b.id, title: b.title }))} draft={drafts[activeBookId]} />
           )}
@@ -258,7 +261,6 @@ function ChapterEditor({
           <h3 className="text-base font-bold">发布提示</h3>
           <ul className="mt-3 space-y-2 text-xs leading-relaxed text-muted-foreground">
             <li>· 每行会成为一个段落，阅读页支持点击段落发段评。</li>
-            <li>· 首次发布章节可获得 50 点经验。</li>
             <li>· 发布后可以在书页与阅读页立即看到。</li>
             <li>· 草稿只保存在本机浏览器里。</li>
           </ul>
@@ -285,8 +287,8 @@ function ChapterEditor({
 
 function StatsBoard({ books }: { books: ReturnType<typeof useBooks> }) {
   const totals = books.reduce(
-    (acc, b) => ({ views: acc.views + b.views, votes: acc.votes + b.votes, likes: acc.likes + b.likes, followers: acc.followers + b.followers }),
-    { views: 0, votes: 0, likes: 0, followers: 0 },
+    (acc, b) => ({ views: acc.views + b.views, chapters: acc.chapters + b.chapters, followers: acc.followers + b.followers }),
+    { views: 0, chapters: 0, followers: 0 },
   )
   const seed = books[0]?.id ?? 'empty'
   const days = Array.from({ length: 14 }, (_, i) => {
@@ -299,9 +301,9 @@ function StatsBoard({ books }: { books: ReturnType<typeof useBooks> }) {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Metric label="总阅读" value={formatCount(totals.views)} icon={<Eye className="size-4" />} />
-        <Metric label="推荐票" value={formatCount(totals.votes)} icon={<Ticket className="size-4" />} />
-        <Metric label="赞赏" value={formatCount(totals.likes)} icon={<Heart className="size-4" />} />
+        <Metric label="总章节" value={formatCount(totals.chapters)} icon={<FileText className="size-4" />} />
         <Metric label="收藏" value={formatCount(totals.followers)} icon={<BookPlus className="size-4" />} />
+        <Metric label="作品数" value={formatCount(books.length)} icon={<BarChart3 className="size-4" />} />
       </div>
 
       <div className="rounded-lg border border-border/70 bg-card p-5">
@@ -337,33 +339,42 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
 }
 
 function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (id: string) => void }) {
-  const me = useCurrentUser()
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<CategoryId>('玄幻')
   const [tags, setTags] = useState('')
   const [synopsis, setSynopsis] = useState('')
   const [tagline, setTagline] = useState('')
   const [coverUrl, setCoverUrl] = useState('')
-  const [hue, setHue] = useState(218)
+  const [busy, setBusy] = useState(false)
 
-  const submit = () => {
-    if (!title.trim()) return
-    const book = useBookService.getState().createBook({
+  const submit = async () => {
+    if (!title.trim() || busy) return
+    setBusy(true)
+    const input = {
       title,
       category,
       tags: tags.split(/[,，\s]+/).filter(Boolean).slice(0, 5),
       synopsis: synopsis || '作者还没有写简介。',
       tagline,
-      hue,
-      coverUrl,
-    })
-    setTitle('')
-    setTags('')
-    setSynopsis('')
-    setTagline('')
-    setCoverUrl('')
-    onOpenChange(false)
-    onCreated(book.id)
+      coverUrl: coverUrl || undefined,
+    }
+    try {
+      // 已登录后端时直接创建到服务器；否则回退到本机演示数据
+      let book = await apiCreateBook(input)
+      if (book) useBookService.getState().upsertCreated(book)
+      else book = useBookService.getState().createBook(input)
+      setTitle('')
+      setTags('')
+      setSynopsis('')
+      setTagline('')
+      setCoverUrl('')
+      onOpenChange(false)
+      onCreated(book.id)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '创建失败')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -371,13 +382,12 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[640px]">
         <DialogHeader>
           <DialogTitle className="">创建新作品</DialogTitle>
-          <DialogDescription>创建后可立即发布章节。上传封面，或留空由色相与标题排印自动生成</DialogDescription>
+          <DialogDescription>创建后可立即发布章节。封面请上传 2:3 的图片，建议 600×900</DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-5 sm:grid-cols-[160px_1fr]">
           <div className="mx-auto sm:mx-0">
-            <BookCover book={{ id: 'preview', title: title || '书名', author: me?.name ?? '', hue, coverUrl }} size="lg" className="w-[150px]" />
-            <ImageUpload value={coverUrl} onChange={setCoverUrl} label="封面（可选）" className="mt-3" />
+            <ImageUpload value={coverUrl} onChange={setCoverUrl} label="封面" hint="2:3，≤ 4MB" />
           </div>
           <div className="space-y-3">
             <div className="space-y-1.5">
@@ -416,24 +426,8 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
           </div>
         </div>
 
-        <div className="space-y-2">
-          <Label>封面色相</Label>
-          <div className="flex flex-wrap gap-2">
-            {HUE_SWATCHES.map((h) => (
-              <button
-                key={h}
-                type="button"
-                onClick={() => setHue(h)}
-                style={{ backgroundColor: `hsl(${h} 58% 78%)` }}
-                className={cn('size-7 rounded-md ring-offset-2 ring-offset-background transition-transform', hue === h && 'scale-110 ring-2 ring-primary')}
-                aria-label={`色相 ${h}`}
-              />
-            ))}
-          </div>
-        </div>
-
-        <Button onClick={submit} disabled={!title.trim()}>
-          创建作品
+        <Button onClick={() => void submit()} disabled={!title.trim() || busy}>
+          {busy ? '创建中…' : '创建作品'}
         </Button>
       </DialogContent>
     </Dialog>

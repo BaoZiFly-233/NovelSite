@@ -1,7 +1,7 @@
 import { MessageCircle, MoreHorizontal, Quote, Repeat2, Star, ThumbsUp, Trash2 } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
 import { LevelBadge } from '@/components/common/LevelBadge'
@@ -58,7 +58,7 @@ export function PostCard({ post }: { post: Post }) {
   const thread = useThread('post', post.id)
   const [open, setOpen] = useState(false)
 
-  const level = levelOf(author?.exp ?? 0).level
+  const level = levelOf(author?.exp)
   const isMine = me?.id === post.authorId
 
   return (
@@ -67,7 +67,7 @@ export function PostCard({ post }: { post: Post }) {
         <UserAvatar user={author} size="md" link />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Link to={`/u/${post.authorId}`} className={cn('text-sm font-medium hover:text-primary', level >= 6 && 'text-primary')}>
+            <Link to={`/u/${post.authorId}`} className="text-sm font-medium hover:text-primary">
               {author?.name ?? '书友'}
             </Link>
             <LevelBadge level={level} size="xs" />

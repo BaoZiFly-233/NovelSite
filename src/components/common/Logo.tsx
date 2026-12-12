@@ -1,5 +1,5 @@
 import { Sparkles } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { SITE } from '@/config/site'
 import { cn } from '@/lib/utils'

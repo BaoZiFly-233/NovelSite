@@ -62,7 +62,6 @@ export const CATEGORY_NAMES = CATEGORIES.map((c) => c.id)
 export const SORT_OPTIONS = [
   { id: 'hot', label: '人气' },
   { id: 'new', label: '最新' },
-  { id: 'votes', label: '推荐票' },
   { id: 'rating', label: '评分' },
   { id: 'words', label: '字数' },
 ] as const

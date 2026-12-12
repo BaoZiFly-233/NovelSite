@@ -13,6 +13,9 @@ interface Flying {
 
 const LANES = 5
 
+/** 飞行中的弹幕序号：保证 key 唯一（不能用时间戳，同一毫秒内会撞） */
+let flySeq = 0
+
 /** 弹幕层：固定在视口上方，pointer-events-none，不影响阅读与点击 */
 export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; enabled: boolean; opacity: number }) {
   const userDanmaku = useReaderService((s) => s.danmaku)
@@ -35,7 +38,7 @@ export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; 
       i += 1
       setItems((prev) => [
         ...prev.slice(-22),
-        { key: `${d.id}-${Date.now()}-${i}`, text: d.text, lane: Math.floor(Math.random() * LANES), duration: 9 + Math.random() * 5 },
+        { key: `${d.id}-${++flySeq}`, text: d.text, lane: Math.floor(Math.random() * LANES), duration: 9 + Math.random() * 5 },
       ])
     }
     push()

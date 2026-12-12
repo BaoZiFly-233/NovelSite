@@ -1,7 +1,9 @@
 import { Bookmark, Flame, Hash, ListPlus, MessageSquare, Plus, ThumbsUp, X } from 'lucide-react'
+import { EmptyState } from '@/components/common/EmptyState'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
+import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -108,7 +110,7 @@ export default function CommunityPage() {
               {feed.map((p) => (
                 <PostCard key={p.id} post={p} />
               ))}
-              {feed.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground">这个话题还没有动态，来发第一条吧</p>}
+              {feed.length === 0 && <EmptyState icon="post" title="这个话题还没有动态，来发第一条吧" />}
             </div>
           )}
 

@@ -12,9 +12,12 @@ import {
   Sun,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { RouteLink as Link } from '@/lib/RouteLink'
+import { useParams, useSearchParams } from 'react-router-dom'
+import { useRouteNavigate } from '@/lib/route-motion'
 import { toast } from 'sonner'
 
+import { EmptyState } from '@/components/common/EmptyState'
 import { ParaCommentPanel } from '@/components/reader/ParaCommentPanel'
 import { ChapterComments } from '@/components/reader/ChapterComments'
 import { DanmakuLayer } from '@/components/reader/DanmakuLayer'
@@ -25,7 +28,7 @@ import { UserAvatar } from '@/components/common/UserAvatar'
 import { PostComposer } from '@/components/social/PostComposer'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer'
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
@@ -34,7 +37,6 @@ import { useTts } from '@/hooks/use-tts'
 import { findFont } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
 import { useBook, useBookService, useChapter, useChapters } from '@/services/book.service'
-import { rewardDaily } from '@/services/level.service'
 import { useReaderService } from '@/services/reader.service'
 import { type ParaStat, useParaStats, useSocialService } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
@@ -66,7 +68,7 @@ function renderMarks(text: string, notes: Note[]) {
 export default function ReaderPage() {
   const { bookId, chapterId } = useParams()
   const [searchParams] = useSearchParams()
-  const navigate = useNavigate()
+  const navigate = useRouteNavigate()
   const book = useBook(bookId)
   const chapters = useChapters(bookId)
   const chapter = useChapter(bookId, chapterId)
@@ -90,7 +92,6 @@ export default function ReaderPage() {
   const [dmText, setDmText] = useState('')
   const contentRef = useRef<HTMLElement>(null)
   const lastY = useRef(0)
-  const rewarded = useRef<string | null>(null)
 
   const index = chapters.findIndex((c) => c.id === chapterId)
   const prev = index > 0 ? chapters[index - 1] : undefined
@@ -107,16 +108,12 @@ export default function ReaderPage() {
 
   const goChapter = (id: string) => navigate(`/read/${bookId}/${id}`)
 
-  // 进入章节：生成演示评论、记录历史、发放阅读经验、定位段落
+  // 进入章节：生成演示评论、记录历史、定位段落
   useEffect(() => {
     if (!book || !chapter) return
     ensureChapterSeeds(chapter, book.authorId)
     useBookService.getState().recordHistory(book.id, chapter.index, chapter.title)
     useReaderService.getState().setProgress(book.id, chapter.index, 0)
-    if (rewarded.current !== chapter.id) {
-      rewarded.current = chapter.id
-      rewardDaily('read', '阅读章节')
-    }
     const p = searchParams.get('p')
     if (p) {
       const i = Number(p)
@@ -242,8 +239,7 @@ export default function ReaderPage() {
       text,
       thought,
     })
-    const got = rewardDaily('note', '写划线笔记')
-    toast.success(`已${thought ? '保存笔记' : '划线'}${got ? `，经验 +${got}` : ''}`)
+    toast.success(`已${thought ? '保存笔记' : '划线'}`)
   }
 
   return (
@@ -383,7 +379,7 @@ export default function ReaderPage() {
           </header>
 
           <div>
-            {chapter.paragraphs.length === 0 && <p className="py-20 text-center text-sm text-muted-foreground">这一章还没有内容</p>}
+            {chapter.paragraphs.length === 0 && <EmptyState icon="file" title="这一章还没有内容" />}
             {chapter.paragraphs.map((text, i) => (
               <Paragraph
                 key={i}
@@ -452,6 +448,7 @@ export default function ReaderPage() {
       >
         <DrawerContent className="h-[74vh]">
           <DrawerTitle className="sr-only">段评</DrawerTitle>
+          <DrawerDescription className="sr-only">查看和参与当前段落的讨论</DrawerDescription>
           {activePara !== null && (
             <ParaCommentPanel
               book={book}

@@ -138,3 +138,13 @@ export function cnNum(n: number): string {
   }
   return String(n)
 }
+
+/**
+ * 本地数据与后端快照按 id 合并：本地优先（保留点赞、回复等本地操作），
+ * 后端有而本地没有的条目补在后面。后端快照存在时，本地新发的内容也能立刻看到。
+ */
+export function mergeById<T extends { id: string }>(local: T[], remote: T[] | undefined | null): T[] {
+  if (!remote?.length) return local
+  const seen = new Set(local.map((x) => x.id))
+  return [...local, ...remote.filter((x) => !seen.has(x.id))]
+}
