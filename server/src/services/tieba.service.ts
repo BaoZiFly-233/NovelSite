@@ -1,0 +1,131 @@
+import { all, get, run, transaction } from '../db/client.ts'
+import { audit } from '../lib/audit.ts'
+import { HttpError } from '../lib/http.ts'
+import { nowIso, uid } from '../lib/utils.ts'
+import type { AuthUser } from '../types.ts'
+import { pushNotification } from './notification.service.ts'
+import { tiebaFieldError } from '../../../src/lib/content-rules.ts'
+
+interface Application {
+  id: string
+  status: 'pending' | 'approved' | 'rejected'
+  nickname: string
+  followedBars: string
+  profileUrl: string | null
+  note: string
+  createdAt: string
+}
+
+function profileUrl(input: unknown) {
+  if (input == null || (typeof input === 'string' && !input.trim())) return null
+  const link = typeof input === 'string' && input.length <= 2048 ? URL.parse(input.trim()) : null
+  if (!link || link.origin !== 'https://tieba.baidu.com' || link.username || link.password) {
+    throw new HttpError(400, '请使用 https://tieba.baidu.com 的完整链接', 'INVALID_TIEBA_URL')
+  }
+  const key = link.searchParams.has('id') ? 'id' : 'un'
+  const value = link.searchParams.get(key)?.trim()
+  if (link.pathname !== '/home/main' || !value || value.length > 128) {
+    throw new HttpError(400, '请填写贴吧个人主页链接，或留空', 'INVALID_PROFILE')
+  }
+  return `https://tieba.baidu.com/home/main?${key}=${encodeURIComponent(value)}`
+}
+
+function field(input: unknown, label: string, limit: number) {
+  const value = typeof input === 'string' ? input.trim() : ''
+  const message = tiebaFieldError(value, label, limit)
+  if (message) throw new HttpError(400, message, 'INVALID_TIEBA_FIELD')
+  return value
+}
+
+const defaults = { badge: true, nickname: true, followedBars: true, profileUrl: true }
+type Visibility = typeof defaults
+
+function saveVisibility(id: string, input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+    Object.keys(input).length !== Object.keys(defaults).length ||
+    Object.keys(defaults).some(key => typeof Reflect.get(input, key) !== 'boolean')) {
+    throw new HttpError(400, '请确认各项公开设置', 'INVALID_VISIBILITY')
+  }
+  const flags = input as Visibility
+  run(`INSERT INTO tieba_visibility(review_id, badge, nickname, followed_bars, profile_url) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(review_id) DO UPDATE SET badge = excluded.badge, nickname = excluded.nickname,
+      followed_bars = excluded.followed_bars, profile_url = excluded.profile_url`,
+    id, Number(flags.badge), Number(flags.nickname), Number(flags.followedBars), Number(flags.profileUrl))
+}
+
+export function myTieba(userId: string) {
+  const item = get<Application>(`SELECT id, status, nickname, followed_bars AS followedBars, profile_url AS profileUrl, note, created_at AS createdAt
+    FROM tieba_reviews WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, userId) ?? null
+  if (!item) return null
+  const flags = get<Record<string, number>>('SELECT * FROM tieba_visibility WHERE review_id = ?', item.id)
+  return { ...item, visibility: {
+    badge: flags?.badge === 1, nickname: flags?.nickname === 1,
+    followedBars: flags?.followed_bars === 1, profileUrl: flags?.profile_url === 1,
+  } }
+}
+
+export function updateVisibility(userId: string, input: Record<string, unknown>) {
+  return transaction(() => {
+    const item = myTieba(userId)
+    if (!item || item.id !== input.id || item.status === 'rejected') {
+      throw new HttpError(409, '资料已变更，请刷新后重试', 'APPLICATION_CHANGED')
+    }
+    saveVisibility(item.id, input.visibility)
+    return myTieba(userId)!
+  })
+}
+
+export function publicTieba(userId: string) {
+  const row = get<{ badge: number; nickname: string | null; followedBars: string | null; profileUrl: string | null }>(`
+    SELECT v.badge, CASE WHEN v.nickname = 1 THEN r.nickname END AS nickname,
+      CASE WHEN v.followed_bars = 1 THEN r.followed_bars END AS followedBars,
+      CASE WHEN v.profile_url = 1 THEN r.profile_url END AS profileUrl
+    FROM tieba_reviews r JOIN tieba_visibility v ON v.review_id = r.id
+    WHERE r.user_id = ? AND r.status = 'approved'`, userId)
+  if (!row || !(row.badge || row.nickname || row.followedBars || row.profileUrl)) return undefined
+  return { badge: row.badge === 1 || undefined, nickname: row.nickname ?? undefined,
+    followedBars: row.followedBars ?? undefined, profileUrl: row.profileUrl ?? undefined }
+}
+
+export function submitTieba(userId: string, input: Record<string, unknown>) {
+  const nickname = field(input.nickname, '贴吧昵称', 64)
+  const bars = field(input.followedBars, '关注的贴吧', 200)
+  const profile = profileUrl(input.profileUrl)
+  return transaction(() => {
+    const previous = myTieba(userId)
+    if (previous && previous.status !== 'rejected') throw new HttpError(409, '已提交资料，请刷新查看审核状态', 'ALREADY_SUBMITTED')
+    const id = uid('tb')
+    run(`INSERT INTO tieba_reviews(id, user_id, nickname, followed_bars, profile_url, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
+      id, userId, nickname, bars, profile, nowIso())
+    saveVisibility(id, input.visibility === undefined ? previous?.visibility ?? defaults : input.visibility)
+    return myTieba(userId)!
+  })
+}
+
+export function pendingTieba() {
+  return all(`SELECT a.id, a.nickname, a.followed_bars AS followedBars, a.profile_url AS profileUrl, a.created_at AS createdAt, u.name, u.handle
+    FROM tieba_reviews a JOIN users u ON u.id = a.user_id WHERE a.status = 'pending' ORDER BY a.created_at, a.rowid LIMIT 50`)
+}
+
+export function reviewTieba(actor: AuthUser, id: string, input: Record<string, unknown>, ip: string) {
+  const { action } = input
+  const note = typeof input.note === 'string' ? input.note.trim() : ''
+  if (action !== 'approve' && action !== 'reject') throw new HttpError(400, '请选择审核结果', 'INVALID_ACTION')
+  const approved = action === 'approve'
+  if ((!approved && !note) || note.length > 500) throw new HttpError(400, '退回须写明原因，最多 500 字', 'INVALID_NOTE')
+  return transaction(() => {
+    const row = get<{ userId: string; status: string; active: number }>(
+      `SELECT a.user_id AS userId, a.status, u.status = 'active' AS active
+       FROM tieba_reviews a JOIN users u ON u.id = a.user_id WHERE a.id = ?`, id)
+    if (!row) throw new HttpError(404, '未找到申请', 'APPLICATION_NOT_FOUND')
+    if (row.userId === actor.id) throw new HttpError(403, '不能审核本人的申请', 'FORBIDDEN')
+    if (row.status !== 'pending') throw new HttpError(409, '申请不在待审队列', 'ALREADY_REVIEWED')
+    if (approved && !row.active) throw new HttpError(409, '申请人账号不可用', 'ACCOUNT_CHANGED')
+    const status = approved ? 'approved' : 'rejected'
+    run('UPDATE tieba_reviews SET status = ?, reviewed_by = ?, reviewed_at = ?, note = ? WHERE id = ?', status, actor.id, nowIso(), note, id)
+    audit({ actorId: actor.id, action: 'admin.tieba.' + action, targetType: 'tieba_application', targetId: id, ip })
+    pushNotification({ userId: row.userId, type: 'system', link: '/settings', title: '资料审核结果已更新',
+      content: '请前往设置查看审核结果。' })
+    return { id, status }
+  })
+}

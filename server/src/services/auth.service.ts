@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto'
 
 import { config } from '../config.ts'
-import { all, get, run } from '../db/client.ts'
-import { createSession, hashPassword, verifyPassword, findUserById, publicUser } from '../lib/auth.ts'
+import { all, get, run, transaction } from '../db/client.ts'
+import { createSession, hashNewPassword, matchesPassword, findUserById, isDisabledDemo, publicUser } from '../lib/auth.ts'
+import { checkedName, checkedPassword, checkHandle, findUserByLogin, identifierTaken } from '../lib/account.ts'
+import { audit } from '../lib/audit.ts'
+import { checkedEmail, consumeEmailCode, verifyEmail } from './email.service.ts'
 import { HttpError } from '../lib/http.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser, DbUserRow } from '../types.ts'
@@ -18,91 +21,9 @@ function randomHandle(name: string): string {
   return `${base || 'reader'}_${suffix}`
 }
 
-function uniqueHandle(preferred: string | undefined, name: string): string {
-  let handle = (preferred ?? '').trim() || randomHandle(name)
-  handle = handle.replace(/^@/, '').replace(/[^\w-]/g, '_').slice(0, 24)
-  if (handle.length < 2) handle = randomHandle(name)
-  let candidate = handle
-  let i = 1
-  while (get('SELECT 1 FROM users WHERE handle = ?', candidate)) {
-    candidate = `${handle.slice(0, 20)}_${i++}`
-    if (i > 50) candidate = randomHandle(name)
-  }
-  return candidate
-}
+type Meta = { ip?: string; userAgent?: string }
 
-export interface RegisterInput {
-  name: string
-  password: string
-  handle?: string
-  email?: string
-  bio?: string
-  hue?: number
-}
-
-export function register(input: RegisterInput, meta: { ip?: string; userAgent?: string } = {}) {
-  const name = String(input.name ?? '').trim()
-  const password = String(input.password ?? '')
-  if (name.length < 2 || name.length > 24) throw new HttpError(400, '昵称需要 2-24 个字符', 'INVALID_NAME')
-  if (password.length < 6 || password.length > 72) throw new HttpError(400, '密码需要 6-72 位', 'INVALID_PASSWORD')
-  if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
-    throw new HttpError(400, '邮箱格式不正确', 'INVALID_EMAIL')
-  }
-  if (input.email && get('SELECT 1 FROM users WHERE email = ?', input.email)) {
-    throw new HttpError(409, '邮箱已被注册', 'EMAIL_TAKEN')
-  }
-  const handle = uniqueHandle(input.handle, name)
-  const { hash, salt } = hashPassword(password)
-  const now = nowIso()
-  const id = uid('u')
-  const hue = Number.isFinite(input.hue) ? Math.max(0, Math.min(360, Number(input.hue))) : Math.floor(Math.random() * 360)
-  run(
-    `INSERT INTO users(id, name, handle, email, password_hash, password_salt, hue, bio, role, badges,
-      followers_count, following_count, location, joined_at, exp, status, created_at, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'reader', ?, 0, 0, NULL, ?, 0, 'active', ?, ?)`,
-    id,
-    name,
-    handle,
-    input.email ?? null,
-    hash,
-    salt,
-    hue,
-    String(input.bio ?? '').slice(0, 200),
-    JSON.stringify(['新书友']),
-    now,
-    now,
-    now,
-  )
-  pushNotification({
-    userId: id,
-    type: 'system',
-    title: '欢迎来到据点',
-    content: '这里没有广告，也没有付费章节。先去书库逛逛，或者在社区打个招呼吧。',
-    link: '/browse',
-  })
-  const session = createSession(id, meta)
-  const row = findUserById(id)!
-  return {
-    token: session.token,
-    expiresAt: session.expiresAt,
-    user: userDto(row, publicUser(row)),
-  }
-}
-
-export function login(loginName: string, password: string, meta: { ip?: string; userAgent?: string } = {}) {
-  const row = get<DbUserRow>(
-    'SELECT * FROM users WHERE handle = ? OR name = ? OR email = ? LIMIT 1',
-    loginName,
-    loginName,
-    loginName,
-  )
-  if (!row || !row.password_hash || !row.password_salt) {
-    throw new HttpError(401, '账号或密码不正确', 'INVALID_CREDENTIALS')
-  }
-  if (!verifyPassword(String(password), row.password_hash, row.password_salt)) {
-    throw new HttpError(401, '账号或密码不正确', 'INVALID_CREDENTIALS')
-  }
-  if (row.status !== 'active') throw new HttpError(403, '账号已被停用', 'ACCOUNT_DISABLED')
+function signIn(row: DbUserRow, meta: Meta) {
   const session = createSession(row.id, meta)
   return {
     token: session.token,
@@ -111,21 +32,106 @@ export function login(loginName: string, password: string, meta: { ip?: string; 
   }
 }
 
-export function changePassword(user: AuthUser, oldPassword: string, newPassword: string) {
+export async function register(input: Record<string, unknown>, meta: Meta) {
+  const name = checkedName(input.name)
+  const password = checkedPassword(input.password)
+  const email = input.email === undefined || input.email === '' ? null : checkedEmail(input.email)
+  const custom = input.handle === undefined ? null : checkHandle(input.handle)
+  if (custom && !custom.available) throw new HttpError(409, '账号已被使用，请换一个账号', 'HANDLE_TAKEN')
+  const { hash, salt } = await hashNewPassword(password)
+  const createReader = () => {
+    checkedName(name)
+    let handle = custom?.handle ?? randomHandle(name)
+    while (identifierTaken(handle)) {
+      if (custom) throw new HttpError(409, '账号已被使用，请换一个账号', 'HANDLE_TAKEN')
+      handle = randomHandle(name)
+    }
+    const now = nowIso()
+    const id = uid('u')
+    const hue = Number.isFinite(input.hue) ? Math.max(0, Math.min(360, Number(input.hue))) : Math.floor(Math.random() * 360)
+    run(`INSERT INTO users(id, name, handle, password_hash, password_salt, hue, bio, role, badges, joined_at, status, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, 'reader', ?, ?, 'active', ?, ?)`,
+      id, name, handle, hash, salt, hue, typeof input.bio === 'string' ? input.bio.slice(0, 200) : '', JSON.stringify(['新书友']), now, now, now)
+    if (email) verifyEmail(id, email)
+    pushNotification({
+      userId: id, type: 'system', title: '欢迎来到据点',
+      content: '这里没有广告，也没有付费章节。先去书库逛逛，或者在贴吧和书友们打个招呼吧。', link: '/browse',
+    })
+    return signIn(findUserById(id)!, meta)
+  }
+  return email ? consumeEmailCode(email, 'register', input.code, '', createReader) : transaction(createReader)
+}
+
+export async function login(loginName: unknown, password: unknown, meta: Meta) {
+  const value = typeof loginName === 'string' ? loginName.trim() : ''
+  if (!value || typeof password !== 'string' || !password) throw new HttpError(400, '请输入账号和密码', 'MISSING_FIELD')
+  const row = findUserByLogin(value) ?? (value.startsWith('@') ? findUserByLogin(value.slice(1)) : undefined)
+  if (!await matchesPassword(password, row) || !row || isDisabledDemo(row.id)) {
+    throw new HttpError(401, '账号或密码不正确', 'INVALID_CREDENTIALS')
+  }
+  return transaction(() => {
+    const fresh = findUserById(row.id)
+    if (!fresh || fresh.password_hash !== row.password_hash) throw new HttpError(401, '账号或密码不正确', 'INVALID_CREDENTIALS')
+    if (fresh.status !== 'active') throw new HttpError(403, '账号已被停用', 'ACCOUNT_DISABLED')
+    return signIn(fresh, meta)
+  })
+}
+
+async function confirmPassword(user: AuthUser, password: unknown) {
   const row = findUserById(user.id)
   if (!row?.password_hash || !row?.password_salt) throw new HttpError(400, '当前账号不支持密码登录', 'NO_PASSWORD')
-  if (!verifyPassword(String(oldPassword), row.password_hash, row.password_salt)) {
-    throw new HttpError(401, '原密码不正确', 'INVALID_PASSWORD')
+  if (typeof password !== 'string' || !await matchesPassword(password, row)) {
+    throw new HttpError(400, '当前密码不正确', 'WRONG_PASSWORD')
   }
-  if (String(newPassword).length < 6) throw new HttpError(400, '新密码至少 6 位', 'WEAK_PASSWORD')
-  const { hash, salt } = hashPassword(String(newPassword))
-  run('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?', hash, salt, nowIso(), user.id)
+  return (sessionId: string | null) => {
+    if (!get(`SELECT 1 FROM users JOIN sessions ON user_id = users.id WHERE sessions.id = ? AND users.id = ?
+      AND password_hash = ? AND status = 'active' AND revoked_at IS NULL AND expires_at > ?`, sessionId, user.id, row.password_hash, nowIso())) {
+      throw new HttpError(401, '账号状态已变化，请重新登录', 'UNAUTHORIZED')
+    }
+  }
+}
+
+function replacePassword(userId: string, credentials: { hash: string; salt: string }, sessionId: string | null, ip: string) {
+  const now = nowIso()
+  run('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?', credentials.hash, credentials.salt, now, userId)
+  run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL', now, userId, sessionId ?? '')
+  run('DELETE FROM email_challenges WHERE email = (SELECT email FROM users WHERE id = ?)', userId)
+  audit({ actorId: userId, action: sessionId ? 'auth.password.change' : 'auth.password.reset', ip })
+  return { changed: true }
+}
+
+export async function changePassword(user: AuthUser, input: Record<string, unknown>, sessionId: string | null, ip: string) {
+  const password = checkedPassword(input.newPassword)
+  if (password === input.oldPassword) throw new HttpError(400, '新密码不能与当前密码相同', 'SAME_PASSWORD')
+  const assertCurrent = await confirmPassword(user, input.oldPassword)
+  const credentials = await hashNewPassword(password)
+  return transaction(() => {
+    assertCurrent(sessionId)
+    return replacePassword(user.id, credentials, sessionId, ip)
+  })
+}
+
+export async function resetPassword(input: Record<string, unknown>, ip: string) {
+  const email = checkedEmail(input.email)
+  const credentials = await hashNewPassword(checkedPassword(input.newPassword))
+  return consumeEmailCode(email, 'reset', input.code, '', (owner) => replacePassword(owner, credentials, null, ip))
+}
+
+export async function bindEmail(user: AuthUser, input: Record<string, unknown>, sessionId: string | null, ip: string) {
+  const email = checkedEmail(input.email)
+  const assertCurrent = await confirmPassword(user, input.password)
+  return consumeEmailCode(email, 'bind', input.code, user.id, () => {
+    assertCurrent(sessionId)
+    verifyEmail(user.id, email)
+    audit({ actorId: user.id, action: 'auth.email.bind', ip })
+    return me(user)
+  })
 }
 
 export function listSessions(userId: string, currentSessionId?: string | null) {
   return all<{ id: string; user_agent: string | null; ip: string | null; created_at: string; last_used_at: string; expires_at: string }>(
-    'SELECT id, user_agent, ip, created_at, last_used_at, expires_at FROM sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_used_at DESC',
-    userId,
+    'SELECT id, user_agent, ip, created_at, last_used_at, expires_at FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY last_used_at DESC',
+    userId, nowIso(),
   ).map((s) => ({
     id: s.id,
     current: s.id === currentSessionId,

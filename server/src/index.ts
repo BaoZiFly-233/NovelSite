@@ -1,9 +1,11 @@
 import { createServer } from 'node:http'
 
 import { config } from './config.ts'
-import { count, get, run } from './db/client.ts'
+import { closeDatabase, count, get, run } from './db/client.ts'
 import { startJobs, stopJobs } from './lib/jobs.ts'
-import { createRequestHandler, serveStatic, type Context } from './lib/http.ts'
+import { createRequestHandler, serveStatic, stopHttpMaintenance, type Context } from './lib/http.ts'
+import { closeAllStreams } from './lib/sse.ts'
+import { flushChapterViews } from './lib/chapter-views.ts'
 import { logger } from './lib/logger.ts'
 import { recordRequest } from './lib/metrics.ts'
 import { setDocsRouter } from './routes/misc.routes.ts'
@@ -89,15 +91,36 @@ function shutdown(signal: string): void {
   if (shuttingDown) return
   shuttingDown = true
   logger.info('server.shutdown', { signal })
-  stopJobs()
-  server.close(() => {
-    logger.info('server.closed')
-    process.exit(0)
-  })
+  let failed = false
+  const flush = () => {
+    try { flushChapterViews() } catch (error) {
+      failed = true
+      logger.error('server.shutdown.flush-failed', { err: String(error) })
+    }
+  }
+  const closeDb = () => {
+    try { closeDatabase() } catch (error) {
+      failed = true
+      logger.error('server.shutdown.db-close-failed', { err: String(error) })
+    }
+  }
   setTimeout(() => {
     logger.warn('server.force-exit')
+    server.closeAllConnections()
+    flush()
+    closeDb()
     process.exit(1)
   }, 10_000).unref()
+  server.close(() => {
+    flush()
+    closeDb()
+    logger.info('server.closed')
+    process.exit(failed ? 1 : 0)
+  })
+  closeAllStreams()
+  flush()
+  stopJobs()
+  stopHttpMaintenance()
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'))

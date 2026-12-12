@@ -1,15 +1,16 @@
+import { createHash } from 'node:crypto'
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { excerpt, jsonArray, nowIso, splitParagraphs, uid } from '../lib/utils.ts'
-import type { AuthUser, BookRow, ChapterRow, CommentRow } from '../types.ts'
-import { assertBook, assertChapter } from './catalog.service.ts'
+import { accountRole, type AuthUser, type BookRow, type ChapterRow, type CommentRow } from '../types.ts'
+import { assertBook, assertChapter, getChapter } from './catalog.service.ts'
 import { awardExp, completeGrowth, levelOf, rewardDaily } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
+import { chapterContentError } from '../../../src/lib/content-rules.ts'
 
 /* ───────────────────────── 通用作者信息 ───────────────────────── */
 
-function authorBrief(id: string) {
-  const row = get<{
+type BriefAuthorRow = {
     id: string
     name: string
     handle: string
@@ -19,7 +20,9 @@ function authorBrief(id: string) {
     bio: string
     badges: string
     exp: number
-  }>('SELECT id, name, handle, hue, avatar_url, role, bio, badges, exp FROM users WHERE id = ?', id)
+  }
+
+function authorValue(id: string, row?: BriefAuthorRow) {
   if (!row) return { id, name: '已注销用户', handle: 'deleted', hue: 0, avatarUrl: null, role: 'reader', bio: '', badges: [], level: 0 }
   return {
     id: row.id,
@@ -27,11 +30,33 @@ function authorBrief(id: string) {
     handle: row.handle,
     hue: Number(row.hue),
     avatarUrl: row.avatar_url,
-    role: row.role,
+    role: accountRole(row.role),
     bio: row.bio,
     badges: jsonArray(row.badges),
     level: levelOf(Number(row.exp)).level,
   }
+}
+
+function authorBriefMap(ids: string[], supplied?: BriefAuthorRow[]) {
+  const unique = [...new Set(ids)]
+  const rows = supplied ?? (unique.length ? all<BriefAuthorRow>(`SELECT id, name, handle, hue, avatar_url, role, bio, badges, exp FROM users WHERE id IN (${unique.map(() => '?').join(',')})`, ...unique) : [])
+  const found = new Map(rows.map((row) => [row.id, row]))
+  return new Map(unique.map((id) => [id, authorValue(id, found.get(id))]))
+}
+
+function authorBrief(id: string) {
+  return authorBriefMap([id]).get(id)!
+}
+
+function bookBriefMap(ids: string[], supplied?: BookRow[]) {
+  const unique = [...new Set(ids)]
+  const rows = supplied ?? (unique.length ? all<BookRow>(`SELECT id, title, author, author_id, category, hue, cover_url FROM books WHERE id IN (${unique.map(() => '?').join(',')})`, ...unique) : [])
+  return new Map(rows.map((row) => [row.id, { id: row.id, title: row.title, author: row.author, authorId: row.author_id, category: row.category, hue: row.hue, coverUrl: row.cover_url }]))
+}
+
+function likedIdSet(table: 'comment_likes' | 'review_likes' | 'booklist_likes' | 'booklist_saves', column: 'comment_id' | 'review_id' | 'list_id', ids: string[], viewerId?: string) {
+  if (!viewerId || !ids.length) return new Set<string>()
+  return new Set(all<{ id: string }>(`SELECT ${column} AS id FROM ${table} WHERE user_id = ? AND ${column} IN (${ids.map(() => '?').join(',')})`, viewerId, ...ids).map((row) => row.id))
 }
 
 function bookBrief(id: string | null) {
@@ -62,13 +87,13 @@ export interface CommentDto {
   replies?: CommentDto[]
 }
 
-export function commentDto(row: CommentRow, viewer?: AuthUser | null, liked?: boolean): CommentDto {
+export function commentDto(row: CommentRow, viewer?: AuthUser | null, liked?: boolean, author = authorBrief(row.author_id)): CommentDto {
   return {
     id: row.id,
     targetType: row.target_type,
     targetId: row.target_id,
     authorId: row.author_id,
-    author: authorBrief(row.author_id),
+    author,
     content: row.content,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -81,6 +106,12 @@ export function commentDto(row: CommentRow, viewer?: AuthUser | null, liked?: bo
     paraIndex: row.para_index,
     status: row.status,
   }
+}
+
+function commentDtos(rows: CommentRow[], viewer?: AuthUser | null) {
+  const authors = authorBriefMap(rows.map((row) => row.author_id))
+  const liked = likedIdSet('comment_likes', 'comment_id', rows.map((row) => row.id), viewer?.id)
+  return rows.map((row) => commentDto(row, viewer, liked.has(row.id), authors.get(row.author_id)!))
 }
 
 function targetExists(targetType: string, targetId: string, chapterId?: string, paraIndex?: number) {
@@ -139,16 +170,10 @@ export function listComments(
       opts.limit,
       opts.offset,
     )
-    return { items: rows.map((r) => commentDto(r, viewer)), total }
+    return { items: commentDtos(rows, viewer), total }
   }
-  const total = count(
-    `SELECT COUNT(*) AS n FROM comments
-     WHERE target_type = ? AND target_id = ? AND status = 'visible' AND reply_to_id IS NULL`,
-    targetType,
-    targetId,
-  )
-  const roots = all<CommentRow>(
-    `SELECT c.* FROM comments c
+  const roots = all<CommentRow & { root_total: number }>(
+    `SELECT c.*, COUNT(*) OVER() AS root_total FROM comments c
      WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible' AND c.reply_to_id IS NULL
      ORDER BY ${order} LIMIT ? OFFSET ?`,
     targetType,
@@ -156,6 +181,7 @@ export function listComments(
     opts.limit,
     opts.offset,
   )
+  const total = roots[0]?.root_total ?? count("SELECT COUNT(*) AS n FROM comments WHERE target_type = ? AND target_id = ? AND status = 'visible' AND reply_to_id IS NULL", targetType, targetId)
   const ids = roots.map((r) => r.id)
   const replies = ids.length
     ? all<CommentRow>(
@@ -170,8 +196,9 @@ export function listComments(
     arr.push(r)
     replyMap.set(r.reply_to_id!, arr)
   }
+  const dtos = new Map(commentDtos([...roots, ...replies], viewer).map((item) => [item.id, item]))
   return {
-    items: roots.map((r) => ({ ...commentDto(r, viewer), replies: (replyMap.get(r.id) ?? []).map((x) => commentDto(x, viewer)) })),
+    items: roots.map((row) => ({ ...dtos.get(row.id)!, replies: (replyMap.get(row.id) ?? []).map((reply) => dtos.get(reply.id)!) })),
     total,
     replyTotal: replies.length,
   }
@@ -261,7 +288,7 @@ export function createComment(user: AuthUser, input: CreateCommentInput): Commen
 export function deleteComment(user: AuthUser, id: string) {
   const row = get<CommentRow>('SELECT * FROM comments WHERE id = ?', id)
   if (!row) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
-  if (row.author_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该评论', 'FORBIDDEN')
   }
   const now = nowIso()
@@ -320,12 +347,14 @@ export function paraStats(chapterId: string) {
 }
 
 export function hotParaComments(bookId: string, limit = 8) {
-  return all<CommentRow>(
+  const rows = all<CommentRow>(
     `SELECT * FROM comments WHERE book_id = ? AND target_type = 'paragraph' AND status = 'visible'
      AND reply_to_id IS NULL ORDER BY likes DESC LIMIT ?`,
     bookId,
     limit,
-  ).map((r) => ({ ...commentDto(r), bookTitle: bookBrief(r.book_id)?.title }))
+  )
+  const books = bookBriefMap([bookId])
+  return commentDtos(rows).map((row) => ({ ...row, bookTitle: books.get(row.bookId ?? '')?.title }))
 }
 
 /** 某章节下全部评论（章评 + 段评），供阅读页 SSR / 客户端一次性水合。 */
@@ -335,7 +364,7 @@ export function listChapterComments(chapterId: string, limit = 500) {
     chapterId,
     Math.min(1000, Math.max(1, limit)),
   )
-  return rows.map((r) => commentDto(r))
+  return commentDtos(rows)
 }
 
 /** 某用户发表的评论，供个人主页 SSR。 */
@@ -347,7 +376,7 @@ export function listCommentsByAuthor(authorId: string, limit = 100, offset = 0) 
     Math.min(200, Math.max(1, limit)),
     Math.max(0, offset),
   )
-  return { items: rows.map((r) => commentDto(r)), total }
+  return { items: commentDtos(rows), total }
 }
 
 /* ───────────────────────── 动态 ───────────────────────── */
@@ -468,7 +497,7 @@ export function createPost(
 export function updatePost(user: AuthUser, id: string, patch: { content?: string; topics?: string[] }) {
   const row = get<{ author_id: string }>('SELECT author_id FROM posts WHERE id = ? AND status = ?', id, 'visible')
   if (!row) throw new HttpError(404, '动态不存在', 'POST_NOT_FOUND')
-  if (row.author_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该动态', 'FORBIDDEN')
   }
   if (patch.content !== undefined) {
@@ -488,7 +517,7 @@ export function updatePost(user: AuthUser, id: string, patch: { content?: string
 export function deletePost(user: AuthUser, id: string) {
   const row = get<{ author_id: string }>('SELECT author_id FROM posts WHERE id = ? AND status = ?', id, 'visible')
   if (!row) throw new HttpError(404, '动态不存在', 'POST_NOT_FOUND')
-  if (row.author_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该动态', 'FORBIDDEN')
   }
   const topics = all<{ topic: string }>('SELECT topic FROM post_topics WHERE post_id = ?', id)
@@ -561,21 +590,21 @@ export function repostPost(user: AuthUser, id: string, comment?: string) {
 
 /* ───────────────────────── 书评 ───────────────────────── */
 
-function reviewDto(row: Record<string, unknown>, viewer?: AuthUser | null) {
+function reviewDto(row: Record<string, unknown>, viewer?: AuthUser | null, batch?: { authors: ReturnType<typeof authorBriefMap>; books: ReturnType<typeof bookBriefMap>; liked: Set<string>; replies: Map<string, number> }) {
   return {
     id: row.id,
     bookId: row.book_id,
-    book: bookBrief(String(row.book_id)),
+    book: batch ? batch.books.get(String(row.book_id)) ?? null : bookBrief(String(row.book_id)),
     authorId: row.author_id,
-    author: authorBrief(String(row.author_id)),
+    author: batch ? batch.authors.get(String(row.author_id))! : authorBrief(String(row.author_id)),
     title: row.title,
     content: row.content,
     rating: Number(row.rating),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     likes: Number(row.likes),
-    liked: viewer ? !!get('SELECT 1 FROM review_likes WHERE review_id = ? AND user_id = ?', String(row.id), viewer.id) : false,
-    replies: count("SELECT COUNT(*) AS n FROM comments WHERE target_type = 'review' AND target_id = ? AND status = 'visible'", String(row.id)),
+    liked: batch ? batch.liked.has(String(row.id)) : viewer ? !!get('SELECT 1 FROM review_likes WHERE review_id = ? AND user_id = ?', String(row.id), viewer.id) : false,
+    replies: batch ? batch.replies.get(String(row.id)) ?? 0 : count("SELECT COUNT(*) AS n FROM comments WHERE target_type = 'review' AND target_id = ? AND status = 'visible'", String(row.id)),
   }
 }
 
@@ -601,12 +630,23 @@ export function listReviews(opts: {
   const total = count(`SELECT COUNT(*) AS n FROM reviews r WHERE ${clause}`, ...params)
   const order = opts.sort === 'rating' ? 'r.rating DESC, r.likes DESC' : opts.sort === 'new' ? 'r.created_at DESC' : 'r.likes DESC, r.created_at DESC'
   const rows = all<Record<string, unknown>>(
-    `SELECT r.* FROM reviews r WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    `SELECT r.*,
+      json_object('id', u.id, 'name', u.name, 'handle', u.handle, 'hue', u.hue, 'avatar_url', u.avatar_url, 'role', u.role, 'bio', u.bio, 'badges', u.badges, 'exp', u.exp) AS brief_author,
+      json_object('id', b.id, 'title', b.title, 'author', b.author, 'author_id', b.author_id, 'category', b.category, 'hue', b.hue, 'cover_url', b.cover_url) AS brief_book
+     FROM reviews r LEFT JOIN users u ON u.id = r.author_id LEFT JOIN books b ON b.id = r.book_id
+     WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`,
     ...params,
     opts.limit,
     opts.offset,
   )
-  return { items: rows.map((r) => reviewDto(r, opts.viewer)), total }
+  const ids = rows.map((row) => String(row.id))
+  const batch = {
+    authors: authorBriefMap(rows.map((row) => String(row.author_id)), rows.map((row) => json<BriefAuthorRow>(row.brief_author, {} as BriefAuthorRow)).filter((row) => row.id)),
+    books: bookBriefMap(rows.map((row) => String(row.book_id)), rows.map((row) => json<BookRow>(row.brief_book, {} as BookRow)).filter((row) => row.id)),
+    liked: likedIdSet('review_likes', 'review_id', ids, opts.viewer?.id),
+    replies: new Map(ids.length ? all<{ id: string; n: number }>(`SELECT target_id AS id, COUNT(*) AS n FROM comments WHERE target_type = 'review' AND status = 'visible' AND target_id IN (${ids.map(() => '?').join(',')}) GROUP BY target_id`, ...ids).map((row) => [row.id, Number(row.n)]) : []),
+  }
+  return { items: rows.map((row) => reviewDto(row, opts.viewer, batch)), total }
 }
 
 export function createReview(user: AuthUser, input: { bookId: string; title: string; content: string; rating: number }) {
@@ -657,7 +697,7 @@ export function createReview(user: AuthUser, input: { bookId: string; title: str
 export function updateReview(user: AuthUser, id: string, patch: { title?: string; content?: string; rating?: number }) {
   const row = get<{ author_id: string; book_id: string }>('SELECT author_id, book_id FROM reviews WHERE id = ?', id)
   if (!row) throw new HttpError(404, '书评不存在', 'REVIEW_NOT_FOUND')
-  if (row.author_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该书评', 'FORBIDDEN')
   }
   if (patch.title !== undefined) run('UPDATE reviews SET title = ?, updated_at = ? WHERE id = ?', String(patch.title).slice(0, 80), nowIso(), id)
@@ -677,7 +717,7 @@ export function updateReview(user: AuthUser, id: string, patch: { title?: string
 export function deleteReview(user: AuthUser, id: string) {
   const row = get<{ author_id: string }>('SELECT author_id FROM reviews WHERE id = ?', id)
   if (!row) throw new HttpError(404, '书评不存在', 'REVIEW_NOT_FOUND')
-  if (row.author_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该书评', 'FORBIDDEN')
   }
   run("UPDATE reviews SET status = 'deleted', deleted_at = ? WHERE id = ?", nowIso(), id)
@@ -715,9 +755,11 @@ export function toggleReviewLike(user: AuthUser, id: string) {
 
 /* ───────────────────────── 书单 ───────────────────────── */
 
-function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null) {
+type ListBook = { id: string; title: string; author: string; category: string; hue: number; coverUrl: string | null; rating: number }
+
+function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null, batch?: { authors: ReturnType<typeof authorBriefMap>; books: Map<string, ListBook[]>; liked: Set<string>; saved: Set<string> }) {
   const id = String(row.id)
-  const books = all<BookRow>(
+  const books = batch ? batch.books.get(id) ?? [] : all<BookRow>(
     `SELECT b.* FROM booklist_items i JOIN books b ON b.id = i.book_id WHERE i.list_id = ? ORDER BY i.position`,
     id,
   ).map((b) => ({ id: b.id, title: b.title, author: b.author, category: b.category, hue: b.hue, coverUrl: b.cover_url, rating: b.rating }))
@@ -726,7 +768,7 @@ function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null) {
     title: row.title,
     description: row.description,
     creatorId: row.creator_id,
-    creator: authorBrief(String(row.creator_id)),
+    creator: batch ? batch.authors.get(String(row.creator_id))! : authorBrief(String(row.creator_id)),
     bookIds: books.map((b) => b.id),
     books,
     likes: Number(row.likes),
@@ -734,8 +776,8 @@ function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     tags: jsonArray(row.tags),
-    liked: viewer ? !!get('SELECT 1 FROM booklist_likes WHERE list_id = ? AND user_id = ?', id, viewer.id) : false,
-    saved: viewer ? !!get('SELECT 1 FROM booklist_saves WHERE list_id = ? AND user_id = ?', id, viewer.id) : false,
+    liked: batch ? batch.liked.has(id) : viewer ? !!get('SELECT 1 FROM booklist_likes WHERE list_id = ? AND user_id = ?', id, viewer.id) : false,
+    saved: batch ? batch.saved.has(id) : viewer ? !!get('SELECT 1 FROM booklist_saves WHERE list_id = ? AND user_id = ?', id, viewer.id) : false,
   }
 }
 
@@ -758,12 +800,31 @@ export function listBooklists(opts: { q?: string; tag?: string; creatorId?: stri
   const total = count(`SELECT COUNT(*) AS n FROM booklists l WHERE ${clause}`, ...params)
   const order = opts.sort === 'new' ? 'l.created_at DESC' : opts.sort === 'saves' ? 'l.saves DESC' : 'l.likes DESC, l.saves DESC'
   const rows = all<Record<string, unknown>>(
-    `SELECT l.* FROM booklists l WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    `SELECT l.*,
+      json_object('id', u.id, 'name', u.name, 'handle', u.handle, 'hue', u.hue, 'avatar_url', u.avatar_url, 'role', u.role, 'bio', u.bio, 'badges', u.badges, 'exp', u.exp) AS brief_author,
+      liked.list_id AS viewer_liked, saved.list_id AS viewer_saved
+     FROM booklists l LEFT JOIN users u ON u.id = l.creator_id
+     LEFT JOIN booklist_likes liked ON liked.list_id = l.id AND liked.user_id = ?
+     LEFT JOIN booklist_saves saved ON saved.list_id = l.id AND saved.user_id = ?
+     WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    opts.viewer?.id ?? '', opts.viewer?.id ?? '',
     ...params,
     opts.limit,
     opts.offset,
   )
-  return { items: rows.map((r) => booklistDto(r, opts.viewer)), total }
+  const ids = rows.map((row) => String(row.id))
+  const books = new Map<string, ListBook[]>()
+  const entries = ids.length ? all<BookRow & { list_id: string }>(`SELECT b.*, i.list_id FROM booklist_items i JOIN books b ON b.id = i.book_id WHERE i.list_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.position`, ...ids) : []
+  for (const entry of entries) {
+    const list = books.get(entry.list_id) ?? []
+    list.push({ id: entry.id, title: entry.title, author: entry.author, category: entry.category, hue: entry.hue, coverUrl: entry.cover_url, rating: entry.rating })
+    books.set(entry.list_id, list)
+  }
+  const batch = {
+    authors: authorBriefMap(rows.map((row) => String(row.creator_id)), rows.map((row) => json<BriefAuthorRow>(row.brief_author, {} as BriefAuthorRow)).filter((row) => row.id)),
+    books, liked: new Set(rows.filter((row) => row.viewer_liked).map((row) => String(row.id))), saved: new Set(rows.filter((row) => row.viewer_saved).map((row) => String(row.id))),
+  }
+  return { items: rows.map((row) => booklistDto(row, opts.viewer, batch)), total }
 }
 
 export function getBooklist(id: string, viewer?: AuthUser | null) {
@@ -807,7 +868,7 @@ export function updateBooklist(
 ) {
   const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', id)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
-  if (row.creator_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.creator_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该书单', 'FORBIDDEN')
   }
   if (patch.title !== undefined) run('UPDATE booklists SET title = ?, updated_at = ? WHERE id = ?', String(patch.title).slice(0, 60), nowIso(), id)
@@ -819,7 +880,7 @@ export function updateBooklist(
 export function deleteBooklist(user: AuthUser, id: string) {
   const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', id)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
-  if (row.creator_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.creator_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该书单', 'FORBIDDEN')
   }
   run("UPDATE booklists SET status = 'deleted' WHERE id = ?", id)
@@ -985,14 +1046,30 @@ export function createReport(user: AuthUser, input: { targetType: string; target
 export function publishChapter(
   user: AuthUser,
   bookId: string,
-  input: { title: string; content: string; index?: number },
+  input: { title: string; content: string; index?: number; requestId?: string },
 ) {
   const book = assertBook(bookId)
   if (book.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '只能给自己的作品发布章节', 'FORBIDDEN')
   }
+  if (book.visibility === 'deleted') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+  const { requestId } = input
+  if (requestId !== undefined && !/^[\w-]{8,80}$/.test(requestId)) {
+    throw new HttpError(400, '发布请求编号无效', 'INVALID_REQUEST_ID')
+  }
+  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, input.content, input.index])).digest('hex')
+  if (requestId) {
+    const receipt = get<{ fingerprint: string; chapter_id: string }>(
+      'SELECT fingerprint, chapter_id FROM publication_receipts WHERE user_id = ? AND request_id = ?', user.id, requestId,
+    )
+    if (receipt) {
+      if (receipt.fingerprint !== fingerprint) throw new HttpError(409, '发布内容与原请求不一致', 'PUBLICATION_CONFLICT')
+      return { chapter: getChapter(receipt.chapter_id, user).chapter, replayed: true }
+    }
+  }
   const paragraphs = splitParagraphs(String(input.content ?? ''))
-  if (!paragraphs.length) throw new HttpError(400, '章节正文不能为空', 'EMPTY_CHAPTER')
+  const contentMessage = chapterContentError(String(input.content ?? ''))
+  if (contentMessage) throw new HttpError(400, contentMessage, 'EMPTY_CHAPTER')
   const maxIndex = Number(
     get<{ n: number }>('SELECT COALESCE(MAX(chapter_index), -1) AS n FROM chapters WHERE book_id = ?', bookId)?.n ?? -1,
   )
@@ -1023,7 +1100,11 @@ export function publishChapter(
       now,
       bookId,
     )
-    run('DELETE FROM drafts WHERE user_id = ? AND book_id = ?', user.id, bookId)
+    if (requestId) {
+      run('INSERT INTO publication_receipts(user_id, request_id, fingerprint, chapter_id) VALUES (?, ?, ?, ?)',
+        user.id, requestId, fingerprint, id)
+    }
+    run('DELETE FROM drafts WHERE user_id = ? AND book_id = ? AND title = ? AND content = ?', user.id, bookId, input.title, input.content)
   })
   completeGrowth(user.id, 'publish')
   awardExp(user.id, '发布章节', 10)

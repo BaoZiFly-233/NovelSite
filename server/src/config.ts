@@ -18,6 +18,9 @@ export const config = {
     .filter(Boolean),
   /** 登录会话有效期（天） */
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
+  trustProxy: process.env.TRUST_PROXY === 'true',
+  mailKey: process.env.RESEND_API_KEY?.trim(),
+  mailFrom: process.env.MAIL_FROM?.trim(),
   /** 对外站点地址（用于 canonical / sitemap / RSS） */
   siteUrl: (process.env.PUBLIC_SITE_URL ?? 'http://localhost:5173').replace(/\/+$/, ''),
   /** 对外 API 地址（用于 OG 图 / RSS 等资源） */
@@ -31,6 +34,7 @@ export const config = {
   /** 简单限流：窗口（毫秒）与窗口内请求上限 */
   rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60_000),
   rateLimitMax: Number(process.env.RATE_LIMIT_MAX ?? 240),
+  sseMaxConnections: Math.max(1, Math.min(100_000, Math.floor(Number(process.env.SSE_MAX_CONNECTIONS) || 5000))),
   /** 是否在数据库为空时自动灌入演示数据 */
-  autoSeed: (process.env.AUTO_SEED ?? 'true') !== 'false',
+  autoSeed: process.env.NODE_ENV !== 'production' && (process.env.AUTO_SEED ?? 'true') === 'true',
 }

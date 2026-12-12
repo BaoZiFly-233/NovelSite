@@ -1,17 +1,15 @@
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { config } from '../config.ts'
 import { count, get } from '../db/client.ts'
-import { HttpError, sendJson, type Router } from '../lib/http.ts'
+import { HttpError, sendJson, sendText, type Router } from '../lib/http.ts'
 import { body, page, param, query, required, user } from '../lib/params.ts'
-import { metricsSnapshot } from '../lib/metrics.ts'
+import { operationalMetrics, prometheusMetrics } from '../lib/operational-metrics.ts'
 import { connectedUsers } from '../lib/sse.ts'
-import { nowIso, uid } from '../lib/utils.ts'
+import { nowIso } from '../lib/utils.ts'
+import { processImage } from '../services/upload.service.ts'
 import { promoStats, cancelMyPromoRequest, getMyPromoRequest, listAnnouncements, listCredits, listMyPromoRequests, listPromoSlots, listPromos, submitPromoRequest } from '../services/promo.service.ts'
 import { CATEGORIES } from '../services/creator.service.ts'
 import { overviewStats, topicList } from '../services/catalog.service.ts'
+import { cachedResponse } from '../lib/cached-response.ts'
 
 const SITE = {
   name: '有男不玩ML',
@@ -27,19 +25,33 @@ const UPLOAD_MIME: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/webp': '.webp',
   'image/gif': '.gif',
-  'image/svg+xml': '.svg',
+}
+
+function matchesImageType(buffer: Buffer, mime: string): boolean {
+  switch (mime) {
+    case 'image/png':
+      return buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    case 'image/jpeg':
+      return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+    case 'image/gif':
+      return ['GIF87a', 'GIF89a'].includes(buffer.toString('ascii', 0, 6))
+    case 'image/webp':
+      return buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'
+    default:
+      return false
+  }
 }
 
 export function registerMiscRoutes(router: Router): void {
   /* ── 站点信息 ── */
-  router.get('/api/v1/site', () => ({
+  router.get('/api/v1/site', (ctx) => cachedResponse(ctx, 'site:all', () => ({
     site: SITE,
     categories: CATEGORIES,
     announcements: listAnnouncements(),
     promoSlots: listPromoSlots(),
     stats: overviewStats(),
     version: '1.0.0',
-  }), { summary: '站点信息 / 导航 / 公告聚合', tags: ['site'] })
+  })), { summary: '站点信息 / 导航 / 公告聚合', tags: ['site'] })
 
   router.get('/api/v1/promos', (ctx) => listPromos(query(ctx, 'position')), {
     summary: '站内推广位',
@@ -88,40 +100,34 @@ export function registerMiscRoutes(router: Router): void {
   })
 
   /* ── 上传 ── */
-  router.post('/api/v1/uploads', (ctx) => {
+  router.post('/api/v1/uploads', async (ctx) => {
     const me = user(ctx)
     const input = body(ctx)
-    const mime = String(input.mimeType ?? '').toLowerCase()
-    if (!UPLOAD_MIME[mime]) throw new HttpError(400, '只支持 PNG / JPEG / WebP / GIF / SVG 图片', 'INVALID_MIME')
-    const raw = String(input.data ?? '')
-    const base64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw
+    const fileInput = input.file instanceof File ? input.file : null
+    const mime = String(fileInput?.type ?? input.mimeType ?? '').toLowerCase()
+    if (!Object.hasOwn(UPLOAD_MIME, mime)) throw new HttpError(400, '只支持 PNG / JPEG / WebP / GIF 图片', 'INVALID_MIME')
     let buffer: Buffer
-    try {
+    if (fileInput) {
+      if (fileInput.size > 4 * 1024 * 1024) throw new HttpError(413, '图片不能超过 4MB', 'FILE_TOO_LARGE')
+      buffer = Buffer.from(await fileInput.arrayBuffer())
+    } else {
+      const raw = String(input.data ?? '')
+      const base64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw
+      if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new HttpError(400, '文件数据格式不正确', 'INVALID_DATA')
       buffer = Buffer.from(base64, 'base64')
-    } catch {
-      throw new HttpError(400, '文件数据格式不正确', 'INVALID_DATA')
     }
     if (!buffer.length) throw new HttpError(400, '文件为空', 'EMPTY_FILE')
     if (buffer.length > 4 * 1024 * 1024) throw new HttpError(413, '图片不能超过 4MB', 'FILE_TOO_LARGE')
-    const dir = path.join(config.uploadDir, uid('u').slice(2, 10))
-    mkdirSync(dir, { recursive: true })
-    const filename = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}${UPLOAD_MIME[mime]}`
-    const file = path.join(dir, filename)
-    writeFileSync(file, buffer)
-    const relative = path.relative(config.uploadDir, file).split(path.sep).join('/')
-    return {
-      url: `/uploads/${relative}`,
-      size: buffer.length,
-      mimeType: mime,
-      ownerId: me.id,
-      uploadedAt: nowIso(),
-    }
-  }, { summary: '上传图片（base64 JSON）', auth: true, tags: ['uploads'] })
+    if (!matchesImageType(buffer, mime)) throw new HttpError(400, '文件内容与图片类型不符', 'INVALID_IMAGE')
+    const purpose = String(input.purpose ?? 'image')
+    if (!['image', 'avatar', 'cover'].includes(purpose)) throw new HttpError(400, '图片用途不正确', 'INVALID_PURPOSE')
+    return processImage(buffer, me.id, purpose)
+  }, { summary: '上传图片（multipart file / 兼容 base64 JSON）', auth: true, tags: ['uploads'] })
 
   router.get('/api/v1/uploads/limits', () => ({
     maxBytes: 4 * 1024 * 1024,
     mimeTypes: Object.keys(UPLOAD_MIME),
-    transport: 'POST { mimeType, data(base64) }',
+    transport: 'multipart/form-data: file；兼容 JSON { mimeType, data(base64) }',
   }), { summary: '上传限制说明', tags: ['uploads'] })
 
   /* ── 健康检查 / 指标 ── */
@@ -164,7 +170,12 @@ export function registerMiscRoutes(router: Router): void {
     } else if (!isLocal && config.env === 'production') {
       throw new HttpError(403, '生产环境请配置 METRICS_TOKEN', 'FORBIDDEN')
     }
-    return metricsSnapshot()
+    ctx.res.setHeader('cache-control', 'no-store')
+    if (ctx.query.get('format') === 'prom') {
+      sendText(ctx.res, 200, prometheusMetrics(), 'text/plain; version=0.0.4; charset=utf-8')
+      return undefined
+    }
+    return operationalMetrics()
   }, { summary: '运行指标', tags: ['ops'] })
 
   router.get('/api/v1/stats/live', () => ({
@@ -305,9 +316,9 @@ export function registerMiscRoutes(router: Router): void {
   <h1>ML 据点 API</h1>
   <p class="lead">v1 · ${ctxRouter.list.length} 个接口 · OpenAPI: <a href="/api/openapi.json">/api/openapi.json</a></p>
   <div class="cards">
-    <div class="card"><b>鉴权</b><code>Authorization: Bearer &lt;token&gt;</code><br>先调用 <code>POST /api/v1/auth/login</code>，演示账号 <code>banzhan / demo1234</code>。</div>
+    <div class="card"><b>鉴权</b><code>Authorization: Bearer &lt;token&gt;</code><br>先调用 <code>POST /api/v1/auth/login</code>。</div>
     <div class="card"><b>响应格式</b><code>{ data, meta? }</code><br>错误：<code>{ error: { code, message }, requestId }</code></div>
-    <div class="card"><b>实时通知</b><code>GET /api/v1/notifications/stream?token=...</code><br>SSE，事件名 <code>notification</code>。</div>
+    <div class="card"><b>实时通知</b><code>POST /api/v1/notifications/stream-ticket</code><br>使用一次性 ticket 连接 SSE，事件名 <code>notification</code>。</div>
     <div class="card"><b>分页</b><code>?page=1&amp;pageSize=20</code><br>meta 含 total / totalPages / hasMore。</div>
   </div>
 </header>
@@ -316,7 +327,7 @@ export function registerMiscRoutes(router: Router): void {
 <pre># 登录
 curl -s -X POST http://localhost:${config.port}/api/v1/auth/login \\
   -H 'content-type: application/json' \\
-  -d '{"login":"banzhan","password":"demo1234"}'
+  -d '{"login":"你的账号","password":"你的密码"}'
 
 # 带令牌访问
 curl -s http://localhost:${config.port}/api/v1/me/level \\

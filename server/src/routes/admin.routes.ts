@@ -29,9 +29,24 @@ import {
   updatePromo,
 } from '../services/admin.service.ts'
 
+import { pendingApplications, reviewApplication } from '../services/author-application.service.ts'
+import { pendingTieba, reviewTieba } from '../services/tieba.service.ts'
+
 const ADMIN = { auth: true, admin: true } as const
 
 export function registerAdminRoutes(router: Router): void {
+  router.get('/api/v1/admin/tieba-applications', pendingTieba, { ...ADMIN, summary: '待审核吧友申请', tags: ['admin'] })
+  router.patch('/api/v1/admin/tieba-applications/:id', (ctx) => reviewTieba(user(ctx), param(ctx, 'id'), body(ctx), ctx.ip), {
+    ...ADMIN, summary: '审核吧友身份', tags: ['admin'],
+  })
+  router.get('/api/v1/admin/author-applications', pendingApplications, {
+    ...ADMIN, summary: '待审核作者申请（最早 50 条）', tags: ['admin'],
+  })
+  router.patch('/api/v1/admin/author-applications/:id', (ctx) =>
+    reviewApplication(user(ctx), param(ctx, 'id'), body(ctx), ctx.ip), {
+    ...ADMIN, summary: '审核作者申请', tags: ['admin'],
+  })
+
   router.get('/api/v1/admin/overview', () => adminOverview(), { ...ADMIN, summary: '后台概览', tags: ['admin'] })
 
   /* ── 用户 ── */

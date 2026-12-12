@@ -1,17 +1,20 @@
 import { all, count, get, run, transaction } from '../db/client.ts'
 import { publicUser } from '../lib/auth.ts'
+import { checkedName } from '../lib/account.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, jsonArray, nowIso } from '../lib/utils.ts'
 import type { AuthUser, DbUserRow } from '../types.ts'
 import { authorDto, type PublicAuthor } from './catalog.service.ts'
 import { completeGrowth, levelOf, levelProgress } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
+import { publicTieba } from './tieba.service.ts'
 
 export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
   const base = authorDto(row)
   return {
     ...base,
     email: viewer?.id === row.id || viewer?.role === 'admin' ? row.email : undefined,
+    emailVerified: viewer?.id === row.id ? !!row.email && !!get('SELECT 1 FROM verified_emails WHERE user_id = ? AND email = ?', row.id, row.email) : undefined,
     joinedAt: row.joined_at,
     status: row.status,
     isFollowing: viewer ? isFollowing(viewer.id, row.id) : false,
@@ -29,16 +32,7 @@ export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
 export function getUser(id: string, viewer?: AuthUser | null) {
   const row = get<DbUserRow>('SELECT * FROM users WHERE id = ? AND status != ?', id, 'deleted')
   if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
-  return userDto(row, viewer)
-}
-
-export function findUserByLogin(login: string): DbUserRow | undefined {
-  return get<DbUserRow>(
-    'SELECT * FROM users WHERE handle = ? OR name = ? OR email = ? LIMIT 1',
-    login,
-    login,
-    login,
-  )
+  return { ...userDto(row, viewer), tieba: row.status === 'active' ? publicTieba(id) : undefined }
 }
 
 export function isFollowing(followerId: string, followingId: string): boolean {
@@ -140,12 +134,13 @@ export function listUsers(opts: {
 }
 
 export function updateProfile(user: AuthUser, patch: Record<string, unknown>): PublicAuthor & { email?: string | null } {
+  if ('email' in patch && patch.email !== user.email) throw new HttpError(400, '请在账号安全中验证邮箱', 'EMAIL_VERIFICATION_REQUIRED')
+  if ('handle' in patch && patch.handle !== user.handle) throw new HttpError(400, '登录账号不可更改', 'IMMUTABLE_HANDLE')
   const allowed = {
     name: 'name',
     bio: 'bio',
     hue: 'hue',
     location: 'location',
-    email: 'email',
     avatarUrl: 'avatar_url',
   } as const
   const fields: string[] = []
@@ -154,9 +149,8 @@ export function updateProfile(user: AuthUser, patch: Record<string, unknown>): P
     if (!(key in patch)) continue
     let value = patch[key]
     if (key === 'name') {
-      const name = String(value ?? '').trim()
-      if (name.length < 2 || name.length > 24) throw new HttpError(400, '昵称需要 2-24 个字符', 'INVALID_NAME')
-      value = name
+      if (value === user.name) continue
+      value = checkedName(value, user.id)
     }
     if (key === 'bio') {
       value = String(value ?? '').trim().slice(0, 200)
@@ -165,14 +159,6 @@ export function updateProfile(user: AuthUser, patch: Record<string, unknown>): P
       const hue = Number(value)
       if (!Number.isFinite(hue) || hue < 0 || hue > 360) throw new HttpError(400, '色相需要在 0-360 之间', 'INVALID_HUE')
       value = Math.round(hue)
-    }
-    if (key === 'email' && value) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value))) {
-        throw new HttpError(400, '邮箱格式不正确', 'INVALID_EMAIL')
-      }
-      const exists = get('SELECT 1 FROM users WHERE email = ? AND id != ?', String(value), user.id)
-      if (exists) throw new HttpError(409, '邮箱已被使用', 'EMAIL_TAKEN')
-      value = String(value)
     }
     if (key === 'avatarUrl' && value) {
       const url = String(value)
@@ -186,11 +172,14 @@ export function updateProfile(user: AuthUser, patch: Record<string, unknown>): P
   if (fields.length) {
     fields.push('updated_at = ?')
     params.push(nowIso(), user.id)
-    run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params)
+    transaction(() => {
+      if ('name' in patch && patch.name !== user.name) checkedName(patch.name, user.id)
+      run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params)
+    })
   }
   const fresh = get<DbUserRow>('SELECT * FROM users WHERE id = ?', user.id)!
   if (patch.bio && String(patch.bio).trim()) completeGrowth(user.id, 'profile')
-  return { ...authorDto(fresh), email: fresh.email }
+  return userDto(fresh, user)
 }
 
 export function userStats(userId: string) {

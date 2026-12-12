@@ -1,5 +1,10 @@
 /** 后端内部使用的实体 / 会话类型 */
-export type Role = 'reader' | 'author' | 'editor' | 'volunteer' | 'admin'
+export type Role = 'reader' | 'author' | 'admin'
+
+// Retired roles in older databases have no privileges beyond reading.
+export function accountRole(value: unknown): Role {
+  return value === 'author' || value === 'admin' ? value : 'reader'
+}
 
 export interface AuthUser {
   id: string

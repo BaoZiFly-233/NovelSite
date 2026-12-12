@@ -1,16 +1,14 @@
-# API 接入文档
+# REST API v1 接入文档
 
-Base URL：`http://localhost:8787`
+- **默认本地地址**：`http://localhost:8787`
+- **业务接口前缀**：`/api/v1`
+- **在线交互文档**：`GET /api/docs` · **OpenAPI 3.1**：`GET /api/openapi.json`
 
-所有业务接口前缀 `/api/v1`；运维与文档接口在 `/api` 下。
+## 一、通用协议
 
-- 人类可读文档：`GET /api/docs`
-- OpenAPI 3.1：`GET /api/openapi.json`
-- 健康检查：`GET /api/health`
+### 1.1 响应结构
 
-## 1. 响应格式
-
-成功：
+成功响应：
 
 ```json
 {
@@ -25,9 +23,9 @@ Base URL：`http://localhost:8787`
 }
 ```
 
-`meta` 仅分页接口返回。
+> `meta` 仅在分页接口返回；分页查询参数支持 `?page=1&pageSize=20`（`pageSize` 上限 100，兼容 `limit`）。
 
-错误：
+错误响应（所有响应均附带 `x-request-id` 头便于日志追踪）：
 
 ```json
 {
@@ -40,409 +38,197 @@ Base URL：`http://localhost:8787`
 }
 ```
 
-常见 `code`：
+常见错误码：
 
-| code | HTTP | 说明 |
+| `code` | HTTP | 说明 |
 | --- | --- | --- |
-| `UNAUTHORIZED` | 401 | 缺少 / 失效令牌 |
-| `FORBIDDEN` | 403 | 无权限 |
-| `NOT_FOUND` | 404 | 资源不存在 |
-| `RATE_LIMITED` | 429 | 触发限流 |
+| `UNAUTHORIZED` | 401 | 未登录、令牌无效或会话已过期 |
 | `INVALID_CREDENTIALS` | 401 | 账号或密码错误 |
-| `LEVEL_TOO_LOW` | 403 | 等级不足（评论 LV1、发动态 LV2） |
-| `VALIDATION_ERROR` / `INVALID_*` | 400 | 参数错误 |
-| `CONFLICT` / `*_TAKEN` | 409 | 冲突 |
+| `FORBIDDEN` | 403 | 无权限（非本人或非管理员） |
+| `NOT_FOUND` / `*_NOT_FOUND` | 404 | 目标资源不存在 |
+| `VALIDATION_ERROR` / `INVALID_*` | 400 | 参数校验失败 |
+| `CONFLICT` / `*_TAKEN` / `ALREADY_*` | 409 | 唯一性冲突或状态已变更 |
+| `PAYLOAD_TOO_LARGE` / `FILE_TOO_LARGE` | 413 | 请求体或上传文件超限 |
+| `INVALID_MIME` / `INVALID_DATA` / `INVALID_IMAGE` | 400 | 图片类型不支持、base64 非法或文件头与 MIME 不符 |
+| `SSE_CONNECTION_LIMIT` | 429 | 单用户超过 5 条连接或达到进程 SSE 总上限 |
+| `RATE_LIMITED` / `EMAIL_COOLDOWN` | 429 | 触发频率限制或验证码冷却 |
+| `MAIL_DISABLED` / `MAIL_FAILED` | 503 | 邮件服务未开启或发送失败 |
 
-每个响应带 `x-request-id`，服务端日志使用同一 ID，便于排查。
-
-## 2. 鉴权
+### 1.2 鉴权方式
 
 ```http
 Authorization: Bearer <token>
 ```
 
-获取令牌：
+- 令牌为服务端可撤销的随机会话令牌，登录/注册后由服务端返回 `token`、`expiresAt` 与 `user`。
+- 认证类、用户资料与贴吧审核接口返回 `Cache-Control: no-store`。
+- EventSource 先用 Bearer 调用 `POST /api/v1/notifications/stream-ticket`，返回 `{ ticket, expiresIn: 30 }`；随后通过 `?ticket=` 连接实时流。ticket 仅能消费一次，过期、重复消费或原会话注销均返回 401；URL 中的长期 `?token=` 已禁用。
 
-```bash
-curl -s -X POST http://localhost:8787/api/v1/auth/login \
-  -H 'content-type: application/json' \
-  -d '{"login":"banzhan","password":"demo1234"}'
-```
+## 二、接口总览
 
-返回：
+### 2.1 认证与账号安全（`/api/v1/auth`）
 
-```json
-{
-  "data": {
-    "token": "…",
-    "expiresAt": "2027-01-10T12:00:00.000Z",
-    "user": { "id": "u_me", "name": "半盏清茶", "role": "reader", "exp": 1492, "level": 2 }
-  }
-}
-```
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/register` | 公开 | 注册读者账号（支持可选邮箱 + 验证码） |
+| `POST` | `/api/v1/auth/login` | 公开 | 账号/昵称/邮箱 + 密码登录 |
+| `POST` | `/api/v1/auth/logout` | 需登录 | 退出当前会话 |
+| `GET` | `/api/v1/auth/me` | 需登录 | 获取当前登录用户信息 |
+| `GET` | `/api/v1/auth/check-handle` | 公开 | 检查登录账号是否可用（`?handle=`） |
+| `GET` | `/api/v1/auth/options` | 公开 | 查询邮箱验证是否启用（`mailEnabled`） |
+| `POST` | `/api/v1/auth/email-code` | 视用途 | 请求 6 位邮箱验证码（`purpose`: `register` / `bind` / `reset`） |
+| `POST` | `/api/v1/auth/bind-email` | 需登录 | 验证并绑定/更换邮箱（更换需当前密码） |
+| `POST` | `/api/v1/auth/change-password` | 需登录 | 修改密码（其他设备会话立即失效） |
+| `POST` | `/api/v1/auth/reset-password` | 公开 | 通过已验证邮箱重置密码（全部设备下线） |
+| `GET` | `/api/v1/auth/sessions` | 需登录 | 查看已登录设备列表 |
+| `DELETE` | `/api/v1/auth/sessions/:id` | 需登录 | 下线指定设备 |
+| `POST` | `/api/v1/auth/sessions/revoke-all` | 需登录 | 下线除当前设备外的全部会话 |
+| `POST` | `/api/v1/auth/demo` | 仅非生产 | 演示账号快捷登录（生产不可用） |
 
-- 令牌是服务端可撤销的随机会话令牌；数据库只存 SHA-256。
-- `POST /auth/logout` 撤销当前会话。
-- `GET /auth/sessions` 查看设备；`DELETE /auth/sessions/:id` 下线指定设备。
-- SSE 无法设置 Header，使用 `?token=<token>`。
+### 2.2 用户与关系（`/api/v1/users`）
 
-演示快捷登录（生产用 `ALLOW_DEMO_LOGIN=false` 关闭）：
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/users` | 公开 | 用户列表与搜索（`q`、`role`、`sort=exp\|followers\|new`） |
+| `GET` | `/api/v1/users/:id` | 公开 | 用户主页（含统计、关注状态及允许公开的贴吧认证信息） |
+| `PATCH` | `/api/v1/users/me` | 需登录 | 更新昵称、签名、头像、色相、地区等资料 |
+| `GET` | `/api/v1/users/:id/stats` | 公开 | 阅读、评论、获赞、粉丝统计 |
+| `GET` | `/api/v1/users/:id/followers` | 公开 | 粉丝列表 |
+| `GET` | `/api/v1/users/:id/following` | 公开 | 关注列表 |
+| `POST` / `DELETE` | `/api/v1/users/:id/follow` | 需登录 | 关注 / 取消关注 |
+| `GET` | `/api/v1/users/:id/books` | 公开 | 作者公开作品列表 |
+| `GET` | `/api/v1/users/:id/reviews` | 公开 | 用户书评 |
+| `GET` | `/api/v1/users/:id/booklists` | 公开 | 用户书单 |
+| `GET` | `/api/v1/users/:id/comments` | 公开 | 用户发表的评论 |
+| `GET` | `/api/v1/users/:id/activity` | 公开 | 最近活动时间线 |
 
-```bash
-curl -s -X POST http://localhost:8787/api/v1/auth/demo \
-  -H 'content-type: application/json' \
-  -d '{"handle":"banzhan"}'
-```
+### 2.3 书库、章节、排行与搜索
 
-## 3. 分页 / 排序 / 筛选
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/home` | 公开 | 首页聚合（轮播、推广位、公告、热评、榜单等，内置短缓存） |
+| `GET` | `/api/v1/books` | 公开 | 书库筛选与分页（`q`、`category`、`status`、`tags`、`minWords`、`maxWords`、`sort`） |
+| `GET` | `/api/v1/books/:id` | 公开 | 作品详情、统计、最新章节与同类推荐 |
+| `GET` | `/api/v1/books/:id/chapters` | 公开 | 作品章节目录（`order=asc\|desc`） |
+| `GET` | `/api/v1/books/:id/chapters/:index` | 公开 | 按章节序号读取正文（`track=false` 跳过阅读计数） |
+| `GET` | `/api/v1/chapters/:id` | 公开 | 按章节 ID 读取正文、前后章导航、段评统计与章节评价 |
+| `GET` | `/api/v1/chapters/:id/comments` | 公开 | 章节全部评论（章评 + 段评，供阅读页水合） |
+| `GET` / `POST` | `/api/v1/chapters/:id/danmaku` | 读公开 / 写登录 | 读取或发送章节弹幕 |
+| `POST` | `/api/v1/chapters/:id/rate` | 需登录 | 章节评价（`good` / `normal` / `bad`） |
+| `GET` | `/api/v1/books/:id/reviews` | 公开 | 作品书评列表 |
+| `GET` | `/api/v1/books/:id/hot-comments` | 公开 | 作品段评精选 |
+| `GET` | `/api/v1/books/:id/similar` | 公开 | 同类作品推荐 |
+| `GET` | `/api/v1/books/:id/stats` | 公开 | 作品详细统计 |
+| `GET` | `/api/v1/books/:id/booklists` | 公开 | 收录该作品的书单 |
+| `GET` | `/api/v1/rankings` | 公开 | 作品排行榜（`type=hot\|rise\|new\|done\|rating\|words`、`category`） |
+| `GET` | `/api/v1/categories` | 公开 | 分类列表及各分类作品数 |
+| `GET` | `/api/v1/search` | 公开 | 站内综合搜索（`q`、`type`） |
+| `GET` | `/api/v1/search/suggest` | 公开 | 搜索联想 |
+| `GET` | `/api/v1/search/hot` | 公开 | 热门搜索词 |
+| `GET` | `/api/v1/random/book` | 公开 | 随机推荐一本作品 |
 
-```
-?page=1&pageSize=20
-```
+### 2.4 评论、书评、书单与举报
 
-- `page` 从 1 开始，`pageSize` 最大 100。
-- 兼容 `limit` 作为 `pageSize`。
-- 书库排序：`hot | new | votes | rating | words | updated`。
-- 评论排序：`hot | new`。
-- 动态排序：`hot | new`。
-- 书单排序：`hot | new | saves`。
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/comments` | 公开 | 评论列表（`targetType=paragraph\|chapter\|review`，`targetId`，`sort=hot\|new`，`flat=1`） |
+| `GET` | `/api/v1/comments/paragraph-stats/:chapterId` | 公开 | 章节各段落评论统计与热评 |
+| `POST` | `/api/v1/comments` | 需登录 | 发表段评 / 章评 / 回复 |
+| `DELETE` | `/api/v1/comments/:id` | 需登录 | 删除自己的评论（管理员可删任意） |
+| `POST` | `/api/v1/comments/:id/like` | 需登录 | 点赞 / 取消点赞评论 |
+| `GET` / `POST` | `/api/v1/reviews` | 读公开 / 写登录 | 书评列表 / 发表书评 |
+| `PATCH` / `DELETE` | `/api/v1/reviews/:id` | 需登录 | 编辑 / 删除书评 |
+| `POST` | `/api/v1/reviews/:id/like` | 需登录 | 点赞 / 取消点赞书评 |
+| `GET` / `POST` | `/api/v1/booklists` | 读公开 / 写登录 | 主题书单列表 / 创建书单 |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/booklists/:id` | 读公开 / 写登录 | 书单详情 / 编辑 / 删除 |
+| `POST` | `/api/v1/booklists/:id/like` | 需登录 | 点赞 / 取消点赞书单 |
+| `POST` | `/api/v1/booklists/:id/save` | 需登录 | 收藏 / 取消收藏书单 |
+| `POST` / `DELETE` | `/api/v1/booklists/:id/books[/:bookId]` | 需登录 | 向书单添加或移除作品 |
+| `POST` | `/api/v1/reports` | 需登录 | 提交内容举报 |
+| `GET` | `/api/v1/reports/reasons` | 公开 | 获取举报原因选项 |
 
-## 4. 接口目录
-
-### 认证
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/v1/auth/register` | 注册并返回令牌 |
-| POST | `/api/v1/auth/login` | 登录 |
-| POST | `/api/v1/auth/logout` | 退出当前会话 |
-| GET | `/api/v1/auth/me` | 当前用户（含资料、经验、等级） |
-| POST | `/api/v1/auth/change-password` | 修改密码 |
-| GET | `/api/v1/auth/sessions` | 登录设备 |
-| DELETE | `/api/v1/auth/sessions/:id` | 下线指定设备 |
-| POST | `/api/v1/auth/sessions/revoke-all` | 下线其它设备 |
-| GET | `/api/v1/auth/check-handle` | 用户名可用性 |
-| POST | `/api/v1/auth/demo` | 演示账号快捷登录 |
-
-### 用户
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/users` | 用户列表（`q`、`role`、`sort`） |
-| GET | `/api/v1/users/:id` | 用户主页（含统计、关注状态） |
-| PATCH | `/api/v1/users/me` | 更新昵称 / 签名 / 色相 / 邮箱 |
-| GET | `/api/v1/users/:id/stats` | 阅读、评论、获赞、粉丝统计 |
-| GET | `/api/v1/users/:id/followers` | 粉丝 |
-| GET | `/api/v1/users/:id/following` | 关注 |
-| POST / DELETE | `/api/v1/users/:id/follow` | 关注 / 取关 |
-| GET | `/api/v1/users/:id/books` | 作者作品 |
-| GET | `/api/v1/users/:id/posts` | 用户动态 |
-| GET | `/api/v1/users/:id/reviews` | 用户书评 |
-| GET | `/api/v1/users/:id/booklists` | 用户书单 |
-| GET | `/api/v1/users/:id/activity` | 最近活动时间线 |
-
-### 书库 / 章节 / 排行 / 搜索
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/books` | 书库：`q`、`category`、`status`、`tags`、`featured`、`minWords`、`maxWords`、`sort` |
-| GET | `/api/v1/books/:id` | 详情 + 统计 + 关联推荐 + 最近章节 |
-| GET | `/api/v1/books/:id/chapters` | 目录（`order=asc/desc`） |
-| GET | `/api/v1/books/:id/chapters/:index` | 按序号读章节 |
-| GET | `/api/v1/chapters/:id` | 章节正文（记录历史 / 进度 / 阅读经验） |
-| GET | `/api/v1/books/:id/reviews` | 书评 |
-| GET | `/api/v1/books/:id/hot-comments` | 段评精选 |
-| GET | `/api/v1/books/:id/similar` | 同类推荐 |
-| GET | `/api/v1/books/:id/stats` | 作品数据 |
-| GET | `/api/v1/books/:id/booklists` | 收录该书单 |
-| POST | `/api/v1/books/:id/vote` | 投推荐票（按等级配额） |
-| POST | `/api/v1/books/:id/like` | 赞赏 / 取消 |
-| POST | `/api/v1/books/:id/urge` | 催更（每日 3 次） |
-| GET | `/api/v1/chapters/:id/danmaku` | 弹幕 |
-| POST | `/api/v1/chapters/:id/danmaku` | 发弹幕 |
-| POST | `/api/v1/chapters/:id/rate` | 章节评价：`good/normal/bad` |
-| GET | `/api/v1/rankings` | 榜单：`hot/rise/new/done/votes/likes/views` |
-| GET | `/api/v1/rankings/users` | 经验榜 |
-| GET | `/api/v1/categories` | 分类及作品数 |
-| GET | `/api/v1/search` | 搜索：`q`、`type=books/posts/users/topics/all` |
-| GET | `/api/v1/search/suggest` | 联想 |
-| GET | `/api/v1/search/hot` | 热词 |
-| GET | `/api/v1/home` | 首页聚合（缓存 10s） |
-| GET | `/api/v1/random/book` | 随机一本书 |
-
-### 评论（段评 / 章评 / 动态评论 / 书评回复）
+### 2.5 我的数据与身份认证（`/api/v1/me`，全部需登录）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/comments?targetType=&targetId=` | 默认两级树；`flat=1` 返回平铺 |
-| GET | `/api/v1/comments/paragraph-stats/:chapterId` | 各段落评论数与热评 |
-| POST | `/api/v1/comments` | 发表评论 / 回复 |
-| DELETE | `/api/v1/comments/:id` | 删除自己的评论（版主可删任意） |
-| POST | `/api/v1/comments/:id/like` | 点赞 / 取消 |
+| `GET` | `/api/v1/me/library` | 聚合拉取书架、阅读历史、阅读进度、书签、笔记与阅读时长 |
+| `GET` | `/api/v1/me/library/books` | 书架与历史展示所需的作品摘要 |
+| `GET` | `/api/v1/me/interactions` | 聚合拉取当前用户的关注、点赞与书单收藏集合 |
+| `GET` | `/api/v1/me/dashboard` | 个人主页概览 |
+| `GET` / `POST` / `DELETE` / `PATCH` | `/api/v1/me/shelf[/:bookId]` | 书架列表 / 加入 / 移出 / 置顶（`?pinned=true\|false`） |
+| `GET` / `DELETE` | `/api/v1/me/history` | 阅读历史 / 清空历史 |
+| `GET` / `PUT` | `/api/v1/me/progress[/:bookId]` | 读取或更新阅读进度（含段落级阅读锚点 `paraIndex` / `paraOffset`） |
+| `GET` / `POST` / `DELETE` | `/api/v1/me/bookmarks[/:id]` | 书签增删查 |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/me/notes[/:id]` | 划线笔记增删改查 |
+| `POST` / `GET` | `/api/v1/me/reading-log` · `/me/reading-stats` | 上报阅读时长与查看统计 |
+| `GET` / `PUT` | `/api/v1/me/settings` | 阅读器与界面偏好同步 |
+| `GET` / `POST` | `/api/v1/me/author-application` | 查看或提交认证作者申请 |
+| `GET` / `POST` | `/api/v1/me/tieba` | 查看或提交贴吧吧友认证 |
+| `PATCH` | `/api/v1/me/tieba/visibility` | 调整贴吧认证资料在个人主页的公开项 |
+| `GET` / `POST` | `/api/v1/me/export` · `/me/delete` | 导出个人数据 JSON / 注销账号（需密码） |
 
-评论目标：
-
-- `paragraph`：`targetId = ${chapterId}:${paraIndex}`，也可传 `chapterId` + `paraIndex`
-- `chapter`：`targetId = chapterId`
-- `post`：`targetId = postId`
-- `review`：`targetId = reviewId`
-
-创建段评：
-
-```bash
-curl -s -X POST http://localhost:8787/api/v1/comments \
-  -H "authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -d '{"targetType":"paragraph","chapterId":"b1-c1","paraIndex":3,"content":"这里有伏笔。"}'
-```
-
-### 动态 / 书评 / 书单 / 话题 / 举报
+### 2.6 创作中心（需登录，发布需作者/管理员权限）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET / POST | `/api/v1/posts` | 动态流 / 发动态（LV2） |
-| GET / PATCH / DELETE | `/api/v1/posts/:id` | 详情 / 编辑 / 删除 |
-| GET | `/api/v1/posts/:id/comments` | 动态评论 |
-| POST | `/api/v1/posts/:id/like` | 点赞 |
-| POST | `/api/v1/posts/:id/repost` | 转发 |
-| GET / POST | `/api/v1/reviews` | 书评列表 / 发表 |
-| PATCH / DELETE | `/api/v1/reviews/:id` | 编辑 / 删除 |
-| POST | `/api/v1/reviews/:id/like` | 点赞 |
-| GET / POST | `/api/v1/booklists` | 书单广场 / 创建 |
-| GET / PATCH / DELETE | `/api/v1/booklists/:id` | 详情 / 编辑 / 删除 |
-| POST | `/api/v1/booklists/:id/like` | 点赞 |
-| POST | `/api/v1/booklists/:id/save` | 收藏 |
-| POST | `/api/v1/booklists/:id/books` | 添加作品 `{ bookId }` |
-| DELETE | `/api/v1/booklists/:id/books/:bookId` | 移除作品 |
-| GET | `/api/v1/topics` | 话题 |
-| GET | `/api/v1/topics/:name` | 话题详情 + 最新动态 |
-| POST | `/api/v1/reports` | 举报 `{ targetType, targetId, reason, detail }` |
-| GET | `/api/v1/reports/reasons` | 举报原因选项 |
+| `GET` | `/api/v1/creator/books` | 我的作品列表（含私密状态） |
+| `GET` | `/api/v1/creator/stats` | 创作数据看板 |
+| `GET` / `PUT` / `DELETE` | `/api/v1/creator/drafts[/:bookId]` | 章节草稿读取、自动保存与删除 |
+| `POST` / `PATCH` / `DELETE` | `/api/v1/books[/:id]` | 创建、编辑（含封面）或软删除作品 |
+| `POST` | `/api/v1/books/:id/chapters` | 发布新章节（支持 `requestId` 幂等防重提交，自动通知收藏者） |
+| `PATCH` / `DELETE` | `/api/v1/chapters/:id` | 编辑或删除章节 |
 
-### 我的（需登录）
+### 2.7 通知与实时流（`/api/v1/notifications`，全部需登录）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/me/dashboard` | 个人主页概览 |
-| GET | `/api/v1/me/shelf` | 书架 |
-| POST / DELETE | `/api/v1/me/shelf/:bookId` | 加入 / 移出 |
-| PATCH | `/api/v1/me/shelf/:bookId?pinned=1` | 置顶（最多 8 本） |
-| GET / DELETE | `/api/v1/me/history` | 历史 / 清空 |
-| GET | `/api/v1/me/progress` | 全部进度 |
-| GET / PUT | `/api/v1/me/progress/:bookId` | 单本进度 |
-| GET / POST | `/api/v1/me/bookmarks` | 书签 |
-| DELETE | `/api/v1/me/bookmarks/:id` | 删除书签 |
-| GET / POST | `/api/v1/me/notes` | 笔记 |
-| PATCH / DELETE | `/api/v1/me/notes/:id` | 编辑 / 删除笔记 |
-| POST | `/api/v1/me/reading-log` | 上报阅读分钟数 |
-| GET | `/api/v1/me/reading-stats?days=30` | 阅读统计 / 连续天数 |
-| GET / PUT | `/api/v1/me/settings` | 阅读器 / 界面设置 |
-| GET | `/api/v1/me/level` | 等级、经验、每日/成长任务、经验明细 |
-| GET | `/api/v1/me/tasks` | 任务列表 |
-| POST | `/api/v1/me/checkin` | 签到 |
-| GET | `/api/v1/me/vote-quota` | 今日推荐票额度 |
-| GET | `/api/v1/me/votes` | 今日已投票 |
-| GET | `/api/v1/me/urges` | 今日催更 |
-| GET | `/api/v1/me/checkins` | 签到记录 |
-| GET | `/api/v1/me/export` | 导出个人数据 JSON |
-| POST | `/api/v1/me/delete` | 注销（需要密码） |
+| `GET` | `/api/v1/notifications` | 通知列表（支持 `type`、`unread=1`） |
+| `GET` | `/api/v1/notifications/counts` | 分类未读数 |
+| `GET` | `/api/v1/notifications/stream` | SSE 实时通知流（事件：`connected`、`notification`，25s 心跳） |
+| `POST` | `/api/v1/notifications/stream-ticket` | Bearer 鉴权，签发 30 秒有效的一次性 ticket；单用户最多 5 条 SSE，进程上限由 `SSE_MAX_CONNECTIONS` 设置 |
+| `GET` / `PUT` | `/api/v1/notifications/prefs` | 通知偏好与免打扰时段 |
+| `POST` | `/api/v1/notifications/:id/read` · `/read-all` · `/read-batch` | 单条 / 全部 / 批量标为已读 |
+| `DELETE` | `/api/v1/notifications/:id` · `/read` | 删除单条或清空已读通知 |
 
-### 通知
+### 2.8 站点、推广位、上传与 SEO
+
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/site` · `/promos` · `/promo-slots` · `/credits` · `/announcements` | 公开 | 站点信息、推广位、鸣谢与公告 |
+| `POST` / `GET` / `DELETE` | `/api/v1/promo-requests` · `/me/promo-requests[/:id]` | 需登录 | 提交、查看或撤回推广位申请 |
+| `POST` / `GET` | `/api/v1/uploads` · `/uploads/limits` | 写登录 / 读公开 | 输入 PNG/JPEG/WebP/GIF（<= 4MB），统一输出去 EXIF 的 WebP；multipart `file` + 可选 `purpose=image\|cover\|avatar`，兼容 base64 JSON；封面响应含 `thumbnailUrl` |
+| `GET` | `/robots.txt` · `/sitemap.xml` · `/rss.xml` · `/feed.json` | 公开 | 搜索引擎与订阅输出 |
+| `GET` | `/og/site.png` · `/og/book/:id.png` · 对应 `.svg` | 公开 | 1200×630 PNG 分享图与兼容 SVG，ETag/304 |
+| `GET` | `/sitemap-index.xml` · `/sitemap-:part.xml` | 公开 | 每片最多 10,000 URL，ETag/304 |
+| `GET` | `/api/metrics[?format=prom]` | 运维鉴权 | JSON / Prometheus 指标，`x-metrics-token` 校验，两种格式均 no-store |
+| `GET` | `/seo/meta` · `/seo/render` · `/seo/health` | 公开 | SEO 元数据与爬虫渲染兜底 |
+
+### 2.9 管理后台（`/api/v1/admin`，需 `admin` 权限）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/notifications` | 列表：`type`、`unread=1` |
-| GET | `/api/v1/notifications/counts` | 分类未读数 |
-| GET | `/api/v1/notifications/stream` | SSE |
-| GET / PUT | `/api/v1/notifications/prefs` | 偏好 / 免打扰 / 邮件摘要 |
-| POST | `/api/v1/notifications/:id/read` | 单条已读 |
-| POST | `/api/v1/notifications/read-all` | 全部已读（可按 `type`） |
-| POST | `/api/v1/notifications/read-batch` | 批量已读 |
-| DELETE | `/api/v1/notifications/read` | 清空已读 |
-| DELETE | `/api/v1/notifications/:id` | 删除 |
-| POST | `/api/v1/notifications/simulate` | 模拟互动（演示） |
+| `GET` | `/api/v1/admin/overview` | 站内统计与待审核概览 |
+| `GET` / `PATCH` | `/api/v1/admin/author-applications[/:id]` | 查看与审核认证作者申请 |
+| `GET` / `PATCH` | `/api/v1/admin/tieba-applications[/:id]` | 查看与审核贴吧吧友认证 |
+| `GET` / `PATCH` | `/api/v1/admin/users[/:id]` | 用户搜索、角色/状态/经验调整 |
+| `GET` / `POST` | `/api/v1/admin/users/:id/sessions` · `/revoke-sessions` | 查看会话与强制下线 |
+| `GET` / `PATCH` | `/api/v1/admin/content[/:type/:id]` | 评论/书评/动态隐藏、恢复与删除 |
+| `GET` / `PATCH` | `/api/v1/admin/reports[/:id]` | 举报处理与回执通知 |
+| `GET` / `PATCH` | `/api/v1/admin/promo-requests[/:id]` | 推广位申请审批 |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/admin/announcements[/:id]` · `/promos[/:id]` | 公告与推广位管理 |
+| `POST` | `/api/v1/admin/broadcast` | 按角色发送系统广播 |
+| `GET` | `/api/v1/admin/audit-logs` · `/search-logs` · `/schema` | 审计日志、搜索热词与数据库完整性状态 |
+| `POST` | `/api/v1/admin/maintenance/recount` · `/cleanup` | 重算统计计数与清理过期数据 |
 
-### 创作中心
+## 三、前端服务层对接对照
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/creator/books` | 我的作品（含私密 / 已删除） |
-| GET | `/api/v1/creator/stats` | 数据看板 |
-| GET | `/api/v1/creator/drafts` | 草稿列表 |
-| GET / PUT / DELETE | `/api/v1/creator/drafts/:bookId` | 读取 / 自动保存 / 删除草稿 |
-| POST | `/api/v1/books` | 创建作品 |
-| PATCH / DELETE | `/api/v1/books/:id` | 编辑 / 软删除 |
-| POST | `/api/v1/books/:id/chapters` | 发布章节（自动清草稿、通知收藏者） |
-| PATCH / DELETE | `/api/v1/chapters/:id` | 编辑 / 删除章节 |
+前端通过 `src/lib/api.ts` 统一封装 `fetch`、超时控制、Bearer 注入、401 会话清理与 `ApiError` 解析，各 Zustand 服务已对接如下接口：
 
-### 推广位 / 站点
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/site` | 站点信息、分类、公告、推广位说明、统计 |
-| GET | `/api/v1/promos` | 推广位（`position`） |
-| GET | `/api/v1/promo-slots` | 可申请推广位 |
-| GET | `/api/v1/credits` | 共建者鸣谢 |
-| GET | `/api/v1/announcements` | 公告 |
-| POST | `/api/v1/promo-requests` | 提交申请 |
-| GET | `/api/v1/me/promo-requests` | 我的申请 |
-| GET | `/api/v1/me/promo-requests/:id` | 申请详情 |
-| DELETE | `/api/v1/me/promo-requests/:id` | 撤回待审申请 |
-
-### 上传
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/v1/uploads` | `{ mimeType, data(base64) }`，≤4MB |
-| GET | `/api/v1/uploads/limits` | 限制说明 |
-
-返回 `{ url: "/uploads/…" }`，静态文件由同一服务提供。
-
-### SEO / 订阅
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/robots.txt` | robots |
-| GET | `/sitemap.xml` | 全站 sitemap |
-| GET | `/rss.xml` | RSS 2.0 |
-| GET | `/feed.json` | JSON Feed 1.1 |
-| GET | `/seo/meta?path=/book/b1` | 路由 SEO 元数据 |
-| GET | `/seo/render?path=/book/b1` | 爬虫完整 HTML |
-| GET | `/og/site.svg` | 站点分享图 |
-| GET | `/og/book/:id.svg` | 作品分享图 |
-
-`/seo/render` 返回完整 HTML，包含 `<title>`、description、canonical、Open Graph、Twitter Card、schema.org JSON-LD 与正文。Nginx 动态渲染示例见 `deploy/nginx.conf.example`。
-
-### 管理后台（`admin` / `editor`）
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/admin/overview` | 概览 / 待处理 |
-| GET | `/api/v1/admin/users` | 用户管理 |
-| PATCH | `/api/v1/admin/users/:id` | 角色 / 状态 / 经验 / 昵称 |
-| GET | `/api/v1/admin/users/:id/sessions` | 设备 |
-| POST | `/api/v1/admin/users/:id/revoke-sessions` | 强制下线 |
-| GET | `/api/v1/admin/content?type=comments\|posts\|reviews` | 内容审核 |
-| PATCH | `/api/v1/admin/content/:type/:id` | `{ action: hide/restore/delete, reason }` |
-| GET / PATCH | `/api/v1/admin/reports[/:id]` | 举报处理 |
-| GET / PATCH | `/api/v1/admin/promo-requests[/:id]` | 推广位审批 |
-| GET / POST / PATCH / DELETE | `/api/v1/admin/announcements[/:id]` | 公告 |
-| GET / POST / PATCH / DELETE | `/api/v1/admin/promos[/:id]` | 推广位 |
-| POST | `/api/v1/admin/broadcast` | 按角色广播 |
-| GET | `/api/v1/admin/audit-logs` | 审计日志 |
-| GET | `/api/v1/admin/search-logs` | 搜索热词 |
-| POST | `/api/v1/admin/maintenance/recount?full=1` | 重算结构计数；`full=1` 重建互动计数 |
-| POST | `/api/v1/admin/maintenance/cleanup` | 清理过期数据 |
-| GET | `/api/v1/admin/schema` | 表列表 + 完整性 |
-
-## 5. 关键示例
-
-### 首页
-
-```bash
-curl -s http://localhost:8787/api/v1/home
-```
-
-返回 `hero`、`promos`、`announcements`、`stats`、`featured`、`fresh`、`updated`、`done`、`rankings`、`hotComments`、`posts`、`categories`。
-
-### 阅读章节
-
-```bash
-curl -s http://localhost:8787/api/v1/chapters/b1-c1 \
-  -H "authorization: Bearer $TOKEN"
-```
-
-```json
-{
-  "data": {
-    "chapter": {
-      "id": "b1-c1",
-      "index": 0,
-      "title": "第一章 山中一日",
-      "paragraphs": ["…"],
-      "wordCount": 1832
-    },
-    "navigation": { "prev": null, "next": { "id": "b1-c2", "title": "第二章 铜铃吞月" }, "total": 142 },
-    "stats": {
-      "paragraphComments": [{ "index": 3, "count": 6 }],
-      "chapterComments": 14,
-      "danmaku": 21
-    },
-    "rating": { "good": 0, "normal": 0, "bad": 0, "mine": null },
-    "progress": { "chapterIndex": 0, "percent": 0 }
-  }
-}
-```
-
-### 书架
-
-```bash
-curl -s -X POST http://localhost:8787/api/v1/me/shelf/b1 \
-  -H "authorization: Bearer $TOKEN"
-# { "data": { "inShelf": true } }
-```
-
-### 签到 / 等级
-
-```bash
-curl -s -X POST http://localhost:8787/api/v1/me/checkin \
-  -H "authorization: Bearer $TOKEN"
-# { "data": { "ok": true, "reward": 10, "streak": 7, "exp": 1502 } }
-
-curl -s http://localhost:8787/api/v1/me/level \
-  -H "authorization: Bearer $TOKEN"
-```
-
-### 通知 SSE
-
-```js
-const es = new EventSource(`http://localhost:8787/api/v1/notifications/stream?token=${token}`)
-es.addEventListener('notification', (e) => {
-  const n = JSON.parse(e.data)
-  console.log(n.type, n.title, n.link)
-})
-```
-
-## 6. 前端接入对照
-
-现有前端 service → 后端接口：
-
-| 前端 service / 动作 | 后端接口 |
+| 前端模块 | 对应后端接口 |
 | --- | --- |
-| `user.service.ts` `login/register/logout` | `/auth/login`、`/auth/register`、`/auth/logout` |
-| `useCurrentUser` / `useUser` | `GET /auth/me`、`GET /users/:id` |
-| `updateProfile` | `PATCH /users/me` |
-| `toggleFollow` | `POST /users/:id/follow` |
-| `book.service.ts` `useBooks/searchBooks/rankBooks` | `GET /books`、`GET /search`、`GET /rankings` |
-| `useBook/relatedBooks` | `GET /books/:id`、`GET /books/:id/similar` |
-| `useChapters/useChapter` | `GET /books/:id/chapters`、`GET /chapters/:id` |
-| `toggleShelf/recordHistory` | `POST /me/shelf/:id`、`GET/PUT /me/progress`、`GET /me/history` |
-| `vote/toggleLike/urge` | `POST /books/:id/vote`、`/like`、`/urge` |
-| `createBook/publishChapter/saveDraft` | `POST /books`、`POST /books/:id/chapters`、`PUT /creator/drafts/:id` |
-| `social.service.ts` `toggleLikePost/createPost/repost` | `POST /posts`、`/posts/:id/like`、`/posts/:id/repost` |
-| `addComment/deleteComment/toggleLikeComment` | `GET/POST /comments`、`DELETE /comments/:id`、`POST /comments/:id/like` |
-| `addReview/toggleLikeReview` | `POST /reviews`、`POST /reviews/:id/like` |
-| `createBookList/toggleLikeList/toggleSaveList` | `POST /booklists`、`/like`、`/save` |
-| `reader.service.ts` 设置 / 进度 / 书签 / 笔记 / 弹幕 / 时长 | `/me/settings`、`/me/progress`、`/me/bookmarks`、`/me/notes`、`/chapters/:id/danmaku`、`/me/reading-log` |
-| `level.service.ts` `checkIn/addExp/任务` | `/me/checkin`、`/me/level`、`/me/tasks` |
-| `notification.service.ts` 列表 / 已读 / 偏好 / 模拟 | `/notifications*`、`/notifications/prefs`、`/notifications/simulate` |
-| `ui.service.ts` 主题 / 搜索历史 | 主题可留在本地；搜索历史可用 `/search/hot` + 本地 |
-
-接入建议：
-
-1. 新增 `src/lib/api.ts` 封装 `fetch`、令牌注入、错误码 -> toast。
-2. 登录成功后把 token 写入 `localStorage`，启动时 `GET /auth/me` 校验。
-3. 保留 zustand 作为缓存层，把 service 方法改为异步接口调用；页面组件不用动。
-4. 段评使用 `/comments?targetType=paragraph&targetId=chapterId:index` 与 `/comments/paragraph-stats/:chapterId`。
-5. SSE 在 `AppShell` 挂载 EventSource，收到 `notification` 后刷新未读计数。
-6. 阅读页每 30 秒 `POST /me/reading-log` 与 `PUT /me/progress/:bookId`，避免一次性写入。
-
-## 7. 集成检查清单
-
-- [ ] 修改 `DEMO_PASSWORD`，关闭 `ALLOW_DEMO_LOGIN`
-- [ ] 配置 `CORS_ORIGINS` 为真实前端域名
-- [ ] 设置 `METRICS_TOKEN`，仅内网访问 `/api/metrics`
-- [ ] 反向代理关闭 SSE 缓冲
-- [ ] 定时备份 `server/data/backups/`
-- [ ] 日志接入采集（JSON 行）
-- [ ] 监控 `/api/health`、`/api/ready`、5xx 比例、P99
+| `app/root.tsx` + `user.service.ts` | `POST /auth/login`、`POST /auth/register`、`POST /auth/logout`、`GET /auth/me`、`PATCH /users/me` |
+| `book.service.ts` | `GET /me/library`、`POST/DELETE/PATCH /me/shelf/:bookId`、`DELETE /me/history`、`POST/PATCH /books`、`POST /books/:id/chapters` |
+| `reader.service.ts` + `use-reading-position.ts` | `PUT /me/progress/:bookId`、`POST/DELETE /me/bookmarks`、`POST/DELETE /me/notes`、`POST /chapters/:id/danmaku`、`POST /chapters/:id/rate`、`POST /me/reading-log` |
+| `social.service.ts` | `GET /me/interactions`、`POST /users/:id/follow`、`POST/DELETE /comments`、`POST /comments/:id/like`、`POST/DELETE /reviews`、`POST /reviews/:id/like`、`POST /booklists`、`POST /booklists/:id/like\|save` |
+| `notification.service.ts` | `GET /notifications`、`GET/PUT /notifications/prefs`、`POST /notifications/:id/read`、`POST /notifications/read-all`、`DELETE /notifications/:id\|read` |
+| `AccountSecurity.tsx` / `AuthorApplications.tsx` / `TiebaVerification.tsx` | `/auth/email-code`、`/auth/bind-email`、`/auth/change-password`、`/auth/reset-password`、`/me/author-application`、`/me/tieba*`、`/admin/*-applications*` |

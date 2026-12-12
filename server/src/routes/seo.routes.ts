@@ -1,6 +1,8 @@
 import { config } from '../config.ts'
+import sharp from 'sharp'
+import { seoResponse } from '../lib/seo-response.ts'
 import { HttpError, sendJson, sendText, type Router } from '../lib/http.ts'
-import { buildJsonFeed, buildRobots, buildRss, buildSitemap, getSeoPage, ogBookSvg, ogSiteSvg, renderSeoHtml } from '../services/seo.service.ts'
+import { buildJsonFeed, buildRobots, buildRss, buildSitemap, buildSitemapIndex, getSeoPage, ogBookSvg, ogSiteSvg, renderSeoHtml } from '../services/seo.service.ts'
 
 const CACHE_LONG = 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400'
 const CACHE_HTML = 'public, max-age=300, s-maxage=600, stale-while-revalidate=86400'
@@ -14,45 +16,46 @@ export function registerSeoRoutes(router: Router): void {
   }, { summary: 'robots.txt', tags: ['seo'] })
 
   router.get('/sitemap.xml', (ctx) => {
-    sendText(ctx.res, 200, buildSitemap(), 'application/xml; charset=utf-8', {
-      'cache-control': CACHE_LONG,
-    })
-    return undefined
+    return seoResponse(ctx, 'sitemap', 'application/xml; charset=utf-8', () => buildSitemap())
   }, { summary: '全站 sitemap（作品 / 章节 / 作者 / 静态页）', tags: ['seo'] })
 
-  router.get('/rss.xml', (ctx) => {
-    sendText(ctx.res, 200, buildRss(), 'application/rss+xml; charset=utf-8', {
-      'cache-control': CACHE_LONG,
+  router.get('/sitemap-index.xml', (ctx) => seoResponse(ctx, 'sitemap-index', 'application/xml; charset=utf-8', buildSitemapIndex), { summary: 'Sitemap 分片索引', tags: ['seo'] })
+  router.get('/sitemap-:part.xml', (ctx) => {
+    const part = Number(ctx.params.part)
+    if (!Number.isSafeInteger(part) || part < 1) throw new HttpError(404, 'Sitemap 不存在', 'NOT_FOUND')
+    return seoResponse(ctx, `sitemap-part:${part}`, 'application/xml; charset=utf-8', () => {
+      const xml = buildSitemap(part)
+      if (!xml) throw new HttpError(404, 'Sitemap 不存在', 'NOT_FOUND')
+      return xml
     })
-    return undefined
+  }, { summary: '每片最多 10000 URL 的 sitemap', tags: ['seo'] })
+
+  router.get('/rss.xml', (ctx) => {
+    return seoResponse(ctx, 'rss', 'application/rss+xml; charset=utf-8', buildRss)
   }, { summary: 'RSS 2.0 最近更新', tags: ['seo'] })
 
   router.get('/feed.json', (ctx) => {
-    sendText(ctx.res, 200, buildJsonFeed(), 'application/feed+json; charset=utf-8', {
-      'cache-control': CACHE_LONG,
-    })
-    return undefined
+    return seoResponse(ctx, 'feed', 'application/feed+json; charset=utf-8', buildJsonFeed)
   }, { summary: 'JSON Feed 1.1', tags: ['seo'] })
 
   router.get('/og/site.svg', (ctx) => {
-    sendText(ctx.res, 200, ogSiteSvg(), 'image/svg+xml; charset=utf-8', {
-      'cache-control': CACHE_LONG,
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
-      'x-content-type-options': 'nosniff',
-    })
-    return undefined
+    return seoResponse(ctx, 'og:site:svg', 'image/svg+xml; charset=utf-8', ogSiteSvg)
   }, { summary: '站点 OG 图（SVG）', tags: ['seo'] })
 
   router.get('/og/book/:id.svg', (ctx) => {
+    return seoResponse(ctx, `og:book:${ctx.params.id}:svg`, 'image/svg+xml; charset=utf-8', () => {
+      const svg = ogBookSvg(ctx.params.id ?? '')
+      if (!svg) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+      return svg
+    })
+  }, { summary: '书籍动态 OG 图（SVG）', tags: ['seo'] })
+
+  router.get('/og/site.png', (ctx) => seoResponse(ctx, 'og:site:png', 'image/png', () => sharp(Buffer.from(ogSiteSvg())).png().toBuffer()), { summary: '站点分享 PNG', tags: ['seo'] })
+  router.get('/og/book/:id.png', (ctx) => seoResponse(ctx, `og:book:${ctx.params.id}:png`, 'image/png', () => {
     const svg = ogBookSvg(ctx.params.id ?? '')
     if (!svg) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-    sendText(ctx.res, 200, svg, 'image/svg+xml; charset=utf-8', {
-      'cache-control': CACHE_LONG,
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
-      'x-content-type-options': 'nosniff',
-    })
-    return undefined
-  }, { summary: '书籍动态 OG 图（SVG）', tags: ['seo'] })
+    return sharp(Buffer.from(svg)).png().toBuffer()
+  }), { summary: '作品分享 PNG', tags: ['seo'] })
 
   /**
    * 动态渲染：把前端路由交给后端输出完整 HTML。

@@ -1,5 +1,9 @@
 import { count, run } from '../db/client.ts'
 import { logger } from '../lib/logger.ts'
+import { db } from '../db/client.ts'
+import { startChapterViewFlush, stopChapterViewFlush } from './chapter-views.ts'
+import { cache } from './cache.ts'
+import { cleanupUploads } from '../services/upload.service.ts'
 
 /** 轻量后台任务：清理过期会话、刷新热度、维护搜索日志。 */
 const timers: NodeJS.Timeout[] = []
@@ -33,9 +37,12 @@ async function refreshHotScores() {
   `)
   const total = count("SELECT COUNT(*) AS n FROM books WHERE visibility = 'public'")
   logger.debug('job.refreshHotScores', { books: total })
+  cache.invalidate('home:')
+  cache.invalidate('rankings:')
 }
 
 export function startJobs(): void {
+  startChapterViewFlush((error) => logger.error('job.flushViews.failed', { err: String(error) }))
   if (process.env.DISABLE_JOBS === 'true') {
     logger.info('jobs.disabled')
     return
@@ -56,11 +63,37 @@ export function startJobs(): void {
   hotTimer.unref()
 
   timers.push(sessionTimer, logsTimer, hotTimer)
+  const checkpointTimer = setInterval(() => {
+    try { db.exec('PRAGMA wal_checkpoint(PASSIVE)') } catch (error) { logger.error('job.checkpoint.failed', { err: String(error) }) }
+  }, 3600_000)
+  let optimizedDay = ''
+  const optimizeTimer = setInterval(() => {
+    const now = new Date()
+    const day = now.toISOString().slice(0, 10)
+    if (now.getHours() !== 3 || optimizedDay === day) return
+    try {
+      db.exec('PRAGMA optimize')
+      optimizedDay = day
+    } catch (error) { logger.error('job.optimize.failed', { err: String(error) }) }
+  }, 30 * 60_000)
+  checkpointTimer.unref()
+  optimizeTimer.unref()
+  timers.push(checkpointTimer, optimizeTimer)
+  let cleaningUploads = false
+  const uploadTimer = setInterval(async () => {
+    if (cleaningUploads) return
+    cleaningUploads = true
+    try { await cleanupUploads() } catch (error) { logger.error('job.cleanupUploads.failed', { err: String(error) }) }
+    finally { cleaningUploads = false }
+  }, 3600_000)
+  uploadTimer.unref()
+  timers.push(uploadTimer)
   refreshHotScores().catch((err) => logger.error('job.refreshHotScores.failed', { err: String(err) }))
   logger.info('jobs.started', { intervals: ['10m sessions', '6h search logs', '5m hot scores'] })
 }
 
 export function stopJobs(): void {
+  stopChapterViewFlush()
   for (const timer of timers) clearInterval(timer)
   timers.length = 0
 }

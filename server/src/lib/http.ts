@@ -1,11 +1,14 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { isIP } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
 
 import { config } from '../config.ts'
 import type { AuthUser } from '../types.ts'
 import { authenticate, extractBearer } from './auth.ts'
 import { pageMeta, type PageInput } from './utils.ts'
+import { RateLimiter } from './rate-limit.ts'
 
 export class HttpError extends Error {
   status: number
@@ -162,6 +165,7 @@ export function noContent(res: ServerResponse): void {
 }
 
 export function readBody(req: IncomingMessage, limit: number): Promise<unknown> {
+  if (String(req.headers['content-type'] ?? '').startsWith('multipart/form-data')) return readMultipart(req, limit)
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
@@ -194,6 +198,24 @@ export function readBody(req: IncomingMessage, limit: number): Promise<unknown> 
     })
     req.on('error', reject)
   })
+}
+
+async function readMultipart(req: IncomingMessage, limit: number): Promise<Record<string, FormDataEntryValue>> {
+  let size = 0
+  const body = (Readable.toWeb(req) as ReadableStream<Uint8Array>).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength
+      if (size > limit) throw new HttpError(413, '请求体过大', 'PAYLOAD_TOO_LARGE')
+      controller.enqueue(chunk)
+    },
+  }))
+  try {
+    const request = new Request('http://localhost/uploads', { method: 'POST', headers: { 'content-type': String(req.headers['content-type']) }, body, duplex: 'half' } as RequestInit)
+    return Object.fromEntries(await request.formData())
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, '上传表单格式不正确', 'INVALID_DATA')
+  }
 }
 
 export function bodyObject(body: unknown): Record<string, unknown> {
@@ -230,25 +252,18 @@ export function serveStatic(res: ServerResponse, root: string, relative: string)
 
 /* ───────────────────────── 请求处理 ───────────────────────── */
 
-const rateBuckets = new Map<string, { resetAt: number; count: number }>()
+const rateBuckets = new RateLimiter(config.rateLimitWindowMs, 50_000)
 
-function rateLimited(key: string): boolean {
-  const now = Date.now()
-  const bucket = rateBuckets.get(key)
-  if (!bucket || bucket.resetAt <= now) {
-    rateBuckets.set(key, { resetAt: now + config.rateLimitWindowMs, count: 1 })
-    return false
-  }
-  bucket.count += 1
-  return bucket.count > config.rateLimitMax
+function rateLimited(key: string, max = config.rateLimitMax): boolean {
+  return rateBuckets.limited(key, max)
 }
 
-setInterval(() => {
-  const now = Date.now()
-  for (const [key, bucket] of rateBuckets) {
-    if (bucket.resetAt <= now) rateBuckets.delete(key)
-  }
-}, 60_000).unref()
+const rateCleanup = setInterval(() => rateBuckets.cleanup(), 60_000)
+rateCleanup.unref()
+
+export function stopHttpMaintenance(): void {
+  clearInterval(rateCleanup)
+}
 
 function corsHeaders(origin: string | undefined): Record<string, string> {
   const allowAll = config.corsOrigins.includes('*')
@@ -264,8 +279,8 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
 }
 
 function clientIp(req: IncomingMessage): string {
-  const forwarded = req.headers['x-forwarded-for']
-  if (typeof forwarded === 'string' && forwarded) return forwarded.split(',')[0]!.trim()
+  const forwarded = req.headers['x-real-ip']
+  if (config.trustProxy && typeof forwarded === 'string' && isIP(forwarded)) return forwarded
   return req.socket.remoteAddress ?? 'unknown'
 }
 
@@ -308,13 +323,31 @@ export function createRequestHandler(options: ServerOptions) {
 
       // /api/docs 与 /api/openapi.json 由 index.ts 注册为普通路由
       const matched = options.router.match(method, pathname)
+      const authPath = matched?.route.pattern ?? ''
+      if (method !== 'GET' && method !== 'HEAD') {
+        const sensitive = authPath === '/api/v1/uploads' ? ['upload', 12] as const
+          : authPath === '/api/v1/notifications/stream-ticket' ? ['stream-ticket', 30] as const
+            : /\/(comments|reviews|posts|danmaku)(\/|$)/.test(authPath) ? ['social', 40] as const : null
+        if (sensitive && rateLimited(`${ip}:${sensitive[0]}`, sensitive[1])) throw new HttpError(429, '操作频繁，请稍后再试', 'RATE_LIMITED')
+      }
+      const isAuth = authPath?.startsWith('/api/v1/auth/')
+      if (authPath.startsWith('/api/v1/notifications')) res.setHeader('cache-control', 'no-store')
+      if (authPath?.startsWith('/api/v1/me/tieba') || authPath?.startsWith('/api/v1/admin/tieba-applications') || authPath?.startsWith('/api/v1/users/')) {
+        res.setHeader('cache-control', 'no-store')
+      }
+      if (isAuth) {
+        res.setHeader('cache-control', 'no-store')
+        const limits: Record<string, number> = { register: 10, login: 20, 'change-password': 8, 'email-code': 6, 'reset-password': 10, 'bind-email': 8 }
+        const limit = limits[authPath.slice('/api/v1/auth/'.length)]
+        if (method === 'POST' && limit && rateLimited(`${ip}:${authPath}`, limit)) {
+          throw new HttpError(429, '操作频繁，请稍后再试', 'RATE_LIMITED')
+        }
+      }
       const body =
-        method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readBody(req, config.bodyLimit) : {}
+        method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readBody(req, isAuth ? Math.min(16_384, config.bodyLimit) : config.bodyLimit) : {}
 
       const bearer = extractBearer(typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined)
-      // SSE 无法设置 Authorization，允许用 query token 兜底
-      const fallbackToken = url.searchParams.get('token') ?? undefined
-      const auth = authenticate(bearer ?? fallbackToken)
+      const auth = authenticate(bearer)
 
       const ctx: Context = {
         req,
@@ -341,7 +374,7 @@ export function createRequestHandler(options: ServerOptions) {
       if (matched.route.meta.auth && !ctx.user) {
         throw new HttpError(401, '请先登录', 'UNAUTHORIZED')
       }
-      if (matched.route.meta.admin && ctx.user?.role !== 'admin' && ctx.user?.role !== 'editor') {
+      if (matched.route.meta.admin && ctx.user?.role !== 'admin') {
         throw new HttpError(403, '需要管理员权限', 'FORBIDDEN')
       }
 

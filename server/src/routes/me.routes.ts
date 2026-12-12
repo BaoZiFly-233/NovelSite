@@ -1,3 +1,5 @@
+import { applyForAuthor, latestApplication } from '../services/author-application.service.ts'
+import { myTieba, submitTieba, updateVisibility } from '../services/tieba.service.ts'
 import { paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, queryBool, required, user } from '../lib/params.ts'
 import { levelSummary, checkIn, voteQuota } from '../services/level.service.ts'
@@ -10,6 +12,9 @@ import {
   exportData,
   getProgress,
   getSettings,
+  interactions,
+  library,
+  libraryBooks,
   listBookmarks,
   listHistory,
   listNotes,
@@ -21,7 +26,7 @@ import {
   removeNote,
   requestDeletion,
   setProgress,
-  toggleShelf,
+  setShelf,
   updateNote,
   updateSettings,
 } from '../services/me.service.ts'
@@ -35,20 +40,40 @@ export function registerMeRoutes(router: Router): void {
     tags: ['me'],
   })
 
+  router.get('/api/v1/me/tieba', (ctx) => myTieba(user(ctx).id), { auth: true, summary: '我的吧友认证', tags: ['me'] })
+  router.patch('/api/v1/me/tieba/visibility', (ctx) => updateVisibility(user(ctx).id, body(ctx)), { auth: true, summary: '设置主页贴吧资料公开范围', tags: ['me'] })
+  router.post('/api/v1/me/tieba', (ctx) => submitTieba(user(ctx).id, body(ctx)), { auth: true, summary: '提交吧友认证', tags: ['me'] })
+
+  router.get('/api/v1/me/author-application', (ctx) => latestApplication(user(ctx).id), {
+    auth: true, summary: '查看我的作者申请', tags: ['me'],
+  })
+  router.post('/api/v1/me/author-application', (ctx) => applyForAuthor(user(ctx), body(ctx).statement), {
+    auth: true, summary: '申请作者认证', tags: ['me'],
+  })
+
   /* ── 书架 ── */
+  router.get('/api/v1/me/interactions', (ctx) => interactions(user(ctx).id), {
+    summary: '我的关注、点赞与书单收藏', auth: true, tags: ['me'],
+  })
+  router.get('/api/v1/me/library', (ctx) => library(user(ctx).id), {
+    summary: '收藏与阅读位置', auth: true, tags: ['me'],
+  })
+  router.get('/api/v1/me/library/books', (ctx) => libraryBooks(user(ctx).id), {
+    summary: '书架展示所需的作品摘要', auth: true, tags: ['me'],
+  })
   router.get('/api/v1/me/shelf', (ctx) => {
     const p = page(ctx, 24)
     const result = listShelf(user(ctx).id, ctx.user, p)
     paginated(ctx.res, result.items, p, result.total)
   }, { summary: '我的书架', auth: true, tags: ['me'] })
 
-  router.post('/api/v1/me/shelf/:bookId', (ctx) => toggleShelf(user(ctx), param(ctx, 'bookId')), {
-    summary: '加入 / 移出书架',
+  router.post('/api/v1/me/shelf/:bookId', (ctx) => setShelf(user(ctx), param(ctx, 'bookId'), true), {
+    summary: '加入书架',
     auth: true,
     tags: ['me'],
   })
 
-  router.delete('/api/v1/me/shelf/:bookId', (ctx) => toggleShelf(user(ctx), param(ctx, 'bookId')), {
+  router.delete('/api/v1/me/shelf/:bookId', (ctx) => setShelf(user(ctx), param(ctx, 'bookId'), false), {
     summary: '移出书架',
     auth: true,
     tags: ['me'],
@@ -83,14 +108,7 @@ export function registerMeRoutes(router: Router): void {
   }), { summary: '单本阅读进度', auth: true, tags: ['me'] })
 
   router.put('/api/v1/me/progress/:bookId', (ctx) => {
-    const input = body(ctx)
-    return setProgress(
-      user(ctx),
-      param(ctx, 'bookId'),
-      input.chapterId ? String(input.chapterId) : null,
-      Number(input.chapterIndex ?? 0),
-      Number(input.percent ?? 0),
-    )
+    return setProgress(user(ctx), param(ctx, 'bookId'), body(ctx))
   }, { summary: '更新阅读进度', auth: true, tags: ['me'] })
 
   /* ── 书签 ── */
@@ -131,7 +149,7 @@ export function registerMeRoutes(router: Router): void {
       chapterTitle: input.chapterTitle ? String(input.chapterTitle) : undefined,
       paraIndex: Number(input.paraIndex ?? 0),
       text: String(input.text ?? ''),
-      thought: required(input.thought, '笔记内容不能为空'),
+      thought: String(input.thought ?? ''),
     })
   }, { summary: '添加划线笔记', auth: true, tags: ['me'] })
 

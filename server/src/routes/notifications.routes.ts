@@ -1,7 +1,9 @@
-import { get } from '../db/client.ts'
+import { all, get } from '../db/client.ts'
 import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, user } from '../lib/params.ts'
 import { subscribe } from '../lib/sse.ts'
+import { consumeStreamTicket, issueStreamTicket } from '../lib/stream-tickets.ts'
+import { extractBearer } from '../lib/auth.ts'
 import {
   clearRead,
   getPrefs,
@@ -30,29 +32,26 @@ export function registerNotificationRoutes(router: Router): void {
 
   router.get('/api/v1/notifications/counts', (ctx) => {
     const me = user(ctx).id
-    const rows = [
-      ['all', '1 = 1'],
-      ['comment', "type = 'comment'"],
-      ['like', "type = 'like'"],
-      ['follow', "type = 'follow'"],
-      ['update', "type = 'update'"],
-      ['system', "type = 'system'"],
-      ['level', "type = 'level'"],
-      ['mention', "type = 'mention'"],
-    ] as const
-    const counts: Record<string, number> = {}
-    for (const [key, clause] of rows) {
-      counts[key] = Number(
-        get<{ n: number }>(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0 AND ${clause}`, me)?.n ?? 0,
-      )
+    const counts: Record<string, number> = { all: 0, comment: 0, like: 0, follow: 0, update: 0, system: 0, level: 0, mention: 0 }
+    for (const row of all<{ type: string; n: number }>(
+      'SELECT type, COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0 GROUP BY type', me,
+    )) {
+      counts[row.type] = Number(row.n)
+      counts.all! += Number(row.n)
     }
-    return { unread: unreadCount(me), byType: counts }
+    return { unread: counts.all, byType: counts }
   }, { summary: '未读通知分类计数', auth: true, tags: ['notifications'] })
 
+  router.post('/api/v1/notifications/stream-ticket', (ctx) => {
+    ctx.res.setHeader('cache-control', 'no-store')
+    return issueStreamTicket(extractBearer(String(ctx.req.headers.authorization))!)
+  }, { summary: '签发 30 秒有效的一次性通知连接凭证', auth: true, tags: ['notifications'] })
+
   router.get('/api/v1/notifications/stream', (ctx) => {
-    subscribe(user(ctx).id, ctx.res)
+    const me = ctx.user ?? consumeStreamTicket(query(ctx, 'ticket') ?? '')
+    subscribe(me.id, ctx.res)
     return undefined
-  }, { summary: 'SSE 实时通知流（EventSource，可用 ?token=）', auth: true, tags: ['notifications'] })
+  }, { summary: 'SSE 实时通知流（EventSource 使用一次性 ?ticket=）', tags: ['notifications'] })
 
   router.get('/api/v1/notifications/prefs', (ctx) => getPrefs(user(ctx).id), {
     summary: '通知偏好',
@@ -109,7 +108,7 @@ export function registerNotificationRoutes(router: Router): void {
   }, { summary: '删除通知', auth: true, tags: ['notifications'] })
 
   router.post('/api/v1/notifications/simulate', (ctx) => {
-    if (process.env.ALLOW_DEMO_NOTIFICATIONS === 'false') {
+    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DEMO_NOTIFICATIONS === 'false') {
       throw new HttpError(403, '实时互动模拟已关闭', 'DEMO_DISABLED')
     }
     const me = user(ctx)
@@ -137,6 +136,7 @@ export function registerNotificationRoutes(router: Router): void {
   }, { summary: '模拟一条实时互动通知（演示 / 联调用）', auth: true, tags: ['notifications'] })
 
   router.post('/api/v1/notifications/test', (ctx) => {
+    if (process.env.NODE_ENV === 'production') throw new HttpError(403, '测试通知已关闭', 'DEMO_DISABLED')
     const me = user(ctx)
     const input = body(ctx)
     return pushNotification({

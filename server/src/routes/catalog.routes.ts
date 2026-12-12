@@ -1,5 +1,5 @@
 import { all, count, get } from '../db/client.ts'
-import { cache } from '../lib/cache.ts'
+import { cachedResponse } from '../lib/cached-response.ts'
 import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, queryInt, required, stringArray, tagsFromQuery, user } from '../lib/params.ts'
 import { readPage } from '../lib/utils.ts'
@@ -22,6 +22,7 @@ import {
   urgeBook,
   userRanking,
   voteBook,
+  withBookViewer,
 } from '../services/catalog.service.ts'
 import { createBook, creatorStats, deleteBook, deleteChapter, deleteDraft, getDraft, listDrafts, myBooks, saveDraft, updateBook, updateChapter } from '../services/creator.service.ts'
 import { createDanmaku, getBooklist, hotParaComments, listBooklists, listDanmaku, listReviews, publishChapter, rateChapter } from '../services/social.service.ts'
@@ -43,6 +44,7 @@ export function registerCatalogRoutes(router: Router): void {
           authorId: query(ctx, 'authorId'),
           minWords: queryInt(ctx, 'minWords'),
           maxWords: queryInt(ctx, 'maxWords'),
+          words: query(ctx, 'words'),
           sort: (query(ctx, 'sort') as never) ?? 'hot',
           page: p,
         },
@@ -55,7 +57,12 @@ export function registerCatalogRoutes(router: Router): void {
 
   router.get(
     '/api/v1/books/:id',
-    (ctx) => bookDetail(param(ctx, 'id'), ctx.user),
+    (ctx) => {
+      const id = param(ctx, 'id')
+      cachedResponse(ctx, `book:${id}:detail`, () => bookDetail(id), (detail) => ({
+        ...detail, book: withBookViewer([detail.book], ctx.user)[0]!, related: withBookViewer(detail.related, ctx.user),
+      }))
+    },
     { summary: '作品详情（含统计与同类推荐）', tags: ['books'] },
   )
 
@@ -63,7 +70,7 @@ export function registerCatalogRoutes(router: Router): void {
     '/api/v1/books/:id/chapters',
     (ctx) => {
       const p = page(ctx, 100)
-      const result = listChapters(param(ctx, 'id'), p, query(ctx, 'order') === 'desc' ? 'desc' : 'asc')
+      const result = listChapters(param(ctx, 'id'), p, query(ctx, 'order') === 'desc' ? 'desc' : 'asc', query(ctx, 'q'))
       paginated(ctx.res, result.items, p, result.total)
     },
     { summary: '章节目录', tags: ['books'] },
@@ -81,7 +88,7 @@ export function registerCatalogRoutes(router: Router): void {
       )
       if (!row) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
       const result = getChapter(row.id, ctx.user)
-      trackChapterView(row, ctx.user)
+      if (query(ctx, 'track') !== 'false') trackChapterView(row, ctx.user)
       return result
     },
     { summary: '按序号读取章节', tags: ['books'] },
@@ -178,11 +185,19 @@ export function registerCatalogRoutes(router: Router): void {
     (ctx) => {
       const chapter = assertChapter(param(ctx, 'id'))
       const result = getChapter(chapter.id, ctx.user)
-      trackChapterView(chapter, ctx.user)
+      if (query(ctx, 'track') !== 'false') trackChapterView(chapter, ctx.user)
       return result
     },
-    { summary: '章节正文（自动记录阅读历史与进度）', tags: ['chapters'] },
+    { summary: '章节正文（预加载传 track=false 不记录阅读）', tags: ['chapters'] },
   )
+
+  router.post('/api/v1/chapters/:id/view', (ctx) => {
+    const chapter = assertChapter(param(ctx, 'id'))
+    const book = get("SELECT 1 FROM books WHERE id = ? AND visibility = 'public'", chapter.book_id)
+    if (chapter.status !== 'published' || !book) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
+    trackChapterView(chapter, ctx.user)
+    return { viewed: true }
+  }, { summary: '进入章节后记录阅读', tags: ['chapters'] })
 
   router.get(
     '/api/v1/chapters/:id/danmaku',
@@ -212,25 +227,33 @@ export function registerCatalogRoutes(router: Router): void {
   )
 
   /* ── 创作中心 ── */
-  router.get('/api/v1/creator/books', (ctx) => myBooks(user(ctx)), {
+  function creator(ctx: Parameters<typeof user>[0]) {
+    const current = user(ctx)
+    if (current.role !== 'author' && current.role !== 'admin') {
+      throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
+    }
+    return current
+  }
+
+  router.get('/api/v1/creator/books', (ctx) => myBooks(creator(ctx)), {
     summary: '我的作品',
     auth: true,
     tags: ['creator'],
   })
 
-  router.get('/api/v1/creator/stats', (ctx) => creatorStats(user(ctx)), {
+  router.get('/api/v1/creator/stats', (ctx) => creatorStats(creator(ctx)), {
     summary: '创作数据看板',
     auth: true,
     tags: ['creator'],
   })
 
-  router.get('/api/v1/creator/drafts', (ctx) => listDrafts(user(ctx)), {
+  router.get('/api/v1/creator/drafts', (ctx) => listDrafts(creator(ctx)), {
     summary: '我的草稿',
     auth: true,
     tags: ['creator'],
   })
 
-  router.get('/api/v1/creator/drafts/:bookId', (ctx) => getDraft(user(ctx), param(ctx, 'bookId')), {
+  router.get('/api/v1/creator/drafts/:bookId', (ctx) => getDraft(creator(ctx), param(ctx, 'bookId')), {
     summary: '读取某本书的草稿',
     auth: true,
     tags: ['creator'],
@@ -238,10 +261,10 @@ export function registerCatalogRoutes(router: Router): void {
 
   router.put('/api/v1/creator/drafts/:bookId', (ctx) => {
     const input = body(ctx)
-    return saveDraft(user(ctx), param(ctx, 'bookId'), String(input.title ?? ''), String(input.content ?? ''))
+    return saveDraft(creator(ctx), param(ctx, 'bookId'), String(input.title ?? ''), String(input.content ?? ''))
   }, { summary: '保存草稿（自动覆盖）', auth: true, tags: ['creator'] })
 
-  router.delete('/api/v1/creator/drafts/:bookId', (ctx) => deleteDraft(user(ctx), param(ctx, 'bookId')), {
+  router.delete('/api/v1/creator/drafts/:bookId', (ctx) => deleteDraft(creator(ctx), param(ctx, 'bookId')), {
     summary: '删除草稿',
     auth: true,
     tags: ['creator'],
@@ -251,7 +274,7 @@ export function registerCatalogRoutes(router: Router): void {
     '/api/v1/books',
     (ctx) => {
       const input = body(ctx)
-      return createBook(user(ctx), {
+      return createBook(creator(ctx), {
         title: required(input.title, '请输入书名'),
         category: required(input.category, '请选择分类'),
         tags: stringArray(input.tags),
@@ -269,13 +292,13 @@ export function registerCatalogRoutes(router: Router): void {
 
   router.patch(
     '/api/v1/books/:id',
-    (ctx) => updateBook(user(ctx), param(ctx, 'id'), body(ctx)),
+    (ctx) => updateBook(creator(ctx), param(ctx, 'id'), body(ctx)),
     { summary: '编辑作品', auth: true, tags: ['creator'] },
   )
 
   router.delete(
     '/api/v1/books/:id',
-    (ctx) => deleteBook(user(ctx), param(ctx, 'id')),
+    (ctx) => deleteBook(creator(ctx), param(ctx, 'id')),
     { summary: '删除作品（软删除）', auth: true, tags: ['creator'] },
   )
 
@@ -283,9 +306,10 @@ export function registerCatalogRoutes(router: Router): void {
     '/api/v1/books/:id/chapters',
     (ctx) => {
       const input = body(ctx)
-      return publishChapter(user(ctx), param(ctx, 'id'), {
+      return publishChapter(creator(ctx), param(ctx, 'id'), {
         title: required(input.title, '请输入章节标题'),
         content: required(input.content, '请输入章节正文'),
+        requestId: input.requestId === undefined ? undefined : String(input.requestId),
         index: input.index === undefined ? undefined : Number(input.index),
       })
     },
@@ -294,20 +318,23 @@ export function registerCatalogRoutes(router: Router): void {
 
   router.patch(
     '/api/v1/chapters/:id',
-    (ctx) => updateChapter(user(ctx), param(ctx, 'id'), body(ctx)),
+    (ctx) => updateChapter(creator(ctx), param(ctx, 'id'), body(ctx)),
     { summary: '编辑章节', auth: true, tags: ['creator'] },
   )
 
   router.delete(
     '/api/v1/chapters/:id',
-    (ctx) => deleteChapter(user(ctx), param(ctx, 'id')),
+    (ctx) => deleteChapter(creator(ctx), param(ctx, 'id')),
     { summary: '删除章节（软删除）', auth: true, tags: ['creator'] },
   )
 
   /* ── 首页 / 排行 / 搜索 ── */
   router.get('/api/v1/home', (ctx) => {
-    const key = ctx.user ? `home:${ctx.user.id}` : 'home:anon'
-    return cache.getOrSet(key, () => homeFeed(ctx.user), 10_000)
+    if (ctx.user) {
+      ctx.res.setHeader('cache-control', 'private, no-store')
+      return homeFeed(ctx.user)
+    }
+    cachedResponse(ctx, 'home:anon', () => homeFeed())
   }, { summary: '首页聚合数据', tags: ['home'] })
 
   router.get(
@@ -315,7 +342,8 @@ export function registerCatalogRoutes(router: Router): void {
     (ctx) => {
       const type = query(ctx, 'type') ?? 'hot'
       const limit = queryInt(ctx, 'limit', 20) ?? 20
-      return rankBooks(type, query(ctx, 'category'), limit, ctx.user)
+      const category = query(ctx, 'category')
+      cachedResponse(ctx, `rankings:${JSON.stringify([type, category, limit])}`, () => rankBooks(type, category, limit), (books) => withBookViewer(books, ctx.user))
     },
     { summary: '作品榜单（hot / rise / new / done / votes / likes / views）', tags: ['rankings'] },
   )
@@ -325,13 +353,13 @@ export function registerCatalogRoutes(router: Router): void {
     tags: ['rankings'],
   })
 
-  router.get('/api/v1/categories', () => {
+  router.get('/api/v1/categories', (ctx) => cachedResponse(ctx, 'categories:all', () => {
     const rows = all<{ category: string; n: number }>(
       "SELECT category, COUNT(*) AS n FROM books WHERE visibility = 'public' GROUP BY category",
     )
     const map = new Map(rows.map((r) => [r.category, Number(r.n)]))
     return CATEGORIES.map((id) => ({ id, count: map.get(id) ?? 0 }))
-  }, { summary: '分类列表', tags: ['books'] })
+  }), { summary: '分类列表', tags: ['books'] })
 
   router.get(
     '/api/v1/search',
@@ -339,19 +367,15 @@ export function registerCatalogRoutes(router: Router): void {
       const q = (query(ctx, 'q') ?? '').trim()
       if (!q) return { books: [], posts: [], users: [], topics: [], total: 0 }
       const type = query(ctx, 'type') ?? 'all'
-      const limit = queryInt(ctx, 'limit', 10) ?? 10
+      const limit = Math.min(100, Math.max(1, queryInt(ctx, 'limit', 10) ?? 10))
       const allResult = searchAll(q, ctx.user, limit)
       logSearch(q, allResult.total, ctx.user?.id)
       if (type === 'all') return allResult
-      return {
-        books: type === 'books' ? allResult.books : [],
-        posts: type === 'posts' ? allResult.posts : [],
-        users: type === 'users' ? allResult.users : [],
-        topics: type === 'topics' ? allResult.topics : [],
-        total: allResult.total,
-      }
+      const books = type === 'books' ? allResult.books : []
+      const users = type === 'users' ? allResult.users : []
+      return { books, users, posts: [], topics: [], total: books.length + users.length }
     },
-    { summary: '站内搜索（作品 / 动态 / 用户 / 话题）', tags: ['search'] },
+    { summary: '站内搜索（作品 / 用户）', tags: ['search'] },
   )
 
   router.get(
@@ -369,15 +393,10 @@ export function registerCatalogRoutes(router: Router): void {
         like,
         like,
       )
-      const topics = all<{ id: string; name: string }>(
-        'SELECT id, name FROM topics WHERE name LIKE ? ORDER BY heat DESC LIMIT 2',
-        like,
-      )
       return {
         items: [
           ...books.map((b) => ({ type: 'book', id: b.id, text: b.title, href: `/book/${b.id}` })),
           ...users.map((u) => ({ type: 'user', id: u.id, text: u.name, href: `/u/${u.id}` })),
-          ...topics.map((t) => ({ type: 'topic', id: t.id, text: `#${t.name}`, href: `/community?topic=${encodeURIComponent(t.name)}` })),
         ],
       }
     },

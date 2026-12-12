@@ -1,14 +1,26 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 import { config } from '../config.ts'
 import { SCHEMA } from './schema.ts'
+import { cache } from '../lib/cache.ts'
+import { logger } from '../lib/logger.ts'
+import { incr } from '../lib/metrics.ts'
 
 mkdirSync(path.dirname(config.dbFile), { recursive: true })
 
 export const db = new DatabaseSync(config.dbFile)
 
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
+  PRAGMA synchronous = NORMAL;
+  PRAGMA cache_size = -64000;
+  PRAGMA temp_store = MEMORY;
+  PRAGMA mmap_size = 268435456;
+`)
 db.exec(SCHEMA)
 
 /** 轻量向前迁移：只补列，不破坏现有数据。 */
@@ -21,21 +33,83 @@ function ensureColumn(table: string, column: string, definition: string): void {
 
 ensureColumn('users', 'avatar_url', 'TEXT')
 
+if (!db.prepare("SELECT 1 FROM meta WHERE key = 'books_fts_version'").get()) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    DELETE FROM books_fts;
+    INSERT INTO books_fts(rowid, title, author, synopsis, category, tags)
+      SELECT b.rowid, b.title, b.author, b.synopsis, b.category,
+        COALESCE((SELECT group_concat(tag, ' ') FROM book_tags WHERE book_id = b.id), '') FROM books b;
+    INSERT INTO meta(key, value) VALUES('books_fts_version', '1');
+    COMMIT;
+  `)
+}
+
 export type Row = Record<string, unknown>
+
+const statements = new Map<string, StatementSync>()
+const statementLimit = 500
+
+function prepare(sql: string): StatementSync {
+  const cached = statements.get(sql)
+  if (cached) {
+    statements.delete(sql)
+    statements.set(sql, cached)
+    return cached
+  }
+  const statement = db.prepare(sql)
+  if (statements.size >= statementLimit) {
+    statements.delete(statements.keys().next().value!)
+  }
+  statements.set(sql, statement)
+  return statement
+}
+
+function measure<T>(sql: string, execute: () => T): T {
+  incr('dbQueries')
+  const started = performance.now()
+  try { return execute() } catch (error) {
+    if (String(error).includes('SQLITE_BUSY') || String(error).includes('database is locked')) incr('sqliteBusy')
+    throw error
+  } finally {
+    const ms = performance.now() - started
+    if (ms > 20) {
+      incr('slowSql')
+      logger.warn('db.slow-query', { ms: Math.round(ms * 100) / 100, sql: sql.replace(/'(?:''|[^'])*'/g, '?').replace(/\b\d+(?:\.\d+)?\b/g, '?').replace(/\s+/g, ' ').slice(0, 500) })
+    }
+  }
+}
+
+export function closeDatabase(): void {
+  statements.clear()
+  if (db.isOpen) db.close()
+}
 
 /** 查询多行 */
 export function all<T = Row>(sql: string, ...params: unknown[]): T[] {
-  return db.prepare(sql).all(...(params as never[])) as T[]
+  return measure(sql, () => prepare(sql).all(...(params as never[])) as T[])
 }
 
 /** 查询单行 */
 export function get<T = Row>(sql: string, ...params: unknown[]): T | undefined {
-  return db.prepare(sql).get(...(params as never[])) as T | undefined
+  return measure(sql, () => prepare(sql).get(...(params as never[])) as T | undefined)
 }
 
 /** 写入，返回受影响行数与自增 id */
 export function run(sql: string, ...params: unknown[]) {
-  return db.prepare(sql).run(...(params as never[]))
+  const result = measure(sql, () => prepare(sql).run(...(params as never[])))
+  if (Number(result.changes) > 0) {
+    const table = /^\s*(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+(\w+)/i.exec(sql)?.[1]?.toLowerCase()
+    if (table && ['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items', 'promos', 'announcements'].includes(table)) {
+      cache.invalidate('home:')
+      cache.invalidate('site:')
+      cache.invalidate('seo:')
+      if (['books', 'book_tags', 'users', 'reviews'].includes(table)) cache.invalidate('rankings:')
+      if (['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items'].includes(table)) cache.invalidate('book:')
+      if (table === 'books') cache.invalidate('categories:')
+    }
+  }
+  return result
 }
 
 /** 事务：回调内抛错自动回滚 */

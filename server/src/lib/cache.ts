@@ -31,6 +31,11 @@ export class TtlCache {
   }
 
   set<T>(key: string, value: T, ttlMs = this.defaultTtlMs): T {
+    this.store.delete(key)
+    if (this.store.size >= 500) {
+      for (const [storedKey, entry] of this.store) if (entry.expiresAt <= Date.now()) this.store.delete(storedKey)
+      if (this.store.size >= 500) this.store.delete(this.store.keys().next().value!)
+    }
     this.store.set(key, { value, expiresAt: Date.now() + ttlMs })
     return value
   }

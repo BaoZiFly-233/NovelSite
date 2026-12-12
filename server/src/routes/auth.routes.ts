@@ -1,27 +1,16 @@
 import { get, run } from '../db/client.ts'
 import { revokeSession } from '../lib/auth.ts'
 import { HttpError, type Router } from '../lib/http.ts'
-import { body, param, required, user } from '../lib/params.ts'
+import { body, param, user } from '../lib/params.ts'
+import { checkHandle } from '../lib/account.ts'
 import { audit } from '../lib/audit.ts'
-import { me, changePassword, listSessions, login, register } from '../services/auth.service.ts'
+import { me, changePassword, listSessions, login, register, bindEmail, resetPassword } from '../services/auth.service.ts'
+import { mailEnabled, requestEmailCode } from '../services/email.service.ts'
 
 export function registerAuthRoutes(router: Router): void {
   router.post(
     '/api/v1/auth/register',
-    (ctx) => {
-      const input = body(ctx)
-      return register(
-        {
-          name: String(input.name ?? ''),
-          password: String(input.password ?? ''),
-          handle: input.handle ? String(input.handle) : undefined,
-          email: input.email ? String(input.email) : undefined,
-          bio: input.bio ? String(input.bio) : undefined,
-          hue: input.hue === undefined ? undefined : Number(input.hue),
-        },
-        { ip: ctx.ip, userAgent: String(ctx.req.headers['user-agent'] ?? '') },
-      )
-    },
+    (ctx) => register(body(ctx), { ip: ctx.ip, userAgent: ctx.req.headers['user-agent'] }),
     { summary: '注册账号并返回登录令牌', tags: ['auth'] },
   )
 
@@ -29,9 +18,8 @@ export function registerAuthRoutes(router: Router): void {
     '/api/v1/auth/login',
     (ctx) => {
       const input = body(ctx)
-      const loginName = required(input.login ?? input.handle ?? input.name ?? input.email, '请输入账号')
-      const password = required(input.password, '请输入密码')
-      return login(loginName, password, { ip: ctx.ip, userAgent: String(ctx.req.headers['user-agent'] ?? '') })
+      const loginName = input.login ?? input.handle ?? input.name ?? input.email
+      return login(loginName, input.password, { ip: ctx.ip, userAgent: ctx.req.headers['user-agent'] })
     },
     { summary: '登录', tags: ['auth'] },
   )
@@ -49,14 +37,14 @@ export function registerAuthRoutes(router: Router): void {
 
   router.post(
     '/api/v1/auth/change-password',
-    (ctx) => {
-      const input = body(ctx)
-      changePassword(user(ctx), String(input.oldPassword ?? ''), String(input.newPassword ?? ''))
-      audit({ actorId: user(ctx).id, action: 'auth.password.change', ip: ctx.ip })
-      return { changed: true }
-    },
+    (ctx) => changePassword(user(ctx), body(ctx), ctx.sessionId, ctx.ip),
     { summary: '修改密码', auth: true, tags: ['auth'] },
   )
+
+  router.get('/api/v1/auth/options', () => ({ mailEnabled }), { summary: '邮箱验证可用性', tags: ['auth'] })
+  router.post('/api/v1/auth/email-code', (ctx) => requestEmailCode(body(ctx), ctx.user?.id), { summary: '请求邮箱验证码', tags: ['auth'] })
+  router.post('/api/v1/auth/bind-email', (ctx) => bindEmail(user(ctx), body(ctx), ctx.sessionId, ctx.ip), { summary: '验证并绑定邮箱', auth: true, tags: ['auth'] })
+  router.post('/api/v1/auth/reset-password', (ctx) => resetPassword(body(ctx), ctx.ip), { summary: '通过已验证邮箱重置密码', tags: ['auth'] })
 
   router.get(
     '/api/v1/auth/sessions',
@@ -97,16 +85,11 @@ export function registerAuthRoutes(router: Router): void {
 
   router.get(
     '/api/v1/auth/check-handle',
-    (ctx) => {
-      const handle = String(ctx.query.get('handle') ?? '').trim()
-      if (!handle) throw new HttpError(400, '缺少 handle', 'MISSING_PARAM')
-      const exists = !!get('SELECT 1 FROM users WHERE handle = ?', handle)
-      return { handle, available: !exists }
-    },
+    (ctx) => checkHandle(ctx.query.get('handle')),
     { summary: '检查用户名是否可用', tags: ['auth'] },
   )
 
-  // 演示环境快捷登录：默认开启；生产环境设置 ALLOW_DEMO_LOGIN=false 关闭
+  if (process.env.NODE_ENV === 'production') return
   router.post(
     '/api/v1/auth/demo',
     (ctx) => {

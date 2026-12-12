@@ -50,20 +50,18 @@ export function listShelf(userId: string, viewer: AuthUser | null, page: PageInp
   return { items, total, page }
 }
 
-export function toggleShelf(user: AuthUser, bookId: string) {
+export function setShelf(user: AuthUser, bookId: string, inShelf: boolean) {
   const book = get<{ id: string; title: string; author_id: string }>('SELECT id, title, author_id FROM books WHERE id = ?', bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-  const exists = !!get('SELECT 1 FROM shelf_items WHERE user_id = ? AND book_id = ?', user.id, bookId)
-  transaction(() => {
-    if (exists) {
-      run('DELETE FROM shelf_items WHERE user_id = ? AND book_id = ?', user.id, bookId)
-      run('UPDATE books SET followers = MAX(0, followers - 1) WHERE id = ?', bookId)
-    } else {
-      run('INSERT INTO shelf_items(user_id, book_id, added_at, pinned) VALUES(?, ?, ?, 0)', user.id, bookId, nowIso())
-      run('UPDATE books SET followers = followers + 1 WHERE id = ?', bookId)
-    }
+  const changed = transaction(() => {
+    const result = inShelf
+      ? run('INSERT OR IGNORE INTO shelf_items(user_id, book_id, added_at, pinned) VALUES(?, ?, ?, 0)', user.id, bookId, nowIso())
+      : run('DELETE FROM shelf_items WHERE user_id = ? AND book_id = ?', user.id, bookId)
+    if (!result.changes) return false
+    run('UPDATE books SET followers = MAX(0, followers + ?) WHERE id = ?', inShelf ? 1 : -1, bookId)
+    return true
   })
-  if (!exists) {
+  if (inShelf && changed) {
     completeGrowth(user.id, 'shelf')
     notifyActor(user, book.author_id, {
       type: 'like',
@@ -73,7 +71,7 @@ export function toggleShelf(user: AuthUser, bookId: string) {
       bookId,
     })
   }
-  return { inShelf: !exists }
+  return { inShelf, followers: get<{ followers: number }>('SELECT followers FROM books WHERE id = ?', bookId)!.followers }
 }
 
 export function pinShelf(user: AuthUser, bookId: string, pinned: boolean) {
@@ -122,29 +120,43 @@ export function clearHistory(userId: string) {
   return { deleted: Number(run('DELETE FROM history_items WHERE user_id = ?', userId).changes) }
 }
 
-export function setProgress(user: AuthUser, bookId: string, chapterId: string | null, chapterIndex: number, percent: number) {
-  const book = get('SELECT 1 FROM books WHERE id = ?', bookId)
-  if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-  run(
-    `INSERT INTO reading_progress(user_id, book_id, chapter_id, chapter_index, percent, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?)
-     ON CONFLICT(user_id, book_id) DO UPDATE SET
-       chapter_id = excluded.chapter_id, chapter_index = excluded.chapter_index,
-       percent = excluded.percent, updated_at = excluded.updated_at`,
-    user.id,
-    bookId,
-    chapterId,
-    Math.max(0, Math.round(chapterIndex)),
-    Math.max(0, Math.min(100, Number(percent) || 0)),
-    nowIso(),
+export function setProgress(user: AuthUser, bookId: string, input: Record<string, unknown>) {
+  const chapter = get<{ id: string; chapter_index: number }>(
+    `SELECT c.id, c.chapter_index FROM chapters c JOIN books b ON b.id = c.book_id
+     WHERE c.book_id = ? AND c.status = 'published' AND b.visibility = 'public'
+     AND ${input.chapterId ? 'c.id' : 'c.chapter_index'} = ?`,
+    bookId, input.chapterId ? String(input.chapterId) : Number(input.chapterIndex ?? 0),
   )
-  return { bookId, chapterId, chapterIndex, percent }
+  if (!chapter) throw new HttpError(404, '找不到对应章节', 'CHAPTER_NOT_FOUND')
+  const chapterId = chapter.id
+  const percent = Math.max(0, Math.min(100, Number(input.percent) || 0))
+  const paraIndex = input.paraIndex == null ? null : Number(input.paraIndex)
+  const paraOffset = Number(input.paraOffset ?? 0)
+  if (paraIndex !== null && (!Number.isSafeInteger(paraIndex) || !Number.isFinite(paraOffset) || paraOffset < 0 || paraOffset > 1 ||
+    !get('SELECT 1 FROM paragraphs WHERE chapter_id = ? AND para_index = ?', chapterId, paraIndex))) {
+    throw new HttpError(400, '段落位置无效', 'INVALID_ANCHOR')
+  }
+  return transaction(() => {
+    run(`INSERT INTO reading_progress(user_id, book_id, chapter_id, chapter_index, percent, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, book_id) DO UPDATE SET
+           chapter_id = excluded.chapter_id, chapter_index = excluded.chapter_index,
+           percent = excluded.percent, updated_at = excluded.updated_at`,
+      user.id, bookId, chapterId, chapter.chapter_index, percent, nowIso())
+    if (paraIndex === null) run('DELETE FROM reading_anchors WHERE user_id = ? AND book_id = ?', user.id, bookId)
+    else run('INSERT OR REPLACE INTO reading_anchors(user_id, book_id, chapter_id, para_index, para_offset) VALUES(?, ?, ?, ?, ?)',
+      user.id, bookId, chapterId, paraIndex, paraOffset)
+    return { bookId, chapterId, chapterIndex: chapter.chapter_index, percent, paraIndex, paraOffset }
+  })
 }
+
+const progressSql = `SELECT p.*, a.para_index AS paraIndex, a.para_offset AS paraOffset
+  FROM reading_progress p LEFT JOIN reading_anchors a USING(user_id, book_id, chapter_id)`
 
 export function getProgress(userId: string, bookId: string) {
   return (
     get<{ chapter_id: string | null; chapter_index: number; percent: number; updated_at: string }>(
-      'SELECT chapter_id, chapter_index, percent, updated_at FROM reading_progress WHERE user_id = ? AND book_id = ?',
+      `${progressSql} WHERE p.user_id = ? AND p.book_id = ?`,
       userId,
       bookId,
     ) ?? null
@@ -152,16 +164,51 @@ export function getProgress(userId: string, bookId: string) {
 }
 
 export function allProgress(userId: string) {
-  return all<{ book_id: string; chapter_id: string | null; chapter_index: number; percent: number; updated_at: string }>(
-    'SELECT * FROM reading_progress WHERE user_id = ? ORDER BY updated_at DESC',
+  return all<{ book_id: string; chapter_id: string | null; chapter_index: number; percent: number; updated_at: string; paraIndex: number | null; paraOffset: number | null }>(
+    `${progressSql} WHERE p.user_id = ? ORDER BY p.updated_at DESC`,
     userId,
   ).map((p) => ({
     bookId: p.book_id,
     chapterId: p.chapter_id,
     chapterIndex: Number(p.chapter_index),
     percent: Number(p.percent),
+    paraIndex: p.paraIndex,
+    paraOffset: p.paraOffset,
     updatedAt: p.updated_at,
   }))
+}
+
+export function library(userId: string) {
+  return {
+    bookmarks: listBookmarks(userId).items,
+    notes: listNotes(userId).items,
+    readingLog: Object.fromEntries(readingStats(userId, 7).days.map((item) => [item.date, item.minutes])),
+    shelf: all(`SELECT book_id AS bookId, added_at AS addedAt, pinned FROM shelf_items
+      WHERE user_id = ? ORDER BY pinned DESC, added_at DESC`, userId).map((row) => ({ ...row, pinned: !!row.pinned })),
+    history: all(`SELECT book_id AS bookId, chapter_id AS chapterId, chapter_index AS chapterIndex,
+      chapter_title AS chapterTitle, read_at AS at FROM history_items WHERE user_id = ? ORDER BY read_at DESC LIMIT 60`, userId),
+    progress: allProgress(userId),
+  }
+}
+
+export function interactions(userId: string) {
+  const ids = (sql: string) => all<{ id: string }>(sql, userId).map((row) => row.id)
+  return {
+    following: ids('SELECT following_id AS id FROM follows WHERE follower_id = ?'),
+    likedComments: ids('SELECT comment_id AS id FROM comment_likes WHERE user_id = ?'),
+    likedReviews: ids('SELECT review_id AS id FROM review_likes WHERE user_id = ?'),
+    likedLists: ids('SELECT list_id AS id FROM booklist_likes WHERE user_id = ?'),
+    savedLists: ids('SELECT list_id AS id FROM booklist_saves WHERE user_id = ?'),
+  }
+}
+
+export function libraryBooks(userId: string) {
+  return all(`SELECT id, title, author, cover_url AS coverUrl, status, chapters_count AS chapters, updated_at AS updatedAt,
+    (SELECT id FROM chapters WHERE book_id = books.id AND status = 'published' ORDER BY chapter_index LIMIT 1) AS firstChapterId
+    FROM books WHERE visibility = 'public' AND id IN (
+      SELECT book_id FROM shelf_items WHERE user_id = ? UNION SELECT book_id FROM history_items WHERE user_id = ?
+      UNION SELECT book_id FROM bookmarks WHERE user_id = ? UNION SELECT book_id FROM notes WHERE user_id = ?
+    )`, userId, userId, userId, userId)
 }
 
 /* ───────────────────────── 书签 ───────────────────────── */
@@ -298,7 +345,7 @@ export function addNote(
   )
   if (!chapter) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
   const thought = String(input.thought ?? '').trim()
-  if (!thought) throw new HttpError(400, '笔记内容不能为空', 'EMPTY_NOTE')
+  if (!thought && !input.text.trim()) throw new HttpError(400, '划线或笔记内容不能为空', 'EMPTY_NOTE')
   if (thought.length > 2000) throw new HttpError(400, '笔记最多 2000 字', 'NOTE_TOO_LONG')
   const id = uid('note')
   const now = nowIso()

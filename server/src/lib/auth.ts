@@ -1,11 +1,28 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto'
 
 import { config } from '../config.ts'
 import { get, run } from '../db/client.ts'
-import type { AuthUser, DbUserRow, Role } from '../types.ts'
+import { accountRole, type AuthUser, type DbUserRow } from '../types.ts'
 import { dayKey, jsonArray, nowIso, token as randomToken, uid } from './utils.ts'
 
 const KEY_LEN = 64
+function deriveKey(password: string, salt: string) {
+  return new Promise<Buffer>((resolve, reject) => {
+    scrypt(password, salt, KEY_LEN, (error, key) => error ? reject(error) : resolve(key))
+  })
+}
+
+export async function hashNewPassword(password: string) {
+  const salt = randomBytes(16).toString('hex')
+  const hash = (await deriveKey(password, salt)).toString('hex')
+  return { hash, salt }
+}
+
+export async function matchesPassword(password: string, row?: DbUserRow) {
+  const actual = await deriveKey(password, row?.password_salt || 'missing-password')
+  const expected = Buffer.from(row?.password_hash ?? '', 'hex')
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
+}
 
 export function hashPassword(password: string, salt = randomBytes(16).toString('hex')): { hash: string; salt: string } {
   const hash = scryptSync(password, salt, KEY_LEN).toString('hex')
@@ -29,7 +46,7 @@ export function publicUser(row: DbUserRow | AuthUser): AuthUser {
     name: r.name,
     handle: r.handle,
     email: r.email ?? null,
-    role: (r.role ?? 'reader') as Role,
+    role: accountRole(r.role),
     hue: Number(r.hue ?? 0),
     avatarUrl: r.avatarUrl ?? (r as DbUserRow).avatar_url ?? null,
     bio: r.bio ?? '',
@@ -75,6 +92,10 @@ export function revokeSession(sessionId: string): void {
   run('UPDATE sessions SET revoked_at = ? WHERE id = ?', nowIso(), sessionId)
 }
 
+export function isDisabledDemo(id: string) {
+  return config.env === 'production' && /^u_(?:admin|me|a(?:[1-9]|1[0-2])|e[1-3]|r(?:[1-9]|10))$/.test(id)
+}
+
 export function authenticate(rawToken: string | undefined): { user: AuthUser; sessionId: string } | null {
   if (!rawToken) return null
   const session = get<{
@@ -87,7 +108,7 @@ export function authenticate(rawToken: string | undefined): { user: AuthUser; se
     'SELECT id, user_id, expires_at, revoked_at, last_used_at FROM sessions WHERE token_hash = ?',
     hashToken(rawToken),
   )
-  if (!session || session.revoked_at) return null
+  if (!session || session.revoked_at || isDisabledDemo(session.user_id)) return null
   if (new Date(session.expires_at).getTime() <= Date.now()) return null
   const row = findUserById(session.user_id)
   if (!row || row.status !== 'active') return null
@@ -104,12 +125,12 @@ export function extractBearer(header: string | undefined): string | undefined {
   return m?.[1]
 }
 
-export function isModerator(user: AuthUser | null | undefined): boolean {
-  return !!user && (user.role === 'admin' || user.role === 'editor')
+export function isAdmin(user: AuthUser | null | undefined): boolean {
+  return user?.role === 'admin'
 }
 
-export function assertOwnerOrModerator(user: AuthUser, ownerId: string): void {
-  if (user.id !== ownerId && !isModerator(user)) {
+export function assertOwnerOrAdmin(user: AuthUser, ownerId: string): void {
+  if (user.id !== ownerId && !isAdmin(user)) {
     const err = new Error('没有权限操作该内容') as Error & { status?: number; code?: string }
     err.status = 403
     err.code = 'FORBIDDEN'

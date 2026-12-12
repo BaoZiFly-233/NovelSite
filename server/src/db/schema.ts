@@ -3,9 +3,6 @@
  * 所有时间统一存 ISO 8601 字符串，计数类字段冗余保存在主表里，写入时同步维护。
  */
 export const SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS users (
   id              TEXT PRIMARY KEY,
   name            TEXT NOT NULL,
@@ -27,6 +24,66 @@ CREATE TABLE IF NOT EXISTS users (
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS users_name_login ON users(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS users_handle_login ON users(handle COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS users_email_login ON users(email COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS verified_emails (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  verified_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_challenges (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  UNIQUE(email, purpose)
+);
+CREATE INDEX IF NOT EXISTS email_challenges_expiry ON email_challenges(expires_at);
+
+CREATE TABLE IF NOT EXISTS tieba_reviews (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  nickname TEXT NOT NULL,
+  followed_bars TEXT NOT NULL,
+  profile_url TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+  created_at TEXT NOT NULL,
+  reviewed_by TEXT REFERENCES users(id),
+  reviewed_at TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tieba_review_active ON tieba_reviews(user_id) WHERE status != 'rejected';
+CREATE INDEX IF NOT EXISTS tieba_review_queue ON tieba_reviews(status, created_at);
+CREATE INDEX IF NOT EXISTS tieba_review_history ON tieba_reviews(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tieba_visibility (
+  review_id TEXT PRIMARY KEY REFERENCES tieba_reviews(id) ON DELETE CASCADE,
+  badge INTEGER NOT NULL,
+  nickname INTEGER NOT NULL,
+  followed_bars INTEGER NOT NULL,
+  profile_url INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS author_applications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  statement TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_author_request ON author_applications(user_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS author_request_history ON author_applications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS author_request_queue ON author_applications(status, created_at);
 
 CREATE TABLE IF NOT EXISTS sessions (
   id          TEXT PRIMARY KEY,
@@ -97,6 +154,14 @@ CREATE TABLE IF NOT EXISTS chapters (
   UNIQUE (book_id, chapter_index)
 );
 CREATE INDEX IF NOT EXISTS idx_chapters_book ON chapters(book_id, chapter_index);
+
+CREATE TABLE IF NOT EXISTS publication_receipts (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, request_id)
+);
 
 CREATE TABLE IF NOT EXISTS paragraphs (
   chapter_id  TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
@@ -288,6 +353,16 @@ CREATE TABLE IF NOT EXISTS reading_progress (
   percent      REAL NOT NULL DEFAULT 0,
   updated_at   TEXT NOT NULL,
   PRIMARY KEY (user_id, book_id)
+);
+
+CREATE TABLE IF NOT EXISTS reading_anchors (
+  user_id TEXT NOT NULL,
+  book_id TEXT NOT NULL,
+  chapter_id TEXT NOT NULL,
+  para_index INTEGER NOT NULL,
+  para_offset REAL NOT NULL,
+  PRIMARY KEY (user_id, book_id),
+  FOREIGN KEY (user_id, book_id) REFERENCES reading_progress(user_id, book_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS history_items (
@@ -543,4 +618,51 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_books_public_category_hot ON books(visibility, category, hot DESC);
+CREATE INDEX IF NOT EXISTS idx_books_public_status_rating ON books(visibility, status, rating DESC, rating_count DESC);
+CREATE INDEX IF NOT EXISTS idx_books_public_updated ON books(visibility, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_comments_chapter_status_para ON comments(chapter_id, target_type, status, para_index);
+CREATE INDEX IF NOT EXISTS idx_comments_hot_paragraphs ON comments(target_type, status, likes DESC) WHERE reply_to_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread_type ON notifications(user_id, is_read, type);
+CREATE INDEX IF NOT EXISTS idx_search_logs_created_query ON search_logs(created_at DESC, query);
+
+CREATE TABLE IF NOT EXISTS upload_assets (
+  hash TEXT PRIMARY KEY,
+  storage_key TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL UNIQUE,
+  owner_id TEXT NOT NULL REFERENCES users(id),
+  size INTEGER NOT NULL,
+  purpose TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  unreferenced_since TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_upload_assets_orphans ON upload_assets(unreferenced_since);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(title, author, synopsis, category, tags, tokenize='trigram');
+
+CREATE TRIGGER IF NOT EXISTS books_fts_insert AFTER INSERT ON books BEGIN
+  INSERT INTO books_fts(rowid, title, author, synopsis, category, tags)
+    VALUES(new.rowid, new.title, new.author, new.synopsis, new.category, '');
+END;
+CREATE TRIGGER IF NOT EXISTS books_fts_delete AFTER DELETE ON books BEGIN
+  DELETE FROM books_fts WHERE rowid = old.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS books_fts_update AFTER UPDATE OF title, author, synopsis, category ON books BEGIN
+  UPDATE books_fts SET title = new.title, author = new.author, synopsis = new.synopsis, category = new.category WHERE rowid = new.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS books_fts_tag_insert AFTER INSERT ON book_tags BEGIN
+  UPDATE books_fts SET tags = (SELECT group_concat(tag, ' ') FROM book_tags WHERE book_id = new.book_id)
+    WHERE rowid = (SELECT rowid FROM books WHERE id = new.book_id);
+END;
+CREATE TRIGGER IF NOT EXISTS books_fts_tag_delete AFTER DELETE ON book_tags BEGIN
+  UPDATE books_fts SET tags = COALESCE((SELECT group_concat(tag, ' ') FROM book_tags WHERE book_id = old.book_id), '')
+    WHERE rowid = (SELECT rowid FROM books WHERE id = old.book_id);
+END;
+CREATE TRIGGER IF NOT EXISTS books_fts_tag_update AFTER UPDATE ON book_tags BEGIN
+  UPDATE books_fts SET tags = COALESCE((SELECT group_concat(tag, ' ') FROM book_tags WHERE book_id = old.book_id), '')
+    WHERE rowid = (SELECT rowid FROM books WHERE id = old.book_id);
+  UPDATE books_fts SET tags = COALESCE((SELECT group_concat(tag, ' ') FROM book_tags WHERE book_id = new.book_id), '')
+    WHERE rowid = (SELECT rowid FROM books WHERE id = new.book_id);
+END;
 `

@@ -24,7 +24,7 @@ const STATIC_PAGES: Record<string, { title: string; desc: string; changefreq: st
   '/': { title: `${SITE.name} · ${SITE.tagline}`, desc: SITE.desc, changefreq: 'daily', priority: '1.0' },
   '/browse': { title: `作品展览 · ${SITE.name}`, desc: '浏览全部原创作品：分类、状态、字数、标签筛选，找到下一本想读的书。', changefreq: 'daily', priority: '0.9' },
   '/ranking': { title: `排行榜 · ${SITE.name}`, desc: '人气、上升、新书、完本与推荐票榜单，看看据点在读什么。', changefreq: 'daily', priority: '0.8' },
-  '/community': { title: `社区 · ${SITE.name}`, desc: '读者动态、话题、书单与共读讨论。', changefreq: 'hourly', priority: '0.8' },
+  '/community': { title: `主题书单 · ${SITE.name}`, desc: '书友整理的原创小说主题书单。', changefreq: 'daily', priority: '0.8' },
   '/promote': { title: `推广与共建 · ${SITE.name}`, desc: '站内推广位、春季征文、志愿者招募与共建者鸣谢。', changefreq: 'weekly', priority: '0.6' },
 }
 
@@ -73,7 +73,7 @@ function baseMeta(overrides: Partial<SeoMeta> & { path: string }): SeoMeta {
     canonical: abs(path),
     robots: 'index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1',
     ogType: 'website',
-    image: apiAbs('/og/site.svg'),
+    image: apiAbs('/og/site.png'),
     keywords: ['原创小说', '有男不玩', 'ML', '仙侠', '科幻', '悬疑', '书评', '段评'],
     jsonLd: [],
     ...rest,
@@ -105,7 +105,7 @@ function bookJsonLd(book: BookRow): Record<string, unknown> {
     description: book.synopsis,
     inLanguage: 'zh-CN',
     url: abs(`/book/${book.id}`),
-    image: book.cover_url ? (book.cover_url.startsWith('http') ? book.cover_url : apiAbs(book.cover_url)) : apiAbs(`/og/book/${book.id}.svg`),
+    image: apiAbs(`/og/book/${book.id}.png`),
     genre: [book.category, ...tags],
     keywords: tags.join(','),
     author: author
@@ -165,7 +165,7 @@ function bookMeta(book: BookRow): SeoMeta {
       ? book.cover_url.startsWith('http')
         ? book.cover_url
         : apiAbs(book.cover_url)
-      : apiAbs(`/og/book/${book.id}.svg`),
+      : apiAbs(`/og/book/${book.id}.png`),
     keywords: [book.title, book.author, book.category, ...tags, '原创小说'],
     updatedAt: book.updated_at,
     jsonLd: [
@@ -191,7 +191,7 @@ function chapterMeta(chapter: ChapterRow, book: BookRow): SeoMeta {
       ? book.cover_url.startsWith('http')
         ? book.cover_url
         : apiAbs(book.cover_url)
-      : apiAbs(`/og/book/${book.id}.svg`),
+      : apiAbs(`/og/book/${book.id}.png`),
     keywords: [book.title, book.author, chapter.title, book.category, '在线阅读'],
     updatedAt: chapter.updated_at,
     jsonLd: [
@@ -208,7 +208,7 @@ function chapterMeta(chapter: ChapterRow, book: BookRow): SeoMeta {
 
 function authorMeta(user: { id: string; name: string; role: string; bio: string; exp: number }): SeoMeta {
   const path = `/u/${user.id}`
-  const indexable = user.role === 'author' || user.role === 'editor' || user.role === 'admin'
+  const indexable = user.role === 'author' || user.role === 'admin'
   return baseMeta({
     path,
     title: `${user.name} · ${SITE.name}`,
@@ -345,16 +345,11 @@ function renderStaticBody(path: string): string {
        WHERE c.status = 'published' AND b.visibility = 'public'
        ORDER BY c.published_at DESC LIMIT 12`,
     )
-    const posts = all<{ id: string; content: string; created_at: string; author_id: string; author_name: string }>(
-      `SELECT p.id, p.content, p.created_at, p.author_id, u.name AS author_name
-       FROM posts p JOIN users u ON u.id = p.author_id
-       WHERE p.status = 'visible' ORDER BY p.created_at DESC LIMIT 8`,
-    )
     return `
       <section class="hero">
         <h1>${escapeHtml(SITE.name)} · ${escapeHtml(SITE.tagline)}</h1>
         <p>${escapeHtml(SITE.desc)}</p>
-        <p><a href="/browse">开始逛书库</a> · <a href="/ranking">看排行榜</a> · <a href="/community">去社区</a></p>
+        <p><a href="/browse">开始逛书库</a> · <a href="/ranking">看排行榜</a></p>
       </section>
       <section><h2>热门作品</h2>${bookList(books)}</section>
       <section><h2>最近更新</h2><ul class="list">${updates
@@ -363,12 +358,7 @@ function renderStaticBody(path: string): string {
             `<li><a href="/read/${c.book_id}/${c.id}">${escapeHtml(c.title)}</a> · 《${escapeHtml(c.book_title)}》 · ${escapeHtml(c.author)} · <time datetime="${c.published_at}">${c.published_at.slice(0, 10)}</time></li>`,
         )
         .join('')}</ul></section>
-      <section><h2>社区动态</h2><ul class="list">${posts
-        .map(
-          (p) =>
-            `<li><a href="/u/${p.author_id}">${escapeHtml(p.author_name)}</a>：${escapeHtml(excerpt(p.content, 80))}</li>`,
-        )
-        .join('')}</ul></section>`
+    `
   }
 
   if (path === '/browse') {
@@ -392,22 +382,12 @@ function renderStaticBody(path: string): string {
   }
 
   if (path === '/community') {
-    const posts = all<{ id: string; content: string; created_at: string; author_id: string; author_name: string }>(
-      `SELECT p.id, p.content, p.created_at, p.author_id, u.name AS author_name
-       FROM posts p JOIN users u ON u.id = p.author_id
-       WHERE p.status = 'visible' ORDER BY p.created_at DESC LIMIT 30`,
+    const lists = all<{ id: string; title: string; description: string }>(
+      "SELECT id, title, description FROM booklists WHERE status = 'visible' ORDER BY likes DESC LIMIT 50",
     )
-    const topics = all<{ name: string; description: string; posts_count: number }>(
-      'SELECT name, description, posts_count FROM topics ORDER BY heat DESC LIMIT 12',
-    )
-    return `<h1>社区</h1><p>读者动态、话题与共读讨论。</p>
-      <h2>话题</h2><ul class="tags">${topics.map((t) => `<li>#${escapeHtml(t.name)} <small>${escapeHtml(t.description)}</small></li>`).join('')}</ul>
-      <h2>最新动态</h2><ul class="list">${posts
-        .map(
-          (p) =>
-            `<li><a href="/u/${p.author_id}">${escapeHtml(p.author_name)}</a>：${escapeHtml(excerpt(p.content, 120))} <time datetime="${p.created_at}">${p.created_at.slice(0, 10)}</time></li>`,
-        )
-        .join('')}</ul>`
+    return `<h1>主题书单</h1><ul class="list">${lists.map((list) =>
+      `<li id="list-${escapeHtml(list.id)}"><strong>${escapeHtml(list.title)}</strong> ${escapeHtml(list.description)}</li>`,
+    ).join('')}</ul>`
   }
 
   if (path === '/promote') {
@@ -577,7 +557,7 @@ ${ld}
 </style>
 </head>
 <body>
-<header><nav><a href="/">${SITE.name}</a><a href="/browse">展览</a><a href="/ranking">排行</a><a href="/community">社区</a><a href="/promote">推广与共建</a></nav></header>
+<header><nav><a href="/">${SITE.name}</a><a href="/browse">展览</a><a href="/ranking">排行</a><a href="/shelf">书架</a><a href="/promote">推广与共建</a></nav></header>
 <main>${body}</main>
 <footer>
   <p>${SITE.name} · ${SITE.tagline} · 自 ${SITE.since}</p>
@@ -589,8 +569,8 @@ ${ld}
 
 /* ───────────────────────── sitemap / robots / feed ───────────────────────── */
 
-export function buildSitemap(): string {
-  return cache.getOrSet('seo:sitemap', () => {
+export function buildSitemap(part?: number): string {
+  return cache.getOrSet(`seo:sitemap:${part ?? 'root'}`, () => {
     const urls: string[] = []
     const add = (path: string, lastmod?: string, changefreq = 'weekly', priority = '0.6') => {
       urls.push(
@@ -610,8 +590,20 @@ export function buildSitemap(): string {
        WHERE b.visibility = 'public' AND u.status = 'active' GROUP BY u.id`,
     )
     for (const author of authors) add(`/u/${author.id}`, author.updated_at, 'weekly', '0.5')
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`
+    if (part === undefined && urls.length > 10_000) return sitemapIndex(Math.ceil(urls.length / 10_000))
+    if (part !== undefined && (part < 1 || part > Math.max(1, Math.ceil(urls.length / 10_000)))) return ''
+    const selected = part === undefined ? urls : urls.slice((part - 1) * 10_000, part * 10_000)
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${selected.join('\n')}\n</urlset>`
   }, 10 * 60_000)
+}
+
+function sitemapIndex(parts: number): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Array.from({ length: parts }, (_, index) => `<sitemap><loc>${escapeXml(abs(`/sitemap-${index + 1}.xml`))}</loc></sitemap>`).join('')}</sitemapindex>`
+}
+
+export function buildSitemapIndex(): string {
+  const root = buildSitemap()
+  return root.includes('<sitemapindex') ? root : sitemapIndex(1)
 }
 
 export function buildRobots(): string {
@@ -733,8 +725,8 @@ export function ogBookSvg(id: string): string | null {
         `<text x="80" y="${230 + i * 92}" fill="#fafaf9" font-family="'Noto Serif SC', serif" font-size="78" font-weight="700">${escapeXml(line)}</text>`,
     )
     .join('')}
-  <text x="80" y="${330 + lines.length * 92}" fill="#d6d3d1" font-family="'Noto Sans SC', sans-serif" font-size="30">${escapeXml(book.author)} · ${escapeXml(book.category)} · ${book.status === 'done' ? '已完结' : '连载中'}</text>
-  <text x="80" y="${382 + lines.length * 92}" fill="hsl(${hue}, 58%, 74%)" font-family="'Noto Sans SC', sans-serif" font-size="24">${escapeXml(tags.map((t) => `#${t}`).join('  '))}</text>
+  <text x="80" y="${202 + lines.length * 92}" fill="#d6d3d1" font-family="'Noto Sans SC', sans-serif" font-size="30">${escapeXml(book.author)} · ${escapeXml(book.category)} · ${book.status === 'done' ? '已完结' : '连载中'}</text>
+  <text x="80" y="${246 + lines.length * 92}" fill="hsl(${hue}, 58%, 74%)" font-family="'Noto Sans SC', sans-serif" font-size="24">${escapeXml(tags.map((t) => `#${t}`).join('  '))}</text>
   <text x="80" y="574" fill="#a8a29e" font-family="'Noto Sans SC', sans-serif" font-size="24">${escapeXml(excerpt(book.tagline ?? book.synopsis, 42))}</text>
   <text x="1120" y="574" fill="#fafaf9" text-anchor="end" font-family="'Noto Sans SC', sans-serif" font-size="22">${Number(book.rating).toFixed(1)} 分</text>
 </svg>`

@@ -2,8 +2,9 @@ import { all, get, run, transaction } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { nowIso, splitParagraphs, uid } from '../lib/utils.ts'
 import type { AuthUser, BookRow, ChapterRow } from '../types.ts'
-import { bookDto, chapterMetaDto, type BookDto } from './catalog.service.ts'
+import { bookDto, bookDtos, chapterMetaDto, type BookDto } from './catalog.service.ts'
 import { awardExp, completeGrowth } from './level.service.ts'
+import { bookTitleError, synopsisError } from '../../../src/lib/content-rules.ts'
 
 export const CATEGORIES = [
   '玄幻', '仙侠', '奇幻', '科幻', '悬疑', '言情', '历史', '都市', '轻小说', '文学', '游戏', '无限流',
@@ -25,12 +26,14 @@ export function createBook(
   },
 ): BookDto {
   const title = String(input.title ?? '').trim()
-  if (title.length < 2 || title.length > 40) throw new HttpError(400, '书名需要 2-40 个字符', 'INVALID_TITLE')
+  const titleMessage = bookTitleError(title)
+  if (titleMessage) throw new HttpError(400, titleMessage, 'INVALID_TITLE')
   if (!CATEGORIES.includes(input.category as (typeof CATEGORIES)[number])) {
     throw new HttpError(400, '分类不正确', 'INVALID_CATEGORY')
   }
   const synopsis = String(input.synopsis ?? '').trim()
-  if (synopsis.length < 20) throw new HttpError(400, '简介至少 20 个字', 'SYNOPSIS_TOO_SHORT')
+  const synopsisMessage = synopsisError(synopsis)
+  if (synopsisMessage) throw new HttpError(400, synopsisMessage, 'SYNOPSIS_TOO_SHORT')
   const now = nowIso()
   const id = uid('b')
   const hue = Number.isFinite(input.hue) ? Math.max(0, Math.min(360, Number(input.hue))) : Math.floor(Math.random() * 360)
@@ -69,7 +72,7 @@ export function updateBook(
 ): BookDto {
   const row = get<BookRow>('SELECT * FROM books WHERE id = ?', id)
   if (!row) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-  if (row.author_id !== user.id && user.role !== 'admin' && user.role !== 'editor') {
+  if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该作品', 'FORBIDDEN')
   }
   const fields: string[] = []
@@ -130,9 +133,7 @@ export function deleteBook(user: AuthUser, id: string) {
 }
 
 export function myBooks(user: AuthUser) {
-  return all<BookRow>('SELECT * FROM books WHERE author_id = ? ORDER BY updated_at DESC', user.id).map((b) =>
-    bookDto(b, user),
-  )
+  return bookDtos(all<BookRow>("SELECT * FROM books WHERE author_id = ? AND visibility != 'deleted' ORDER BY updated_at DESC", user.id), user)
 }
 
 export function creatorStats(user: AuthUser) {

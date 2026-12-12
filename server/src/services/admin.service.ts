@@ -2,7 +2,7 @@ import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { audit } from '../lib/audit.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, jsonArray, nowIso, pageMeta, uid } from '../lib/utils.ts'
-import type { AuthUser, DbUserRow } from '../types.ts'
+import { accountRole, type AuthUser, type DbUserRow } from '../types.ts'
 import { levelOf } from './level.service.ts'
 import { pushNotification } from './notification.service.ts'
 
@@ -96,7 +96,7 @@ export function listAdminUsers(opts: {
       name: u.name,
       handle: u.handle,
       email: u.email,
-      role: u.role,
+      role: accountRole(u.role),
       status: u.status,
       hue: u.hue,
       bio: u.bio,
@@ -122,7 +122,7 @@ export function updateAdminUser(
 ) {
   const row = get<DbUserRow>('SELECT * FROM users WHERE id = ?', targetId)
   if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
-  const allowedRoles = ['reader', 'author', 'editor', 'volunteer', 'admin']
+  const allowedRoles = ['reader', 'author', 'admin']
   const allowedStatus = ['active', 'muted', 'banned', 'deleted']
   const fields: string[] = []
   const params: unknown[] = []
@@ -157,8 +157,7 @@ export function updateAdminUser(
     changes.bio = String(patch.bio).slice(0, 200)
   }
   if (patch.name !== undefined) {
-    const name = String(patch.name).trim()
-    if (name.length < 2 || name.length > 24) throw new HttpError(400, '昵称需要 2-24 个字符', 'INVALID_NAME')
+    const name = checkedName(patch.name, targetId)
     fields.push('name = ?')
     params.push(name)
     changes.name = name
@@ -761,3 +760,4 @@ export function schemaStatus() {
 export function paginate(page: { page: number; pageSize: number }, total: number) {
   return pageMeta(page as never, total)
 }
+import { checkedName } from '../lib/account.ts'

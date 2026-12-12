@@ -1,9 +1,10 @@
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, jsonArray, nowIso, uid, type PageInput } from '../lib/utils.ts'
-import type { AuthUser, BookRow, ChapterRow } from '../types.ts'
+import { accountRole, type AuthUser, type BookRow, type ChapterRow } from '../types.ts'
 import { levelOf, rewardDaily, voteQuota } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
+import { recordChapterView } from '../lib/chapter-views.ts'
 
 export interface BookDto {
   id: string
@@ -72,7 +73,7 @@ export function authorDto(row: {
     id: row.id,
     name: row.name,
     handle: row.handle,
-    role: row.role,
+    role: accountRole(row.role),
     hue: Number(row.hue),
     avatarUrl: row.avatar_url ?? null,
     bio: row.bio,
@@ -89,15 +90,36 @@ export function bookTags(bookId: string): string[] {
   return all<{ tag: string }>('SELECT tag FROM book_tags WHERE book_id = ? ORDER BY tag', bookId).map((r) => r.tag)
 }
 
-export function bookDto(row: BookRow, viewer?: AuthUser | null): BookDto {
-  const author = get<Parameters<typeof authorDto>[0]>('SELECT * FROM users WHERE id = ?', row.author_id)
-  const dto: BookDto = {
+export function withBookViewer<T extends BookDto>(books: T[], viewer?: AuthUser | null): T[] {
+  if (!viewer || !books.length) return books
+  const placeholders = books.map(() => '?').join(',')
+  const ids = books.map((book) => book.id)
+  const liked = new Set(all<{ book_id: string }>(`SELECT book_id FROM book_likes WHERE user_id = ? AND book_id IN (${placeholders})`, viewer.id, ...ids).map((row) => row.book_id))
+  const shelf = new Set(all<{ book_id: string }>(`SELECT book_id FROM shelf_items WHERE user_id = ? AND book_id IN (${placeholders})`, viewer.id, ...ids).map((row) => row.book_id))
+  return books.map((book) => ({ ...book, liked: liked.has(book.id), inShelf: shelf.has(book.id) }))
+}
+
+export function bookDtos(rows: BookRow[], viewer?: AuthUser | null): BookDto[] {
+  if (!rows.length) return []
+  const authors = [...new Set(rows.map((row) => row.author_id))]
+  const authorMap = new Map(all<Parameters<typeof authorDto>[0]>(
+    `SELECT * FROM users WHERE id IN (${authors.map(() => '?').join(',')})`, ...authors,
+  ).map((row) => [row.id, authorDto(row)]))
+  const tags = new Map<string, string[]>()
+  for (const row of all<{ book_id: string; tag: string }>(
+    `SELECT book_id, tag FROM book_tags WHERE book_id IN (${rows.map(() => '?').join(',')}) ORDER BY tag`, ...rows.map((row) => row.id),
+  )) {
+    const list = tags.get(row.book_id) ?? []
+    list.push(row.tag)
+    tags.set(row.book_id, list)
+  }
+  return withBookViewer(rows.map((row): BookDto => ({
     id: row.id,
     title: row.title,
     author: row.author,
     authorId: row.author_id,
     category: row.category,
-    tags: bookTags(row.id),
+    tags: tags.get(row.id) ?? [],
     status: row.status,
     wordCount: Number(row.word_count),
     chapters: Number(row.chapters_count),
@@ -119,16 +141,26 @@ export function bookDto(row: BookRow, viewer?: AuthUser | null): BookDto {
     hero: row.hero,
     place: row.place,
     item: row.item,
-  }
-  if (author) dto.authorInfo = authorDto(author)
-  if (viewer) {
-    dto.liked = !!get('SELECT 1 FROM book_likes WHERE book_id = ? AND user_id = ?', row.id, viewer.id)
-    dto.inShelf = !!get('SELECT 1 FROM shelf_items WHERE book_id = ? AND user_id = ?', row.id, viewer.id)
-  }
-  return dto
+    authorInfo: authorMap.get(row.author_id),
+  })), viewer)
 }
 
-export type BookSort = 'hot' | 'new' | 'votes' | 'rating' | 'words' | 'updated'
+export function bookDto(row: BookRow, viewer?: AuthUser | null): BookDto {
+  return bookDtos([row], viewer)[0]!
+}
+
+function bookSearchClause(key: string, params: unknown[]): string {
+  if ([...key].length >= 3) {
+    params.push(`"${key.replaceAll('"', '""')}"`)
+    return 'b.rowid IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)'
+  }
+  const like = `%${key.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`
+  params.push(like, like, like, like, like)
+  return `(b.title LIKE ? ESCAPE '\\' OR b.author LIKE ? ESCAPE '\\' OR b.synopsis LIKE ? ESCAPE '\\' OR b.category LIKE ? ESCAPE '\\'
+    OR EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag LIKE ? ESCAPE '\\'))`
+}
+
+export type BookSort = 'hot' | 'new' | 'votes' | 'rating' | 'words' | 'updated' | 'random'
 
 export interface BookQuery {
   q?: string
@@ -140,6 +172,7 @@ export interface BookQuery {
   authorId?: string
   minWords?: number
   maxWords?: number
+  words?: string
   sort?: BookSort
   page: PageInput
 }
@@ -148,12 +181,7 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
   const where: string[] = ["b.visibility = 'public'"]
   const params: unknown[] = []
   if (query.q) {
-    const like = `%${query.q.trim()}%`
-    where.push(`(
-      b.title LIKE ? OR b.author LIKE ? OR b.synopsis LIKE ? OR b.category LIKE ?
-      OR EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag LIKE ?)
-    )`)
-    params.push(like, like, like, like, like)
+    where.push(bookSearchClause(query.q.trim(), params))
   }
   if (query.category && query.category !== '全部') {
     where.push('b.category = ?')
@@ -179,6 +207,9 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
     where.push('b.word_count <= ?')
     params.push(query.maxWords)
   }
+  if (query.words === 'lt30') where.push('b.word_count < 30')
+  if (query.words === '30-60') where.push('b.word_count BETWEEN 30 AND 60')
+  if (query.words === 'gt60') where.push('b.word_count > 60')
   for (const tag of query.tags ?? (query.tag ? [query.tag] : [])) {
     where.push('EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag = ?)')
     params.push(tag)
@@ -191,15 +222,16 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
     rating: 'b.rating DESC, b.rating_count DESC',
     words: 'b.word_count DESC',
     updated: 'b.updated_at DESC',
+    random: 'RANDOM()',
   }
   const total = count(`SELECT COUNT(*) AS n FROM books b WHERE ${clause}`, ...params)
   const rows = all<BookRow>(
-    `SELECT b.* FROM books b WHERE ${clause} ORDER BY ${order[query.sort ?? 'hot']} LIMIT ? OFFSET ?`,
+    `SELECT b.* FROM books b WHERE ${clause} ORDER BY ${Object.hasOwn(order, query.sort ?? 'hot') ? order[query.sort ?? 'hot'] : order.hot} LIMIT ? OFFSET ?`,
     ...params,
     query.page.pageSize,
     query.page.offset,
   )
-  return { items: rows.map((r) => bookDto(r, viewer)), total, page: query.page }
+  return { items: bookDtos(rows, viewer), total, page: query.page }
 }
 
 export function getBook(id: string, viewer?: AuthUser | null): BookDto {
@@ -223,7 +255,6 @@ export function bookDetail(id: string, viewer?: AuthUser | null) {
       'visible',
     ),
     reviews: count('SELECT COUNT(*) AS n FROM reviews WHERE book_id = ? AND status = ?', id, 'visible'),
-    posts: count('SELECT COUNT(*) AS n FROM posts WHERE book_id = ? AND status = ?', id, 'visible'),
     shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE book_id = ?', id),
     ratingBuckets: all<{ rating: number; n: number }>(
       'SELECT rating, COUNT(*) AS n FROM reviews WHERE book_id = ? AND status = ? GROUP BY rating',
@@ -254,7 +285,7 @@ export function bookDetail(id: string, viewer?: AuthUser | null) {
     book: dto,
     recentChapters,
     stats,
-    related: [...related.values()].slice(0, 6).map((b) => bookDto(b, viewer)),
+    related: bookDtos([...related.values()].slice(0, 6), viewer),
     adjacent: {
       prev: dto.id,
       next: null,
@@ -276,13 +307,15 @@ export function chapterMetaDto(row: ChapterRow) {
   }
 }
 
-export function listChapters(bookId: string, page: PageInput, order: 'asc' | 'desc' = 'asc') {
+export function listChapters(bookId: string, page: PageInput, order: 'asc' | 'desc' = 'asc', query = '') {
   getBook(bookId)
-  const total = count('SELECT COUNT(*) AS n FROM chapters WHERE book_id = ? AND status = ?', bookId, 'published')
+  const filter = query ? " AND title LIKE ? ESCAPE '\\'" : ''
+  const params = query ? [bookId, `%${query.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`] : [bookId]
+  const total = count(`SELECT COUNT(*) AS n FROM chapters WHERE book_id = ? AND status = 'published'${filter}`, ...params)
   const rows = all<ChapterRow>(
-    `SELECT * FROM chapters WHERE book_id = ? AND status = 'published'
+    `SELECT * FROM chapters WHERE book_id = ? AND status = 'published'${filter}
      ORDER BY chapter_index ${order === 'desc' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?`,
-    bookId,
+    ...params,
     page.pageSize,
     page.offset,
   )
@@ -296,12 +329,12 @@ export function chapterParagraphs(chapterId: string): string[] {
   ).map((r) => r.content)
 }
 
-export function getChapter(chapterId: string, viewer?: AuthUser | null) {
+export function getChapter(chapterId: string, viewer?: AuthUser | null): import('../../../shared/contracts/reader.ts').ChapterResponse {
   const row = get<ChapterRow>('SELECT * FROM chapters WHERE id = ? AND status = ?', chapterId, 'published')
   if (!row) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
   const book = get<BookRow>('SELECT * FROM books WHERE id = ?', row.book_id)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-  if (book.visibility !== 'public' && viewer?.id !== book.author_id && viewer?.role !== 'admin' && viewer?.role !== 'editor') {
+  if (book.visibility !== 'public' && viewer?.id !== book.author_id && viewer?.role !== 'admin') {
     throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
   }
   const prev = get<ChapterRow>(
@@ -328,7 +361,7 @@ export function getChapter(chapterId: string, viewer?: AuthUser | null) {
     chapterId,
   )
   const mine = viewer
-    ? get<{ value: string }>('SELECT value FROM chapter_rating_votes WHERE chapter_id = ? AND user_id = ?', chapterId, viewer.id)
+    ? get<{ value: 'good' | 'normal' | 'bad' }>('SELECT value FROM chapter_rating_votes WHERE chapter_id = ? AND user_id = ?', chapterId, viewer.id)
     : undefined
   const progress = viewer
     ? get<{ chapter_index: number; percent: number }>(
@@ -382,8 +415,7 @@ export function getChapter(chapterId: string, viewer?: AuthUser | null) {
 }
 
 export function trackChapterView(chapter: ChapterRow, viewer?: AuthUser | null) {
-  run('UPDATE chapters SET views = views + 1 WHERE id = ?', chapter.id)
-  run('UPDATE books SET views = views + 1 WHERE id = ?', chapter.book_id)
+  recordChapterView(chapter.id, chapter.book_id)
   if (!viewer) return
   run(
     `INSERT INTO history_items(user_id, book_id, chapter_id, chapter_index, chapter_title, read_at)
@@ -402,6 +434,7 @@ export function trackChapterView(chapter: ChapterRow, viewer?: AuthUser | null) 
     `INSERT INTO reading_progress(user_id, book_id, chapter_id, chapter_index, percent, updated_at)
      VALUES(?, ?, ?, ?, 0, ?)
      ON CONFLICT(user_id, book_id) DO UPDATE SET
+       percent = CASE WHEN chapter_id = excluded.chapter_id THEN percent ELSE 0 END,
        chapter_id = excluded.chapter_id, chapter_index = excluded.chapter_index, updated_at = excluded.updated_at`,
     viewer.id,
     chapter.book_id,
@@ -444,7 +477,7 @@ export function rankBooks(type: string, category: string | undefined, limit: num
     ...params,
     Math.min(100, Math.max(1, limit)),
   )
-  return rows.map((r, i) => ({ rank: i + 1, ...bookDto(r, viewer) }))
+  return bookDtos(rows, viewer).map((book, index) => ({ rank: index + 1, ...book }))
 }
 
 export function similarBooks(bookId: string, limit = 6, viewer?: AuthUser | null) {
@@ -465,7 +498,7 @@ export function similarBooks(bookId: string, limit = 6, viewer?: AuthUser | null
     bookId,
     limit,
   )
-  return rows.map((r) => bookDto(r, viewer))
+  return bookDtos(rows, viewer)
 }
 
 export interface SearchResult {
@@ -480,34 +513,13 @@ export function searchAll(q: string, viewer?: AuthUser | null, limit = 10): Sear
   const key = q.trim()
   if (!key) return { books: [], posts: [], users: [], topics: [], total: 0 }
   const like = `%${key}%`
-  const books = all<BookRow>(
-    `SELECT b.* FROM books b WHERE b.visibility = 'public' AND (
-       b.title LIKE ? OR b.author LIKE ? OR b.synopsis LIKE ? OR b.category LIKE ?
-       OR EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag LIKE ?)
-     ) ORDER BY b.hot DESC LIMIT ?`,
-    like,
-    like,
-    like,
-    like,
-    like,
+  const params: unknown[] = []
+  const clause = bookSearchClause(key, params)
+  const books = bookDtos(all<BookRow>(
+    `SELECT b.* FROM books b WHERE b.visibility = 'public' AND ${clause} ORDER BY b.hot DESC LIMIT ?`,
+    ...params,
     limit,
-  ).map((b) => bookDto(b, viewer))
-  const posts = all(
-    `SELECT p.id, p.content, p.created_at, p.likes, p.reposts, p.author_id, u.name AS author_name
-     FROM posts p JOIN users u ON u.id = p.author_id
-     WHERE p.status = 'visible' AND p.content LIKE ?
-     ORDER BY p.created_at DESC LIMIT ?`,
-    like,
-    limit,
-  ).map((r) => ({
-    id: r.id,
-    content: r.content,
-    createdAt: r.created_at,
-    likes: r.likes,
-    reposts: r.reposts,
-    authorId: r.author_id,
-    authorName: r.author_name,
-  }))
+  ), viewer)
   const users = all<Parameters<typeof authorDto>[0]>(
     `SELECT * FROM users WHERE status = 'active' AND (name LIKE ? OR handle LIKE ? OR bio LIKE ?)
      ORDER BY followers_count DESC LIMIT ?`,
@@ -516,19 +528,7 @@ export function searchAll(q: string, viewer?: AuthUser | null, limit = 10): Sear
     like,
     limit,
   ).map(authorDto)
-  const topics = all<{ id: string; name: string; description: string; posts_count: number; heat: number }>(
-    'SELECT * FROM topics WHERE name LIKE ? OR description LIKE ? ORDER BY heat DESC LIMIT ?',
-    like,
-    like,
-    limit,
-  ).map((t) => ({ id: t.id, name: t.name, desc: t.description, posts: t.posts_count, heat: t.heat }))
-  return {
-    books,
-    posts,
-    users,
-    topics,
-    total: books.length + posts.length + users.length + topics.length,
-  }
+  return { books, users, posts: [], topics: [], total: books.length + users.length }
 }
 
 export function logSearch(query: string, resultCount: number, userId?: string | null) {
@@ -685,17 +685,16 @@ export function homeFeed(viewer?: AuthUser | null) {
     authors: count("SELECT COUNT(*) AS n FROM users WHERE role = 'author'"),
     readers: count('SELECT COUNT(*) AS n FROM users'),
     comments: count("SELECT COUNT(*) AS n FROM comments WHERE status = 'visible'"),
-    posts: count("SELECT COUNT(*) AS n FROM posts WHERE status = 'visible'"),
     reviews: count("SELECT COUNT(*) AS n FROM reviews WHERE status = 'visible'"),
   }
-  const featured = rankBooks('hot', undefined, 6, viewer)
-  const fresh = all<BookRow>(
+  const featured = bookDtos(all<BookRow>("SELECT * FROM books WHERE visibility = 'public' AND status = 'serial' ORDER BY hot DESC LIMIT 12"), viewer)
+  const fresh = bookDtos(all<BookRow>(
     "SELECT * FROM books WHERE visibility = 'public' ORDER BY created_at DESC LIMIT 6",
-  ).map((b) => bookDto(b, viewer))
-  const updated = all<BookRow>(
-    "SELECT * FROM books WHERE visibility = 'public' ORDER BY updated_at DESC LIMIT 8",
-  ).map((b) => bookDto(b, viewer))
-  const done = rankBooks('done', undefined, 5, viewer)
+  ), viewer)
+  const updated = bookDtos(all<BookRow>(
+    "SELECT * FROM books WHERE visibility = 'public' ORDER BY updated_at DESC LIMIT 10",
+  ), viewer)
+  const done = rankBooks('done', undefined, 6, viewer)
   const hotComments = all<{
     id: string
     content: string
@@ -725,21 +724,6 @@ export function homeFeed(viewer?: AuthUser | null) {
     author: { id: c.author_id, name: c.author_name, hue: c.author_hue },
     bookTitle: c.book_title,
   }))
-  const posts = all(
-    `SELECT p.id, p.content, p.created_at, p.likes, p.reposts,
-            (SELECT json_group_array(topic) FROM post_topics t WHERE t.post_id = p.id) AS topics,
-            u.id AS author_id, u.name AS author_name, u.hue AS author_hue, u.role AS author_role
-     FROM posts p JOIN users u ON u.id = p.author_id
-     WHERE p.status = 'visible' ORDER BY p.created_at DESC LIMIT 6`,
-  ).map((p) => ({
-    id: p.id,
-    content: p.content,
-    createdAt: p.created_at,
-    likes: p.likes,
-    reposts: p.reposts,
-    topics: jsonArray(p.topics),
-    author: { id: p.author_id, name: p.author_name, hue: p.author_hue, role: p.author_role },
-  }))
   const categories = all<{ category: string; n: number }>(
     "SELECT category, COUNT(*) AS n FROM books WHERE visibility = 'public' GROUP BY category ORDER BY n DESC",
   )
@@ -763,7 +747,6 @@ export function homeFeed(viewer?: AuthUser | null) {
       new: rankBooks('new', undefined, 10, viewer),
     },
     hotComments,
-    posts,
     categories: categories.map((c) => ({ id: c.category, count: Number(c.n) })),
   }
 }
@@ -800,7 +783,7 @@ export function topicList() {
 }
 
 export function topBooksByViews(limit = 10) {
-  return all<BookRow>('SELECT * FROM books ORDER BY views DESC LIMIT ?', limit).map((b) => bookDto(b))
+  return bookDtos(all<BookRow>('SELECT * FROM books ORDER BY views DESC LIMIT ?', limit))
 }
 
 /** 供其它服务检查数据是否存在 */
