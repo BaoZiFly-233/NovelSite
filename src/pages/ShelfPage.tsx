@@ -38,8 +38,8 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
   const target = p?.chapterId ?? book.firstChapterId
 
   return (
-    <div className="group flex min-w-0 gap-3 rounded-2xl border border-border/70 bg-card/80 p-3 transition-colors hover:border-primary/40">
-      <BookCover book={book} size="md" link />
+    <div data-book-card="" className="group flex min-w-0 gap-3 rounded-2xl border border-border/70 bg-card/80 p-3 transition-colors hover:border-primary/40">
+      <BookCover book={book} size="md" zoom />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1.5">
           <Link to={`/book/${book.id}`} className="truncate text-base font-bold hover:text-primary">
@@ -98,17 +98,14 @@ function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }) {
   if (!book) return null
   const target = item.chapterId
   return (
-    <Link
-      to={target ? `/read/${book.id}/${target}` : `/book/${book.id}`}
-      className="flex items-center gap-3 border-b border-border/50 p-3 transition-colors last:border-b-0 hover:bg-muted/40"
-    >
-      <BookCover book={book} size="xs" />
-      <div className="min-w-0 flex-1">
+    <div data-book-card="" className="flex items-center gap-3 border-b border-border/50 p-3 transition-colors last:border-b-0 hover:bg-muted/40">
+      <BookCover book={book} size="xs" zoom />
+      <Link to={target ? `/read/${book.id}/${target}` : `/book/${book.id}`} className="min-w-0 flex-1">
         <p className="truncate text-sm font-bold">{book.title}</p>
         <p className="truncate text-xs text-muted-foreground">{item.chapterTitle}</p>
-      </div>
+      </Link>
       <span className="shrink-0 text-[11px] text-muted-foreground"><TimeAgo date={item.at} /></span>
-    </Link>
+    </div>
   )
 }
 
@@ -120,8 +117,8 @@ export default function ShelfPage() {
 function ResumeBook({ book, chapterId, chapterTitle, at }: { book: Summary; chapterId: string; chapterTitle: string; at: string }) {
   const progress = useReaderService(state => state.progress[book.id])
   return (
-    <section data-cover-area="resume" aria-label="最近阅读" className="breeze-detail flex min-w-0 items-center gap-4 rounded-2xl p-4 sm:gap-6 sm:p-6">
-      <BookCover book={book} size="md" link priority />
+    <section data-book-card="" data-cover-area="resume" aria-label="最近阅读" className="breeze-detail flex min-w-0 items-center gap-4 rounded-2xl p-4 sm:gap-6 sm:p-6">
+      <BookCover book={book} size="md" zoom priority />
       <div className="min-w-0">
         <p className="text-xs text-muted-foreground">最近阅读 · <TimeAgo date={at} /></p>
         <h2 className="mt-2 truncate text-xl font-bold sm:text-2xl"><Link to={`/book/${book.id}`}>{book.title}</Link></h2>

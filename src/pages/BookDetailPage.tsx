@@ -30,7 +30,7 @@ import { coverArtwork } from '@/components/common/DefaultCover'
 import { BookRankItem } from '@/components/book/BookCard'
 import { ReviewCard, Stars } from '@/components/book/ReviewCard'
 import { ShareDialog } from '@/components/book/ShareDialog'
-import { BookCover, EnlargedCover } from '@/components/common/BookCover'
+import { BookCover } from '@/components/common/BookCover'
 import { ChapterDirectory } from '@/components/book/ChapterDirectory'
 import { LevelBadge } from '@/components/common/LevelBadge'
 import { PromoCard } from '@/components/common/Promo'
@@ -96,7 +96,6 @@ export default function BookDetailPage() {
   const [rvContent, setRvContent] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [coverOpen, setCoverOpen] = useState(false)
-  const [previewCover, setPreviewCover] = useState(false)
   const revealed = useRef('')
   const [coverBusy, setCoverBusy] = useState(false)
   const initialPage = useMemo(() => {
@@ -177,7 +176,7 @@ export default function BookDetailPage() {
         <img className="detail-wash" src={book.coverUrl ? assetUrl(book.coverUrl) : coverArtwork} alt="" decoding="async" />
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-4 sm:gap-x-9">
           <div className="flex flex-col sm:row-span-2">
-            <button type="button" className="cursor-zoom-in rounded-lg" aria-label="查看封面大图" onClick={() => setPreviewCover(true)}><BookCover book={book} size="xl" shared priority /></button>
+            <BookCover book={book} size="xl" shared priority zoom />
             {canEditCover && (
               <Button variant="outline" size="xs" className="mt-2 w-full" onClick={() => setCoverOpen(true)}>
                 <ImagePlus className="size-3" />
@@ -437,11 +436,6 @@ export default function BookDetailPage() {
       </Dialog>
 
       <ShareDialog book={book} open={shareOpen} onOpenChange={setShareOpen} />
-      <Dialog open={previewCover} onOpenChange={setPreviewCover}>
-        <DialogContent className="sm:max-w-xl"><DialogTitle className="sr-only">{book.title} · 封面</DialogTitle>
-          <EnlargedCover book={book} />
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={coverOpen} onOpenChange={setCoverOpen}>
         <DialogContent className="sm:max-w-[380px]">

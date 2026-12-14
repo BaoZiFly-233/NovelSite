@@ -278,7 +278,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   async function coverReturn() {
     await motion('full')
     const source = await page.evaluate(() => {
-      const cover = document.querySelector('main a[href^="/book/"] [data-book-id]')
+      const cover = document.querySelector('main [data-book-card]:has(a[href^="/book/"]) [data-book-id], main a[href^="/book/"] [data-book-id]')
       window.returnedBooks = []
       const observer = new MutationObserver(records => {
         for (const record of records) {
@@ -288,10 +288,10 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
       observer.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['data-cover-return'] })
       return { url: location.href, id: cover.dataset.bookId }
     })
-    await click('main a[href^="/book/"] [data-book-id] >> nth=0')
+    await click(`main a[href="/book/${source.id}"] >> nth=0`)
     await wait(id => document.querySelector('[data-detail-cover]')?.dataset.bookId === id && !document.activeViewTransition, source.id)
     await page.evaluate(() => history.back())
-    await wait(url => location.href === url && document.querySelector('main a[href^="/book/"] [data-book-id]') && !document.activeViewTransition && !document.querySelector('[data-detail-cover], [data-cover-return]'), source.url)
+    await wait(url => location.href === url && document.querySelector('main [data-book-id]') && !document.activeViewTransition && !document.querySelector('[data-detail-cover], [data-cover-return]'), source.url)
     assert.deepEqual(await page.evaluate(() => window.returnedBooks), [source.id], source.url)
     console.log(new URL(source.url).pathname, '封面往返通过')
   }

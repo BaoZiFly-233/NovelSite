@@ -3,6 +3,7 @@ import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { assetUrl } from '@/lib/api'
 import { DefaultCover } from './DefaultCover'
+import { ImageZoom } from './ImageZoom'
 import { cn } from '@/lib/utils'
 import type { Book } from '@/types'
 
@@ -23,9 +24,10 @@ interface BookCoverProps {
   shared?: boolean
   onImageError?: () => void
   priority?: boolean
+  zoom?: boolean
 }
 
-export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false }: BookCoverProps) {
+export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false, zoom = false }: BookCoverProps) {
   const width = WIDTH[size]
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const src = book.coverUrl ? assetUrl(book.coverUrl) : ''
@@ -68,18 +70,11 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
     </div>
   )
 
+  if (zoom) return <ImageZoom label={`缩放《${book.title}》封面`} className={fluid ? 'w-full' : 'self-start'}>{cover}</ImageZoom>
   if (!link) return cover
   return (
     <Link to={`/book/${book.id}`} className="group/cover inline-block shrink-0" aria-label={book.title}>
       {cover}
     </Link>
   )
-}
-
-export function EnlargedCover({ book }: Pick<BookCoverProps, 'book'>) {
-  const [failed, setFailed] = useState<string>()
-  if (book.coverUrl && book.coverUrl !== failed) {
-    return <img className="mx-auto max-h-[80dvh] rounded-lg object-contain" src={assetUrl(book.coverUrl)} alt={book.title} onError={() => setFailed(book.coverUrl ?? undefined)} />
-  }
-  return <div className="mx-auto w-full max-w-[52dvh] overflow-hidden rounded-xl"><DefaultCover title={book.title} author={book.author} priority /></div>
 }

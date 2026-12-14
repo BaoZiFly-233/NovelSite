@@ -22,7 +22,7 @@ export function RouteLink({ to, onClick, viewTransition = true, reloadDocument, 
     const bookPath = viewTransition && !url.hash && !window.location.pathname.startsWith('/book/')
       ? /^\/book\/([^/]+)\/?$/.exec(url.pathname)
       : null
-    const cover = bookPath ? anchor.querySelector<HTMLElement>('[data-book-id]') : null
+    const cover = bookPath ? (anchor.closest('[data-book-card]') ?? anchor).querySelector<HTMLElement>('[data-book-id]') : null
     markCoverTransition(cover && encodeURIComponent(cover.dataset.bookId ?? '') === bookPath?.[1] ? cover : null, location.key)
   }} />
 }

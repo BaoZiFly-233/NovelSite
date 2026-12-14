@@ -386,7 +386,7 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 .library-art:has(.breeze-jacket) > span { position: static; display: inline-flex; margin: 6px 4px 0 0; padding-inline: 4px; }
 .library-art:has(.breeze-jacket) .library-length { background: var(--wash); color: var(--ink); }
 .library-art:has(.breeze-jacket)::after { bottom: auto; aspect-ratio: 2/3; }
-.library-book:has(.breeze-jacket) + button { right: auto; left: 4px; top: 4px; }
+.library-art::after, .library-art > span { pointer-events: none; }
 .library-book h3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 16px; font-weight: 700; line-height: 1.45; margin-top: 11px; }
 .library-book p { display: flex; align-items: center; gap: 6px; color: var(--quiet); font-size: 12px; margin-top: 5px; }
 .library-book p span:last-child { flex-shrink: 0; }

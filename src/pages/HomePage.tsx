@@ -79,12 +79,12 @@ function ReadingLists() {
           <Link to="/browse" className="breeze-more">浏览书库<ChevronRight size={14} /></Link>
         </div>
         {sections?.updated.slice(0, 7).map(book => (
-          <Link key={book.id} to={`/book/${book.id}`} className="breeze-row">
-            <BookCover book={book} size="xs" />
-            <div className="min-w-0"><strong className="block truncate">{book.title}</strong><span className="block truncate text-xs">{book.author}</span></div>
+          <div key={book.id} data-book-card="" className="breeze-row">
+            <BookCover book={book} size="xs" zoom />
+            <Link to={`/book/${book.id}`} className="min-w-0"><strong className="block truncate">{book.title}</strong><span className="block truncate text-xs">{book.author}</span></Link>
             <small className="hidden sm:block">{book.format === 'comic' ? '漫画' : String(book.category) === '未分类' ? '小说' : book.category}</small>
             <span className="hidden sm:block">{formatLength(book)}</span><TimeAgo date={book.updatedAt} />
-          </Link>
+          </div>
         ))}
       </section>
       <section className="breeze-paper" data-cover-area="rankings">
@@ -93,11 +93,11 @@ function ReadingLists() {
           <Link to="/ranking" className="breeze-more">完整榜单<ChevronRight size={14} /></Link>
         </div>
         {sections?.rankings.hot?.slice(0, 7).map((book, index) => (
-          <Link key={book.id} to={`/book/${book.id}`} className="breeze-row breeze-rank">
-            <b>{String(index + 1).padStart(2, '0')}</b><BookCover book={book} size="xs" />
-            <div className="min-w-0"><strong className="block truncate">{book.title}</strong><span className="block truncate text-xs">{book.author}</span></div>
+          <div key={book.id} data-book-card="" className="breeze-row breeze-rank">
+            <b>{String(index + 1).padStart(2, '0')}</b><BookCover book={book} size="xs" zoom />
+            <Link to={`/book/${book.id}`} className="min-w-0"><strong className="block truncate">{book.title}</strong><span className="block truncate text-xs">{book.author}</span></Link>
             <span>{formatCount(book.views)} 阅读</span>
-          </Link>
+          </div>
         ))}
       </section>
     </div>

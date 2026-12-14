@@ -67,9 +67,8 @@ export default function RankingPage() {
       {/* 前三 */}
       <section className="mt-6 grid gap-4 md:grid-cols-3">
         {top3.map((b, i) => (
-          <Link
+          <div data-book-card=""
             key={b.id}
-            to={`/book/${b.id}`}
             className={cn(
               'group relative flex gap-4 overflow-hidden rounded-2xl border border-border/70 bg-card p-4 transition-[translate,box-shadow] hover:-translate-y-0.5 hover:shadow-md',
               i === 0 && 'md:border-primary/40',
@@ -83,8 +82,8 @@ export default function RankingPage() {
             >
               {i + 1}
             </span>
-            <BookCover book={b} size="sm" />
-            <div className="min-w-0 flex-1">
+            <BookCover book={b} size="sm" zoom />
+            <Link to={`/book/${b.id}`} className="min-w-0 flex-1">
               <h2 className="truncate pe-8 text-base font-bold group-hover:text-primary">{b.title}</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {b.author} · {b.category}
@@ -97,8 +96,8 @@ export default function RankingPage() {
                 </span>
                 <span>{formatLength(b)}</span>
               </div>
-            </div>
-          </Link>
+            </Link>
+          </div>
         ))}
       </section>
 
@@ -111,7 +110,7 @@ export default function RankingPage() {
             className="flex items-center gap-3 border-b border-border/50 p-3 transition-colors last:border-b-0 hover:bg-muted/40 sm:gap-4 sm:px-5"
           >
             <span className="w-6 shrink-0 text-center text-lg font-bold text-muted-foreground/60">{i + 4}</span>
-            <BookCover book={b} size="xs" />
+            <BookCover book={b} size="xs" zoom />
             <div className="min-w-0 flex-1">
               <Link to={`/book/${b.id}`} className="block truncate text-sm font-bold hover:text-primary sm:text-base">
                 {b.title}
