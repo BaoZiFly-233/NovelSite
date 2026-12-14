@@ -73,26 +73,36 @@ function SettingsDialog() {
 
 export function Navbar() {
   const user = useCurrentUser()
+  const { key } = useLocation()
+  const [panel, setPanel] = useState<'account' | 'notifications' | null>(null)
+  const overlay = useUIStore(state => state.commandOpen || state.authOpen || !!state.settingsTab)
+  useEffect(() => { setPanel(null) }, [key, user?.id, overlay])
+  function changePanel(name: 'account' | 'notifications', open: boolean) {
+    setPanel(previous => open ? name : previous === name ? null : previous)
+  }
   const search = useUIStore(state => state.setCommandOpen)
   const login = useUIStore(state => state.setAuthOpen)
   return (
-    <header className="breeze-header" data-site-header>
+    <header className="breeze-header breeze-m3" data-site-header>
       <div className="breeze-width flex h-full items-center">
         <Logo header tagline={false} />
         <nav aria-label="主导航">
           {NAV.map(item => {
             const Icon = icons[item.href] ?? Compass
             return <RouteNavLink key={item.href} to={item.href} end={item.href === '/'}>
-              <Icon size={18} className="md:hidden" />{item.label}
+              <Icon size={18} aria-hidden />{item.label}
             </RouteNavLink>
           })}
         </nav>
-        <div className="breeze-actions ml-auto flex items-center gap-1 sm:gap-2">
-          <button className="breeze-search" aria-label="搜索" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" onClick={() => search(true)}>
-            <Search size={18} /><span>搜索作品、作者</span><kbd aria-hidden="true">Ctrl K</kbd>
-          </button>
+        <div className="breeze-actions ml-auto flex items-center gap-1 sm:gap-2" role="group" aria-label="快捷操作">
+          <Button variant="ghost" className="breeze-search" title="搜索作品、作者" aria-label="搜索" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" onClick={() => search(true)}>
+            <Search size={18} /><span>搜索作品、作者</span>
+          </Button>
           <SettingsDialog />
-          {user ? <><NotificationBell /><UserMenu /></> :
+          {user ? <>
+            <NotificationBell open={panel === 'notifications'} onOpenChange={open => changePanel('notifications', open)} />
+            <UserMenu open={panel === 'account'} onOpenChange={open => changePanel('account', open)} />
+          </> :
             <Button className="breeze-login" onClick={() => login(true)}>登录</Button>}
         </div>
       </div>

@@ -17,30 +17,33 @@ import { apiLogout } from '@/lib/api'
 import { useUIStore } from '@/services/ui.service'
 import { ROLE_LABEL, useCurrentUser } from '@/services/user.service'
 
-export function UserMenu() {
+export function UserMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useRouteNavigate()
   const openingSettings = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const user = useCurrentUser()
   if (!user) return null
 
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
-        <button className="breeze-tool breeze-account" aria-label="账号菜单">
+        <button ref={trigger} type="button" className="breeze-tool breeze-account" aria-label="账号菜单" title="账号菜单">
           <UserAvatar user={user} size="sm" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={12} className="account-menu w-[min(276px,calc(100vw-24px))]" onCloseAutoFocus={event => {
-        if (!openingSettings.current) return
+      <DropdownMenuContent aria-label="账号操作" align="end" sideOffset={10} collisionPadding={12} className="account-menu w-[min(310px,calc(100vw-24px))]" onCloseAutoFocus={event => {
         event.preventDefault()
+        if (!openingSettings.current && (document.activeElement === document.body || document.activeElement?.closest('.account-menu'))) {
+          trigger.current?.focus({ preventScroll: true })
+        }
         openingSettings.current = false
       }}>
         <DropdownMenuLabel className="p-0 font-normal">
-          <div className="account-heading flex items-center gap-3 p-3">
-            <UserAvatar user={user} size="md" />
+          <div className="account-heading flex items-center gap-3 p-4">
+            <UserAvatar user={user} size="lg" />
             <div className="min-w-0">
               <p className="truncate text-base font-semibold">{user.name}</p>
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">{ROLE_LABEL[user.role]}</p>
+              <p className="mt-1 truncate text-xs font-medium text-primary">{ROLE_LABEL[user.role]}</p>
             </div>
           </div>
         </DropdownMenuLabel>

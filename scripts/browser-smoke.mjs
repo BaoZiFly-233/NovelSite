@@ -205,11 +205,24 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
     })
     assert.deepEqual(layout, { variants: ['poster', 'cover', 'cover', 'text'], distinct: true, placed: true })
     await click('[aria-label="暂停轮播"]')
+    await page.evaluate(() => {
+      const track = document.querySelector('.hero-track')
+      window.heroFrames = new Set()
+      window.heroReplays = []
+      track.addEventListener('animationstart', event => {
+        if (event.target.closest('.hero-copy')) window.heroReplays.push(event.animationName)
+      })
+      track.addEventListener('scroll', () => {
+        window.heroFrames.add(track.scrollLeft)
+      })
+    })
     await click('[aria-label^="第 3 张："]')
     await wait(() => {
-      const slide = document.querySelector('[data-cover-area="hero-h3"]:not([inert])')
-      return slide && Math.abs(slide.getBoundingClientRect().left - slide.closest('[data-slot="carousel"]').getBoundingClientRect().left) < 1
+      const slide = document.querySelector('[data-cover-area="hero-h3"][data-active="true"]')
+      return slide && Math.abs(slide.getBoundingClientRect().left - slide.closest('[data-slot="carousel"]').getBoundingClientRect().left) < 2
     })
+    assert.ok(await page.evaluate(() => window.heroFrames.size >= 3), 'Hero 切换应出现连续的中间帧')
+    assert.deepEqual(await page.evaluate(() => window.heroReplays), [], '停靠后文案不应重新入场')
     await page.evaluate(() => {
       window.coverFlights = []
       window.coverReturns = []
@@ -231,7 +244,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
     await page.evaluate(() => history.back())
     await wait(() => location.pathname === '/' && document.querySelector('[aria-label="继续轮播"]') && !document.activeViewTransition)
     await wait(() => {
-      const cover = document.querySelector('[data-cover-area="hero-h3"]:not([inert]) [data-book-id]')
+      const cover = document.querySelector('[data-cover-area="hero-h3"][data-active="true"] [data-book-id]')
       return cover && Math.abs(cover.getBoundingClientRect().left - window.coverSource.left) < 2 && !document.querySelector('[data-cover-return], [data-cover-transition], [data-cover-flight]')
     })
     const result = await page.evaluate(() => {
@@ -470,7 +483,10 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await journey('full')
   await visit('/browse')
   await click('[aria-label="网格视图"]')
-  await click('main [data-book-card] button[aria-haspopup="dialog"] >> nth=0')
+  assert.equal(await page.evaluate(() => document.querySelectorAll('main [data-book-card] button[aria-haspopup="dialog"]').length), 0)
+  await click('main [data-book-card] a:has([data-book-id]) >> nth=0')
+  await wait(() => location.pathname.startsWith('/book/') && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
+  await click('button:has([data-detail-cover])')
   await wait(() => document.querySelector('.pswp--open .pswp__button--zoom'))
   await click('.pswp__button--zoom')
   await wait(() => document.querySelector('.pswp--zoomed-in'))
@@ -478,6 +494,8 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await wait(() => !document.querySelector('.pswp--zoomed-in'))
   await page.keyboard.press('Escape')
   await wait(() => !document.querySelector('.pswp'))
+  await page.evaluate(() => history.back())
+  await wait(() => location.pathname === '/browse' && !document.activeViewTransition)
   assert.equal(new URL(await page.url()).pathname, '/browse')
   await click('[aria-label="列表视图"]')
   await coverReturn()
@@ -592,6 +610,24 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await ready()
   if (await page.evaluate(() => !document.querySelector('main details[open]'))) await click('summary:text-is("逐本推荐与内容提醒")')
   await text('海边阅读的温柔仙侠故事。')
+  const bottom = await page.evaluate(() => {
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+    return scrollY
+  })
+  await click('[data-site-header] button[aria-label="账号菜单"]')
+  await wait(() => document.querySelector('.account-menu[data-state="open"]'))
+  assert.ok(await page.evaluate(start => {
+    const avatar = document.querySelector('.breeze-account')
+    const bounds = avatar.getBoundingClientRect()
+    return Math.abs(scrollY - start) < 2 && !document.body.hasAttribute('data-scroll-locked') &&
+      avatar.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2))
+  }, bottom), '打开账号菜单应保留滚动位置和头像')
+  await click('.breeze-bell')
+  await wait(() => document.querySelector('.notification-popover[data-state="open"]') && !document.querySelector('.account-menu'))
+  await page.keyboard.press('Escape')
+  await wait(() => !document.querySelector('.notification-popover'))
+  await wait(() => document.activeElement === document.querySelector('.breeze-bell'))
+  assert.ok(await page.evaluate(start => Math.abs(scrollY - start) < 2, bottom), '通知关闭后焦点回到铃铛且页面不跳动')
   await page.press('[data-site-header] button[aria-label="账号菜单"]', 'Enter')
   await click('.account-menu a[href^="/u/"]')
   await wait(() => location.pathname.startsWith('/u/'))
