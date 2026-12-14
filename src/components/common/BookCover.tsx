@@ -73,7 +73,7 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
   if (zoom) return <ImageZoom label={`缩放${book.title}封面`} className={fluid ? 'w-full' : 'self-start'}>{cover}</ImageZoom>
   if (!link) return cover
   return (
-    <Link to={`/book/${book.id}`} className="group/cover inline-block shrink-0" aria-label={book.title}>
+    <Link to={`/book/${book.id}`} className={cn('group/cover block shrink-0', fluid && 'w-full')} aria-label={`查看${book.title}详情`}>
       {cover}
     </Link>
   )

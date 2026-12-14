@@ -37,7 +37,7 @@ export function useChapterGallery(chapterId: string | undefined, illustrated: bo
       const index = images.indexOf(image)
       if (index < 0) return
       const gallery = createViewer(images.map(item => ({
-        element: item.parentElement!, src: item.currentSrc || item.src, alt: item.alt,
+        element: item.parentElement!, src: item.currentSrc || item.src, msrc: item.currentSrc || item.src, alt: item.alt,
         width: item.naturalWidth || Number(item.getAttribute('width')) || item.width,
         height: item.naturalHeight || Number(item.getAttribute('height')) || item.height,
       })), index)

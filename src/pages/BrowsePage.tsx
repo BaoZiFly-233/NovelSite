@@ -248,7 +248,7 @@ export default function BrowsePage() {
         <Button size="xs" variant="ghost" onClick={reset}>清空筛选</Button>
       </div>}
       {books.length ? <div key={`${params}:${view}`} data-cover-area="catalog" className={cn('catalog-results grid', view === 'grid' ? 'grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-4 sm:gap-x-5 md:grid-cols-5 lg:grid-cols-6' : 'gap-3 md:grid-cols-2')}>
-        {books.map((book, index) => <BookCard key={book.id} book={book} priority={index < 6} variant={view} />)}
+        {books.map((book, index) => <BookCard key={book.id} book={book} priority={index < 6} variant={view} openDetail />)}
       </div> : <div className="text-center"><EmptyState icon="book" title="没有符合条件的作品" /><Button variant="outline" onClick={reset}>查看全部作品</Button></div>}
       {totalPages > 1 && <Pagination className="mt-8"><PaginationContent>
         {current > 1 && <PaginationItem><PaginationPrevious render={<Link to={pageUrl(current - 1)} />} className={buttonVariants({ variant: 'ghost' })} /></PaginationItem>}

@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   paraSpacing: 0.9,
   pageWidth: 720,
   ...paperPreferences(),
-  comicMode: 'strip',
+  comicMode: 'single',
   comicFit: 'screen',
   showParaCount: true,
   danmaku: true,

@@ -11,10 +11,11 @@ interface BookCardProps {
   variant?: 'grid' | 'list'
   className?: string
   priority?: boolean
+  openDetail?: boolean
 }
 
 /** 网格卡片：封面 + 书名 + 作者 */
-export function BookCard({ book, variant = 'grid', className, priority = false }: BookCardProps) {
+export function BookCard({ book, variant = 'grid', className, priority = false, openDetail = false }: BookCardProps) {
   const comic = book.format === 'comic'
   const genre = comic ? '漫画' : String(book.category) === '未分类' ? '小说' : book.category
   if (variant === 'list') {
@@ -22,7 +23,7 @@ export function BookCard({ book, variant = 'grid', className, priority = false }
       <div data-book-card=""
         className={cn('group flex min-w-0 gap-4 rounded-2xl border border-border/70 bg-card/60 p-3 transition-colors hover:border-primary/35 hover:bg-accent/40', className)}
       >
-        <BookCover book={book} size="md" priority={priority} zoom />
+        <BookCover book={book} size="md" priority={priority} link={openDetail} zoom={!openDetail} />
         <Link to={`/book/${book.id}`} className="flex min-w-0 flex-1 flex-col">
           <h3 className="truncate font-bold group-hover:text-primary">{book.title}</h3>
           <p className="mt-1 truncate text-xs text-muted-foreground">
@@ -45,7 +46,7 @@ export function BookCard({ book, variant = 'grid', className, priority = false }
   return (
     <div data-book-card="" className={cn('library-book group relative min-w-0', className)}>
       <div className="library-art">
-        <BookCover book={book} fluid priority={priority} zoom />
+        <BookCover book={book} fluid priority={priority} link={openDetail} zoom={!openDetail} />
         <span className="library-length">{comic ? <PanelsTopLeft /> : <BookOpen />}{formatLength(book)}</span>
         {book.status === 'done' && <span className="library-complete">完结</span>}
       </div>
