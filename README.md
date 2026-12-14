@@ -21,6 +21,8 @@
 | 游客书架 | 我的书架 |
 | --- | --- |
 | ![游客书架](docs/screenshots/shelf.jpg) | ![我的书架](docs/screenshots/library.jpg) |
+| 账号菜单 | 通知预览 |
+| ![账号菜单](docs/screenshots/account-menu.jpg) | ![通知预览](docs/screenshots/bell.jpg) |
 | 登录 | 注册 |
 | ![登录](docs/screenshots/login.jpg) | ![注册](docs/screenshots/register.jpg) |
 | 找回密码 | 个人主页 |
