@@ -3,7 +3,9 @@ import { data } from 'react-router'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 import NotFoundPage from '@/pages/NotFoundPage'
 
-export default NotFoundPage
+export default function MissingRoute() {
+  return <NotFoundPage />
+}
 
 export function loader() {
   return data(null, { status: 404 })
@@ -11,8 +13,8 @@ export function loader() {
 
 export function meta() {
   return seoMeta({
-    title: `页面不存在 · ${SITE_NAME}`,
-    description: '这个页面可能已经被移走，或者从来没有存在过。',
+    title: `404 · 找不到页面 · ${SITE_NAME}`,
+    description: '链接可能已经失效，去海风团书库找找想读的故事吧。',
     path: '/404',
     robots: 'noindex,follow',
   })

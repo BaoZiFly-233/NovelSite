@@ -1,4 +1,4 @@
-import { BookMarked, BookOpen, History, Library, NotebookPen, Pin, Trash2 } from 'lucide-react'
+import { BookMarked, BookOpen, History, Library, NotebookPen, Pin, Trash2, ChartNoAxesColumn, ArrowUpRight } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { GuestShelfIntro } from '@/components/common/GuestShelfIntro'
 import { useRouteNavigate } from '@/lib/route-motion'
@@ -9,7 +9,6 @@ import { RouteLink as Link } from '@/lib/RouteLink'
 import { BookCover } from '@/components/common/BookCover'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn, formatMinutes } from '@/lib/utils'
@@ -20,6 +19,7 @@ import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { HistoryItem, ReadProgress, ShelfItem } from '@/types'
 import { useMounted } from '@/hooks/use-mounted'
+import './shelf.css'
 
 const emptyBooks: Summary[] = []
 
@@ -38,14 +38,14 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
   const target = p?.chapterId ?? book.firstChapterId
 
   return (
-    <div data-book-card="" className="group flex min-w-0 gap-3 rounded-2xl border border-border/70 bg-card/80 p-3 transition-colors hover:border-primary/40">
+    <div data-book-card="" className="shelf-entry group flex min-w-0 gap-4 p-4">
       <BookCover book={book} size="md" zoom />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1.5">
           <Link to={`/book/${book.id}`} className="truncate text-base font-bold hover:text-primary">
             {book.title}
           </Link>
-          {fresh && <span className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-[11px] text-primary">更新</span>}
+          {fresh && <span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">更新</span>}
         </div>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
           {book.author} · {book.status === 'done' ? '完结' : `连载 ${book.chapters} ${book.format === 'comic' ? '话' : '章'}`}
@@ -60,8 +60,8 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
         </div>
         <div className="mt-auto flex items-center gap-1 pt-2">
           {target ? (
-            <Button asChild size="xs" variant="outline">
-              <Link to={`/read/${book.id}/${target}`}>{p ? '继续' : '开始'}</Link>
+            <Button asChild size="sm" className="rounded-full">
+              <Link to={`/read/${book.id}/${target}`}><BookOpen />{p ? '继续' : '开始'}</Link>
             </Button>
           ) : (
             <Button asChild size="xs" variant="outline">
@@ -70,8 +70,10 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
           )}
           <Button
             variant="ghost"
-            size="icon-xs"
-            className={cn('text-muted-foreground', item.pinned && 'text-primary')}
+            size="icon-sm"
+            className={cn('ml-auto rounded-full text-muted-foreground', item.pinned && 'bg-primary/10 text-primary')}
+            title={item.pinned ? '取消置顶' : '置顶'}
+            aria-pressed={!!item.pinned}
             disabled={busy}
             onClick={() => useBookService.getState().changeShelf(book.id, item.pinned ? 'unpin' : 'pin')}
             aria-label={item.pinned ? '取消置顶' : '置顶'}
@@ -80,8 +82,9 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
           </Button>
           <Button
             variant="ghost"
-            size="icon-xs"
-            className="text-muted-foreground hover:text-destructive"
+            size="icon-sm"
+            title="移出书架"
+            className="rounded-full text-muted-foreground hover:text-destructive"
             disabled={busy}
             onClick={() => useBookService.getState().changeShelf(book.id, 'remove')}
             aria-label="移出书架"
@@ -117,7 +120,7 @@ export default function ShelfPage() {
 function ResumeBook({ book, chapterId, chapterTitle, at }: { book: Summary; chapterId: string; chapterTitle: string; at: string }) {
   const progress = useReaderService(state => state.progress[book.id])
   return (
-    <section data-book-card="" data-cover-area="resume" aria-label="最近阅读" className="breeze-detail flex min-w-0 items-center gap-4 rounded-2xl p-4 sm:gap-6 sm:p-6">
+    <section data-book-card="" data-cover-area="resume" aria-label="最近阅读" className="flex min-w-0 items-center gap-4 p-4 sm:gap-6 sm:p-6">
       <BookCover book={book} size="md" zoom priority />
       <div className="min-w-0">
         <p className="text-xs text-muted-foreground">最近阅读 · <TimeAgo date={at} /></p>
@@ -156,7 +159,7 @@ function GuestShelf() {
     return () => controller.abort()
   }, [bookId, ready, revision])
   const resume = latest?.[1]
-  return <div className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:p-10">
+  return <div className="shelf-page breeze-m3 mx-auto max-w-3xl space-y-5 px-4 py-6 sm:p-10">
     {bookId && resume?.chapterId && (book?.id === bookId
       ? <ResumeBook book={book} chapterId={resume.chapterId} chapterTitle={`本机记录 · ${positionLabel(book, resume)}`} at={resume.at} />
       : <ResumePlaceholder retry={failed === bookId ? () => { setFailed(undefined); setRevision(value => value + 1) } : undefined} />)}
@@ -220,26 +223,26 @@ function LibraryPage() {
   const loading = status === 'loading' || (!!libraryIds && !ready)
 
   return (
-    <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
+    <div className="shelf-page breeze-m3 mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-9">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif text-2xl font-bold sm:text-3xl">我的书架</h1>
+          <h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><span className="shelf-mark"><Library aria-hidden="true" /></span>我的书架</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {loading ? '正在加载书架…' : `${shelfBooks.length} 本收藏 · ${bookmarks.length} 个书签 · ${notes.length} 条笔记`}
           </p>
         </div>
-        <Button variant="outline" className="rounded-full" asChild><Link to="/browse"><Library />去书库</Link></Button>
+        <Button className="rounded-full px-5" asChild><Link to="/browse">去书库<ArrowUpRight /></Link></Button>
       </header>
 
       {/* 阅读统计 */}
-      <section className="mb-6 grid gap-4 md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+      <section className="shelf-overview mb-6 grid md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         {loading ? <ResumePlaceholder /> : lastBook && lastRead?.chapterId ? <ResumeBook book={lastBook} chapterId={lastRead.chapterId} chapterTitle={lastRead.chapterTitle} at={lastRead.at} /> :
-          <div className="library-banner flex flex-col items-start justify-center gap-4 rounded-2xl p-6">
-            <h2 className="font-serif text-xl font-bold">今天读点什么？</h2>
-            <Button asChild variant="outline" className="rounded-full"><Link to="/community">逛逛主题书单</Link></Button>
+          <div className="flex flex-col items-start justify-center gap-4 p-6">
+            <h2 className="text-xl font-bold">今天读点什么？</h2>
+            <Button asChild className="rounded-full"><Link to="/community"><BookMarked />逛逛主题书单</Link></Button>
           </div>}
-        <div className="rounded-2xl border border-border/70 bg-card/80 p-4 sm:px-6">
-          <h2 className="text-base font-bold">近七天阅读</h2>
+        <div className="shelf-week p-5 sm:px-6">
+          <h2 className="flex items-center gap-2 text-base font-bold"><ChartNoAxesColumn className="size-5 text-primary" aria-hidden="true" />近七天阅读</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             共 {formatMinutes(total)} · 今日 {formatMinutes(today)}
           </p>
@@ -247,7 +250,7 @@ function LibraryPage() {
             {week.map((d) => (
               <div key={d.date} className="flex flex-1 flex-col items-center gap-1">
                 <div
-                  className={cn('w-full max-w-6 rounded-full transition-[height] duration-300', d.minutes ? 'bg-primary/70 hover:bg-primary' : 'bg-muted')}
+                  className={cn('w-full max-w-7 rounded-full transition-[height] duration-300', d.minutes ? 'bg-primary/75 hover:bg-primary' : 'bg-primary/15')}
                   style={{ height: Math.max(4, Math.round((d.minutes / max) * 58)) }}
                   title={`${d.label}：${d.minutes} 分钟`}
                 />
@@ -259,7 +262,7 @@ function LibraryPage() {
       </section>
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
+        <TabsList aria-label="书架分类" className="shelf-tabs">
           <TabsTrigger value="shelf" className="gap-1.5">
             <Library className="size-3.5" />
             收藏
@@ -281,18 +284,8 @@ function LibraryPage() {
         {/* 收藏 */}
         <TabsContent value="shelf" className="mt-4">
           {loading ? <div className="h-44 animate-pulse rounded-xl bg-muted" aria-busy="true" /> : shelfBooks.length === 0 ? (
-            <Empty className="gap-3 rounded-lg border border-dashed border-border py-10">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Library className="size-4" />
-                </EmptyMedia>
-                <EmptyTitle>书架还是空的</EmptyTitle>
-                <EmptyDescription>去书库逛逛，把喜欢的作品加进来</EmptyDescription>
-              </EmptyHeader>
-              <Button asChild variant="outline" size="sm">
-                <Link to="/browse">去书库</Link>
-              </Button>
-            </Empty>
+            <EmptyState icon="book" title="书架还是空的" description="收藏的作品会出现在这里。"
+              action={<Button asChild className="rounded-full"><Link to="/browse"><Library />去书库</Link></Button>} />
           ) : (
             <div data-cover-area="shelf" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {shelfBooks.map(({ item, book }) => (
@@ -307,7 +300,7 @@ function LibraryPage() {
           {history.length === 0 ? (
             <EmptyState icon="book" title="还没有阅读记录" />
           ) : (
-            <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
+            <div className="overflow-hidden rounded-3xl bg-card">
               {history.map((h) => (
                 <HistoryRow key={h.bookId} item={h} book={byId.get(h.bookId)} />
               ))}
@@ -333,7 +326,7 @@ function LibraryPage() {
           {bookmarks.map((b) => {
             const book = byId.get(b.bookId)
             return (
-              <div key={b.id} className="flex items-start gap-3 rounded-lg border border-border/70 bg-card p-4">
+              <div key={b.id} className="shelf-entry flex items-start gap-3 p-4">
                 <div className="min-w-0 flex-1">
                   <Link to={`/read/${b.bookId}/${b.chapterId}`} className="text-sm font-bold hover:text-primary">
                     {book?.title ?? '作品'} · {b.chapterTitle}
@@ -355,12 +348,12 @@ function LibraryPage() {
           {notes.map((n) => {
             const book = byId.get(n.bookId)
             return (
-              <div key={n.id} className="flex items-start gap-3 rounded-lg border border-border/70 bg-card p-4">
+              <div key={n.id} className="shelf-entry flex items-start gap-3 p-4">
                 <div className="min-w-0 flex-1">
                   <Link to={`/read/${n.bookId}/${n.chapterId}?p=${n.paraIndex}`} className="text-sm font-bold hover:text-primary">
                     {book?.title ?? '作品'} · {n.chapterTitle}
                   </Link>
-                  <p className="mt-1.5 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed italic">「{n.text}」</p>
+                  <p className="mt-1.5 border-l-2 border-primary/50 pl-2.5 text-sm leading-relaxed">「{n.text}」</p>
                   {n.thought && <p className="mt-2 text-sm leading-relaxed">{n.thought}</p>}
                   <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={n.createdAt} /></p>
                 </div>

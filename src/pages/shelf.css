@@ -1,0 +1,58 @@
+.shelf-page, .shelf-page :is(h1,h2,[role=tab],button) {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+}
+.shelf-page {
+  --shelf-tonal: color-mix(in srgb, var(--primary) 12%, var(--card));
+  --shelf-soft: color-mix(in srgb, var(--primary) 5%, var(--card));
+}
+.shelf-mark {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 17px 22px 14px 22px;
+  background: var(--shelf-tonal);
+  color: var(--primary);
+}
+.shelf-overview {
+  background: var(--shelf-tonal);
+  border-radius: 28px;
+  overflow: hidden;
+}
+.shelf-week { background: var(--shelf-soft); }
+.shelf-page .shelf-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  gap: 3px;
+  width: min(100%, 440px);
+  padding: 0;
+  height: auto;
+  background: transparent;
+}
+.shelf-tabs [role=tab] {
+  min-width: 0;
+  height: 44px;
+  padding-inline: 4px;
+  border-radius: 8px;
+  background: var(--shelf-soft);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: none;
+}
+.shelf-tabs [role=tab]:first-of-type { border-start-start-radius: 24px; border-end-start-radius: 24px; }
+.shelf-tabs [role=tab]:last-of-type { border-start-end-radius: 24px; border-end-end-radius: 24px; }
+.shelf-tabs [role=tab][aria-selected=true] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 24px;
+}
+.shelf-entry { border-radius: 22px; background: var(--card); overflow-wrap: anywhere; }
+.shelf-entry:focus-within, .shelf-entry:hover { background: var(--shelf-soft); }
+:root[data-motion=full] .shelf-tabs [role=tab], :root[data-motion=full] .shelf-entry {
+  transition: border-radius 260ms var(--shape-ease), background-color 160ms, color 160ms;
+}
+@media (max-width: 360px) {
+  .shelf-tabs [role=tab] svg { display: none; }
+  .shelf-entry { padding: 12px; gap: 10px; }
+}

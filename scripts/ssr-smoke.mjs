@@ -73,7 +73,7 @@ async function waitForServer() {
   throw new Error(`SSR server timeout\n${log.join('').slice(-3000)}`)
 }
 
-async function checkError(pathname, status, dataRequest = false, message = status === 404 ? '内容不存在' : '服务暂时不可用') {
+async function checkError(pathname, status, dataRequest = false, message = status === 404 ? '暂时找不到这份内容' : '服务暂时不可用') {
   const res = await fetch(`${base}${pathname}`, { headers: { 'x-request-id': 'ssr-error-test' } })
   const html = await res.text()
   assert.equal(res.status, status, pathname)
@@ -127,7 +127,7 @@ try {
   assert.ok(requestIds.every((id) => id === 'ssr-trace-test'))
   assert.deepEqual(requestPaths, ['/api/v1/home'])
   await check('/', ['<title>', '有男不玩ML', '热门连载', '海风精选', 'breeze-coast', '默认封面', '主题书单', '站内消息'], ['原版首页', '/promote', '志愿者招募', '共建者名单'])
-  await checkError('/promote', 404, false, '这一页不在据点里')
+  await checkError('/promote', 404, false, '这一页，随海风飘远了')
   assert.equal((await fetch(base + '/spring', { redirect: 'manual' })).headers.get('location'), '/')
   await check('/settings', ['界面动效', '跟随系统', '站点主题', '主题色', '海蓝', '樱粉', '堇紫', '薄荷', '琥珀', '靛蓝', '绯红', '墨灰', '阅读'], ['请先登录', '保存资料', '海风团主题预设'])
   await check('/shelf', ['把喜欢的故事放进书架', '去书库', '游客阅读进度仅保存在本机'])
