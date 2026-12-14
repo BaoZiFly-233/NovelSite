@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS verified_emails (
   verified_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS reader_invitations (
+  digest TEXT PRIMARY KEY,
+  inviter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reader_invitation_expiry ON reader_invitations(expires_at);
+
 CREATE TABLE IF NOT EXISTS email_challenges (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL,
@@ -62,6 +69,11 @@ CREATE TABLE IF NOT EXISTS tieba_reviews (
 CREATE UNIQUE INDEX IF NOT EXISTS tieba_review_active ON tieba_reviews(user_id) WHERE status != 'rejected';
 CREATE INDEX IF NOT EXISTS tieba_review_queue ON tieba_reviews(status, created_at);
 CREATE INDEX IF NOT EXISTS tieba_review_history ON tieba_reviews(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tieba_review_proofs (
+  review_id TEXT PRIMARY KEY REFERENCES tieba_reviews(id) ON DELETE CASCADE,
+  image BLOB NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS tieba_visibility (
   review_id TEXT PRIMARY KEY REFERENCES tieba_reviews(id) ON DELETE CASCADE,
@@ -107,6 +119,8 @@ CREATE TABLE IF NOT EXISTS books (
   status          TEXT NOT NULL DEFAULT 'serial',
   word_count      REAL NOT NULL DEFAULT 0,
   chapters_count  INTEGER NOT NULL DEFAULT 0,
+  format          TEXT NOT NULL DEFAULT 'novel',
+  page_count      INTEGER NOT NULL DEFAULT 0,
   views           INTEGER NOT NULL DEFAULT 0,
   rating          REAL NOT NULL DEFAULT 0,
   rating_count    INTEGER NOT NULL DEFAULT 0,
@@ -144,6 +158,8 @@ CREATE TABLE IF NOT EXISTS chapters (
   book_id      TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   chapter_index INTEGER NOT NULL,
   title        TEXT NOT NULL,
+  volume       TEXT NOT NULL DEFAULT '',
+  page_count   INTEGER NOT NULL DEFAULT 0,
   word_count   INTEGER NOT NULL DEFAULT 0,
   published_at TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
@@ -155,12 +171,96 @@ CREATE TABLE IF NOT EXISTS chapters (
 );
 CREATE INDEX IF NOT EXISTS idx_chapters_book ON chapters(book_id, chapter_index);
 
+CREATE TABLE IF NOT EXISTS reading_guides (
+  book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  route TEXT NOT NULL,
+  source TEXT NOT NULL,
+  heroine_count INTEGER NOT NULL CHECK (heroine_count >= 0),
+  pace TEXT NOT NULL,
+  relations TEXT NOT NULL,
+  checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS guide_characters (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES reading_guides(book_id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  traits TEXT NOT NULL,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS guide_cast_by_book ON guide_characters(book_id,chapter_id);
+
+CREATE TABLE IF NOT EXISTS character_votes (
+  book_id TEXT NOT NULL REFERENCES reading_guides(book_id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  character_id TEXT NOT NULL REFERENCES guide_characters(id) ON DELETE CASCADE,
+  PRIMARY KEY (book_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS character_vote_counts ON character_votes(character_id);
+
+CREATE TABLE IF NOT EXISTS guide_submissions (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  guide TEXT NOT NULL,
+  authorization TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_book_guide ON guide_submissions(book_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS guide_history ON guide_submissions(book_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS guide_queue ON guide_submissions(status,created_at);
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  book_id TEXT REFERENCES books(id) ON DELETE SET NULL,
+  chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  screenshot BLOB,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_owner ON support_tickets(user_id,updated_at DESC);
+CREATE INDEX IF NOT EXISTS ticket_book ON support_tickets(book_id,category);
+CREATE INDEX IF NOT EXISTS ticket_date ON support_tickets(updated_at DESC);
+CREATE TABLE IF NOT EXISTS support_details (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets(id) ON DELETE CASCADE,
+  subject TEXT,
+  browser TEXT,
+  screen TEXT
+);
+CREATE TABLE IF NOT EXISTS support_extra_images (
+  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  image BLOB NOT NULL,
+  PRIMARY KEY(ticket_id,position)
+);
+CREATE TABLE IF NOT EXISTS support_messages (
+  id INTEGER PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_thread ON support_messages(ticket_id,id);
+
 CREATE TABLE IF NOT EXISTS publication_receipts (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   request_id TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
   PRIMARY KEY (user_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS chapter_art (
+  chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+  pictures TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS paragraphs (
@@ -189,8 +289,33 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 CREATE INDEX IF NOT EXISTS idx_comments_target ON comments(target_type, target_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_comments_chapter ON comments(chapter_id, para_index);
+
+CREATE TABLE IF NOT EXISTS circle_comments (
+  comment_id TEXT PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS circle_topic_date ON circle_comments(topic,created_at DESC);
+CREATE INDEX IF NOT EXISTS circle_date ON circle_comments(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_comments_book ON comments(book_id);
 CREATE INDEX IF NOT EXISTS idx_comments_author ON comments(author_id);
+CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(reply_to_id, status);
+CREATE INDEX IF NOT EXISTS idx_comments_discussion ON comments(target_type, target_id, reply_to_id, created_at, id) WHERE status = 'visible';
+CREATE INDEX IF NOT EXISTS idx_comments_root_hot ON comments(target_type, target_id, likes DESC, created_at DESC, id DESC) WHERE status = 'visible' AND reply_to_id IS NULL;
+CREATE TABLE IF NOT EXISTS detached_paragraph_comments (
+  comment_id TEXT PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  text_hash TEXT NOT NULL,
+  original_index INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_detached_chapter ON detached_paragraph_comments(chapter_id);
+
+CREATE TABLE IF NOT EXISTS paragraph_comment_pins (
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  para_index INTEGER NOT NULL,
+  comment_id TEXT NOT NULL UNIQUE REFERENCES comments(id) ON DELETE CASCADE,
+  PRIMARY KEY (chapter_id, para_index)
+);
 
 CREATE TABLE IF NOT EXISTS comment_likes (
   comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
@@ -280,8 +405,10 @@ CREATE TABLE IF NOT EXISTS booklist_items (
   list_id  TEXT NOT NULL REFERENCES booklists(id) ON DELETE CASCADE,
   book_id  TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   position INTEGER NOT NULL DEFAULT 0,
+  recommendation TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (list_id, book_id)
 );
+CREATE INDEX IF NOT EXISTS idx_booklist_by_book ON booklist_items(book_id, list_id);
 
 CREATE TABLE IF NOT EXISTS booklist_likes (
   list_id    TEXT NOT NULL REFERENCES booklists(id) ON DELETE CASCADE,
@@ -401,6 +528,12 @@ CREATE TABLE IF NOT EXISTS notes (
   updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notes_user ON notes(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS note_anchors (
+  note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+  start_offset INTEGER NOT NULL CHECK(start_offset >= 0),
+  end_offset INTEGER NOT NULL CHECK(end_offset > start_offset)
+);
 
 CREATE TABLE IF NOT EXISTS danmaku (
   id         TEXT PRIMARY KEY,
@@ -552,6 +685,24 @@ CREATE TABLE IF NOT EXISTS credits (
   sort_order INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS draft_versions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chapter_versions (
+  id TEXT PRIMARY KEY,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chapter_versions ON chapter_versions(chapter_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_draft_versions ON draft_versions(user_id, book_id, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS drafts (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -562,6 +713,24 @@ CREATE TABLE IF NOT EXISTS drafts (
   updated_at TEXT NOT NULL,
   UNIQUE (user_id, book_id)
 );
+
+CREATE TABLE IF NOT EXISTS creator_manuscripts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'scheduled', 'published', 'failed')),
+  scheduled_at TEXT,
+  published_chapter_id TEXT REFERENCES chapters(id),
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(user_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_creator_manuscripts_due ON creator_manuscripts(status, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_creator_manuscripts_owner ON creator_manuscripts(user_id, book_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS announcements (
   id         TEXT PRIMARY KEY,
@@ -586,6 +755,7 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reports_pending ON reports(reporter_id, target_type, target_id, status);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id         TEXT PRIMARY KEY,
@@ -638,6 +808,57 @@ CREATE TABLE IF NOT EXISTS upload_assets (
   unreferenced_since TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_upload_assets_orphans ON upload_assets(unreferenced_since);
+
+CREATE TABLE IF NOT EXISTS comic_uploads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL REFERENCES upload_assets(url) ON DELETE CASCADE,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  PRIMARY KEY(user_id, url)
+);
+CREATE TABLE IF NOT EXISTS comic_assets (
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  url TEXT NOT NULL REFERENCES upload_assets(url),
+  PRIMARY KEY(url, chapter_id)
+);
+
+CREATE TABLE IF NOT EXISTS profile_banners (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL REFERENCES upload_assets(url) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS profile_banner_asset ON profile_banners(url);
+
+CREATE TABLE IF NOT EXISTS comment_uploads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL REFERENCES upload_assets(url) ON DELETE CASCADE,
+  saved_at TEXT,
+  PRIMARY KEY(user_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_comment_upload_url ON comment_uploads(url, saved_at);
+CREATE TABLE IF NOT EXISTS comment_media (
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  url TEXT NOT NULL REFERENCES upload_assets(url) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('image', 'sticker')),
+  PRIMARY KEY(comment_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_comment_media_url ON comment_media(url);
+CREATE TABLE IF NOT EXISTS comment_faces (
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  PRIMARY KEY(comment_id, position)
+);
+CREATE VIEW IF NOT EXISTS all_comment_media AS
+  SELECT comment_id, position, url, kind FROM comment_media
+  UNION ALL SELECT comment_id, position, url, 'sticker' FROM comment_faces;
+CREATE TABLE IF NOT EXISTS comment_submissions (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY(user_id, request_id)
+);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(title, author, synopsis, category, tags, tokenize='trigram');
 

@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { all, get, run, transaction } from '../db/client.ts'
 import { audit } from '../lib/audit.ts'
 import { HttpError } from '../lib/http.ts'
@@ -37,7 +38,7 @@ function field(input: unknown, label: string, limit: number) {
   return value
 }
 
-const defaults = { badge: true, nickname: true, followedBars: true, profileUrl: true }
+const defaults = { badge: true, nickname: true, followedBars: false, profileUrl: true }
 type Visibility = typeof defaults
 
 function saveVisibility(id: string, input: unknown) {
@@ -78,7 +79,7 @@ export function updateVisibility(userId: string, input: Record<string, unknown>)
 export function publicTieba(userId: string) {
   const row = get<{ badge: number; nickname: string | null; followedBars: string | null; profileUrl: string | null }>(`
     SELECT v.badge, CASE WHEN v.nickname = 1 THEN r.nickname END AS nickname,
-      CASE WHEN v.followed_bars = 1 THEN r.followed_bars END AS followedBars,
+      CASE WHEN v.followed_bars = 1 THEN NULLIF(r.followed_bars, '') END AS followedBars,
       CASE WHEN v.profile_url = 1 THEN r.profile_url END AS profileUrl
     FROM tieba_reviews r JOIN tieba_visibility v ON v.review_id = r.id
     WHERE r.user_id = ? AND r.status = 'approved'`, userId)
@@ -87,24 +88,49 @@ export function publicTieba(userId: string) {
     followedBars: row.followedBars ?? undefined, profileUrl: row.profileUrl ?? undefined }
 }
 
-export function submitTieba(userId: string, input: Record<string, unknown>) {
+export async function screenshot(file: unknown) {
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, '请上传截图', 'PROOF_REQUIRED')
+  if (file.size > 4 * 1024 * 1024) throw new HttpError(413, '截图不能超过 4MB', 'FILE_TOO_LARGE')
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new HttpError(400, '请上传 PNG、JPEG 或 WebP 截图', 'INVALID_MIME')
+  try {
+    const image = sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 40_000_000, failOn: 'warning' })
+    const metadata = await image.metadata()
+    if (`image/${metadata.format}` !== file.type || (metadata.pages ?? 1) > 1) throw new Error()
+    return await image.rotate().resize(1600, 3200, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer()
+  } catch { throw new HttpError(400, '截图无法读取或尺寸过大', 'INVALID_IMAGE') }
+}
+
+export async function submitTieba(userId: string, input: Record<string, unknown>) {
   const nickname = field(input.nickname, '贴吧昵称', 64)
-  const bars = field(input.followedBars, '关注的贴吧', 200)
   const profile = profileUrl(input.profileUrl)
+  let visibility = input.visibility
+  if (typeof visibility === 'string') {
+    try { visibility = JSON.parse(visibility) } catch { throw new HttpError(400, '请确认各项公开设置', 'INVALID_VISIBILITY') }
+  }
+  const proof = await screenshot(input.proof)
   return transaction(() => {
     const previous = myTieba(userId)
     if (previous && previous.status !== 'rejected') throw new HttpError(409, '已提交资料，请刷新查看审核状态', 'ALREADY_SUBMITTED')
     const id = uid('tb')
     run(`INSERT INTO tieba_reviews(id, user_id, nickname, followed_bars, profile_url, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
-      id, userId, nickname, bars, profile, nowIso())
-    saveVisibility(id, input.visibility === undefined ? previous?.visibility ?? defaults : input.visibility)
+      id, userId, nickname, '', profile, nowIso())
+    run('INSERT INTO tieba_review_proofs(review_id, image) VALUES(?, ?)', id, proof)
+    saveVisibility(id, visibility === undefined ? previous?.visibility ?? defaults : visibility)
     return myTieba(userId)!
   })
 }
 
 export function pendingTieba() {
-  return all(`SELECT a.id, a.nickname, a.followed_bars AS followedBars, a.profile_url AS profileUrl, a.created_at AS createdAt, u.name, u.handle
+  return all(`SELECT a.id, a.nickname, a.followed_bars AS followedBars, a.profile_url AS profileUrl, a.created_at AS createdAt, u.name, u.handle,
+    EXISTS(SELECT 1 FROM tieba_review_proofs WHERE review_id = a.id) AS hasProof
     FROM tieba_reviews a JOIN users u ON u.id = a.user_id WHERE a.status = 'pending' ORDER BY a.created_at, a.rowid LIMIT 50`)
+}
+
+export function tiebaProof(id: string) {
+  const proof = get<{ image: Uint8Array }>(`SELECT image FROM tieba_review_proofs p JOIN tieba_reviews r ON r.id = p.review_id
+    WHERE p.review_id = ? AND r.status = 'pending'`, id)
+  if (!proof) throw new HttpError(404, '没有待审截图', 'PROOF_NOT_FOUND')
+  return { image: `data:image/webp;base64,${Buffer.from(proof.image).toString('base64')}` }
 }
 
 export function reviewTieba(actor: AuthUser, id: string, input: Record<string, unknown>, ip: string) {
@@ -123,6 +149,7 @@ export function reviewTieba(actor: AuthUser, id: string, input: Record<string, u
     if (approved && !row.active) throw new HttpError(409, '申请人账号不可用', 'ACCOUNT_CHANGED')
     const status = approved ? 'approved' : 'rejected'
     run('UPDATE tieba_reviews SET status = ?, reviewed_by = ?, reviewed_at = ?, note = ? WHERE id = ?', status, actor.id, nowIso(), note, id)
+    run('DELETE FROM tieba_review_proofs WHERE review_id = ?', id)
     audit({ actorId: actor.id, action: 'admin.tieba.' + action, targetType: 'tieba_application', targetId: id, ip })
     pushNotification({ userId: row.userId, type: 'system', link: '/settings', title: '资料审核结果已更新',
       content: '请前往设置查看审核结果。' })

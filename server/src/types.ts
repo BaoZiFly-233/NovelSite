@@ -41,6 +41,8 @@ export interface BookRow {
   status: string
   word_count: number
   chapters_count: number
+  format: import('../../shared/contracts/reader.ts').WorkFormat
+  page_count: number
   views: number
   rating: number
   rating_count: number
@@ -66,7 +68,9 @@ export interface ChapterRow {
   id: string
   book_id: string
   chapter_index: number
+  page_count: number
   title: string
+  volume: string
   word_count: number
   published_at: string
   updated_at: string

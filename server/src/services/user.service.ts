@@ -8,6 +8,7 @@ import { authorDto, type PublicAuthor } from './catalog.service.ts'
 import { completeGrowth, levelOf, levelProgress } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
 import { publicTieba } from './tieba.service.ts'
+import { isProfileBanner } from '../../../shared/contracts/profile.ts'
 
 export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
   const base = authorDto(row)
@@ -20,11 +21,16 @@ export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
     isFollowing: viewer ? isFollowing(viewer.id, row.id) : false,
     isSelf: viewer?.id === row.id,
     stats: {
-      books: count('SELECT COUNT(*) AS n FROM books WHERE author_id = ?', row.id),
+      books: count("SELECT COUNT(*) AS n FROM books WHERE author_id = ? AND visibility = 'public'", row.id),
       posts: count("SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status = 'visible'", row.id),
       comments: count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", row.id),
       reviews: count("SELECT COUNT(*) AS n FROM reviews WHERE author_id = ? AND status = 'visible'", row.id),
-      shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', row.id),
+      booklists: count("SELECT COUNT(*) AS n FROM booklists WHERE creator_id = ? AND status = 'visible'", row.id),
+      likesReceived: count(`SELECT COALESCE(SUM(likes), 0) AS n FROM (
+        SELECT likes FROM comments WHERE author_id = ? AND status = 'visible'
+        UNION ALL SELECT likes FROM posts WHERE author_id = ? AND status = 'visible'
+        UNION ALL SELECT likes FROM reviews WHERE author_id = ? AND status = 'visible'
+      )`, row.id, row.id, row.id),
     },
   }
 }
@@ -32,7 +38,17 @@ export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
 export function getUser(id: string, viewer?: AuthUser | null) {
   const row = get<DbUserRow>('SELECT * FROM users WHERE id = ? AND status != ?', id, 'deleted')
   if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
-  return { ...userDto(row, viewer), tieba: row.status === 'active' ? publicTieba(id) : undefined }
+  const settings = get<{ ui_settings: string }>('SELECT ui_settings FROM user_settings WHERE user_id = ?', id)
+  let profileBanner: unknown
+  try { profileBanner = (JSON.parse(settings?.ui_settings ?? '{}') as Record<string, unknown>)?.profileBanner } catch {}
+  return {
+    ...userDto(row, viewer),
+    followers: count('SELECT COUNT(*) AS n FROM follows WHERE following_id = ?', id),
+    following: count('SELECT COUNT(*) AS n FROM follows WHERE follower_id = ?', id),
+    profileBanner: isProfileBanner(profileBanner) ? profileBanner : 'coast',
+    profileBannerUrl: get<{ url: string }>('SELECT url FROM profile_banners WHERE user_id = ?', id)?.url,
+    tieba: row.status === 'active' ? publicTieba(id) : undefined,
+  }
 }
 
 export function isFollowing(followerId: string, followingId: string): boolean {

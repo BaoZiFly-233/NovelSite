@@ -3,6 +3,7 @@ import { cache } from '../lib/cache.ts'
 import { config } from '../config.ts'
 import { escapeHtml, escapeXml, excerpt } from '../lib/utils.ts'
 import type { BookRow, ChapterRow } from '../types.ts'
+import { siteIdentity as SITE } from '../../../shared/contracts/site.ts'
 
 /**
  * SEO 输出层。
@@ -12,20 +13,11 @@ import type { BookRow, ChapterRow } from '../types.ts'
  * - 动态 OG SVG（书籍）
  */
 
-const SITE = {
-  name: '有男不玩ML',
-  short: 'ML据点',
-  tagline: '原创作品据点',
-  desc: '以「有男不玩」为核心理念的民间团体据点。原创 ML 作品展览、同好交流、用爱发电——没有广告，没有付费章节。',
-  since: 2023,
-}
-
 const STATIC_PAGES: Record<string, { title: string; desc: string; changefreq: string; priority: string }> = {
   '/': { title: `${SITE.name} · ${SITE.tagline}`, desc: SITE.desc, changefreq: 'daily', priority: '1.0' },
   '/browse': { title: `作品展览 · ${SITE.name}`, desc: '浏览全部原创作品：分类、状态、字数、标签筛选，找到下一本想读的书。', changefreq: 'daily', priority: '0.9' },
   '/ranking': { title: `排行榜 · ${SITE.name}`, desc: '人气、上升、新书、完本与推荐票榜单，看看据点在读什么。', changefreq: 'daily', priority: '0.8' },
   '/community': { title: `主题书单 · ${SITE.name}`, desc: '书友整理的原创小说主题书单。', changefreq: 'daily', priority: '0.8' },
-  '/promote': { title: `推广与共建 · ${SITE.name}`, desc: '站内推广位、春季征文、志愿者招募与共建者鸣谢。', changefreq: 'weekly', priority: '0.6' },
 }
 
 export interface SeoMeta {
@@ -390,20 +382,6 @@ function renderStaticBody(path: string): string {
     ).join('')}</ul>`
   }
 
-  if (path === '/promote') {
-    const promos = all<{ title: string; subtitle: string; href: string; badge: string }>(
-      'SELECT title, subtitle, href, badge FROM promos WHERE active = 1 ORDER BY sort_order LIMIT 20',
-    )
-    const credits = all<{ name: string; role: string; note: string }>('SELECT name, role, note FROM credits ORDER BY sort_order')
-    return `<h1>推广与共建</h1><p>${escapeHtml(SITE.desc)}</p>
-      <h2>站内推广</h2><ul class="list">${promos
-        .map((p) => `<li><strong>${escapeHtml(p.title)}</strong> <small>${escapeHtml(p.badge)}</small><br>${escapeHtml(p.subtitle)} · <a href="${escapeHtml(p.href)}">查看</a></li>`)
-        .join('')}</ul>
-      <h2>共建者</h2><ul class="list">${credits
-        .map((c) => `<li>${escapeHtml(c.name)} · ${escapeHtml(c.role)} · ${escapeHtml(c.note)}</li>`)
-        .join('')}</ul>`
-  }
-
   return ''
 }
 
@@ -557,7 +535,7 @@ ${ld}
 </style>
 </head>
 <body>
-<header><nav><a href="/">${SITE.name}</a><a href="/browse">展览</a><a href="/ranking">排行</a><a href="/shelf">书架</a><a href="/promote">推广与共建</a></nav></header>
+<header><nav><a href="/">${SITE.name}</a><a href="/browse">展览</a><a href="/ranking">排行</a><a href="/shelf">书架</a></nav></header>
 <main>${body}</main>
 <footer>
   <p>${SITE.name} · ${SITE.tagline} · 自 ${SITE.since}</p>
@@ -718,7 +696,7 @@ export function ogBookSvg(id: string): string | null {
   <rect width="1200" height="630" fill="url(#bg)"/>
   <rect width="1200" height="630" fill="url(#glow)"/>
   <circle cx="1010" cy="110" r="220" fill="hsl(${hue}, 62%, 55%)" opacity=".12"/>
-  <text x="80" y="96" fill="hsl(${hue}, 62%, 72%)" font-family="'Noto Serif SC', serif" font-size="24" letter-spacing="6">ML 据点 · 原创作品</text>
+  <text x="80" y="96" fill="hsl(${hue}, 62%, 72%)" font-family="'Noto Serif SC', serif" font-size="24" letter-spacing="6">${escapeXml(SITE.name)} · 中文小说</text>
   ${lines
     .map(
       (line, i) =>
@@ -747,8 +725,8 @@ export function ogSiteSvg(): string {
   <rect width="1200" height="630" fill="url(#bg)"/>
   <rect width="1200" height="630" fill="url(#glow)"/>
   <circle cx="1040" cy="120" r="240" fill="#38bdf8" opacity=".1"/>
-  <text x="80" y="120" fill="#7dd3fc" font-family="'Noto Sans SC', sans-serif" font-size="24" letter-spacing="8">原创作品据点 · SINCE 2023</text>
-  <text x="80" y="280" fill="#f0f9ff" font-family="'Noto Serif SC', serif" font-size="88" font-weight="700">有男不玩ML</text>
+  <text x="80" y="120" fill="#7dd3fc" font-family="'Noto Sans SC', sans-serif" font-size="24" letter-spacing="8">${escapeXml(SITE.tagline)} · SINCE ${SITE.since}</text>
+  <text x="80" y="280" fill="#f0f9ff" font-family="'Noto Serif SC', serif" font-size="88" font-weight="700">${escapeXml(SITE.name)}</text>
   <text x="80" y="370" fill="#bae6fd" font-family="'Noto Serif SC', serif" font-size="40">没有广告，没有付费章节</text>
   <text x="80" y="470" fill="#e0f2fe" font-family="'Noto Sans SC', sans-serif" font-size="26">原创小说 · 段评 · 书单 · 共读 · 用爱发电</text>
   <text x="1120" y="574" fill="#7dd3fc" text-anchor="end" font-family="'Noto Sans SC', sans-serif" font-size="24">ml-jvdi</text>

@@ -27,6 +27,8 @@ export class TtlCache {
       return undefined
     }
     this.hits += 1
+    this.store.delete(key)
+    this.store.set(key, hit)
     return hit.value as T
   }
 

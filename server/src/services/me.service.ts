@@ -1,4 +1,5 @@
 import { all, count, get, json, run, transaction } from '../db/client.ts'
+import { isProfileBanner } from '../../../shared/contracts/profile.ts'
 import { verifyPassword } from '../lib/auth.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, nowIso, pageMeta, uid, type PageInput } from '../lib/utils.ts'
@@ -14,7 +15,6 @@ const DEFAULT_READER_SETTINGS = {
   paraSpacing: 0.9,
   pageWidth: 720,
   theme: 'white',
-  showInlineHot: true,
   showParaCount: true,
   danmaku: true,
   danmakuOpacity: 0.5,
@@ -203,7 +203,7 @@ export function interactions(userId: string) {
 }
 
 export function libraryBooks(userId: string) {
-  return all(`SELECT id, title, author, cover_url AS coverUrl, status, chapters_count AS chapters, updated_at AS updatedAt,
+  return all(`SELECT id, title, author, category, cover_url AS coverUrl, status, format, chapters_count AS chapters, updated_at AS updatedAt,
     (SELECT id FROM chapters WHERE book_id = books.id AND status = 'published' ORDER BY chapter_index LIMIT 1) AS firstChapterId
     FROM books WHERE visibility = 'public' AND id IN (
       SELECT book_id FROM shelf_items WHERE user_id = ? UNION SELECT book_id FROM history_items WHERE user_id = ?
@@ -289,6 +289,8 @@ export function removeBookmark(userId: string, id: string) {
 
 /* ───────────────────────── 笔记 ───────────────────────── */
 
+const noteSelect = 'SELECT n.*, a.start_offset, a.end_offset FROM notes n LEFT JOIN note_anchors a ON a.note_id = n.id'
+
 function noteDto(row: Record<string, unknown>) {
   return {
     id: row.id,
@@ -297,6 +299,8 @@ function noteDto(row: Record<string, unknown>) {
     chapterIndex: row.chapter_index,
     chapterTitle: row.chapter_title,
     paraIndex: row.para_index,
+    startOffset: row.start_offset ?? null,
+    endOffset: row.end_offset ?? null,
     text: row.text,
     thought: row.thought,
     createdAt: row.created_at,
@@ -317,7 +321,7 @@ export function listNotes(userId: string, bookId?: string, page?: PageInput) {
   const offset = page?.offset ?? 0
   return {
     items: all<Record<string, unknown>>(
-      `SELECT * FROM notes WHERE ${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      `${noteSelect} WHERE ${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
       ...params,
       limit,
       offset,
@@ -335,6 +339,8 @@ export function addNote(
     chapterIndex?: number
     chapterTitle?: string
     paraIndex: number
+    startOffset?: number
+    endOffset?: number
     text: string
     thought: string
   },
@@ -347,25 +353,37 @@ export function addNote(
   const thought = String(input.thought ?? '').trim()
   if (!thought && !input.text.trim()) throw new HttpError(400, '划线或笔记内容不能为空', 'EMPTY_NOTE')
   if (thought.length > 2000) throw new HttpError(400, '笔记最多 2000 字', 'NOTE_TOO_LONG')
+  const hasAnchor = input.startOffset != null || input.endOffset != null
+  if (hasAnchor) {
+    const paragraph = get<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? AND para_index = ?', chapter.id, input.paraIndex)
+    if (!Number.isSafeInteger(input.startOffset) || !Number.isSafeInteger(input.endOffset) ||
+      input.startOffset! < 0 || input.endOffset! <= input.startOffset! || !paragraph ||
+      input.endOffset! > paragraph.content.length || paragraph.content.slice(input.startOffset, input.endOffset) !== input.text || input.text.length > 1000) {
+      throw new HttpError(400, '划线位置已变化，请重新选择文字', 'INVALID_NOTE_ANCHOR')
+    }
+  }
   const id = uid('note')
   const now = nowIso()
-  run(
-    `INSERT INTO notes(id, user_id, book_id, chapter_id, chapter_index, chapter_title, para_index, text, thought, created_at, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id,
-    user.id,
-    chapter.book_id,
-    chapter.id,
-    input.chapterIndex ?? chapter.chapter_index,
-    input.chapterTitle ?? chapter.title,
-    Math.max(0, Math.round(input.paraIndex)),
-    String(input.text ?? '').slice(0, 1000),
-    thought,
-    now,
-    now,
-  )
+  transaction(() => {
+    run(
+      `INSERT INTO notes(id, user_id, book_id, chapter_id, chapter_index, chapter_title, para_index, text, thought, created_at, updated_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      user.id,
+      chapter.book_id,
+      chapter.id,
+      input.chapterIndex ?? chapter.chapter_index,
+      input.chapterTitle ?? chapter.title,
+      Math.max(0, Math.round(input.paraIndex)),
+      String(input.text ?? '').slice(0, 1000),
+      thought,
+      now,
+      now,
+    )
+    if (hasAnchor) run('INSERT INTO note_anchors(note_id, start_offset, end_offset) VALUES(?, ?, ?)', id, input.startOffset!, input.endOffset!)
+  })
   rewardDaily(user.id, 'note', '写划线笔记')
-  return noteDto(get<Record<string, unknown>>('SELECT * FROM notes WHERE id = ?', id)!)
+  return noteDto(get<Record<string, unknown>>(`${noteSelect} WHERE n.id = ?`, id)!)
 }
 
 export function updateNote(userId: string, id: string, thought: string) {
@@ -375,7 +393,7 @@ export function updateNote(userId: string, id: string, thought: string) {
   const value = String(thought ?? '').trim()
   if (!value) throw new HttpError(400, '笔记内容不能为空', 'EMPTY_NOTE')
   run('UPDATE notes SET thought = ?, updated_at = ? WHERE id = ?', value.slice(0, 2000), nowIso(), id)
-  return noteDto(get<Record<string, unknown>>('SELECT * FROM notes WHERE id = ?', id)!)
+  return noteDto(get<Record<string, unknown>>(`${noteSelect} WHERE n.id = ?`, id)!)
 }
 
 export function removeNote(userId: string, id: string) {
@@ -405,15 +423,20 @@ export function readingMinutes(userId: string, day: string): number {
 }
 
 export function readingStats(userId: string, days = 30) {
+  const requestedDays = Number.isFinite(days) ? Math.max(1, Math.min(400, Math.floor(days))) : 30
+  const today = new Date()
+  const first = new Date(today)
+  first.setDate(first.getDate() - 399)
   const rows = all<{ day: string; minutes: number }>(
-    'SELECT day, minutes FROM reading_logs WHERE user_id = ? ORDER BY day DESC LIMIT ?',
+    'SELECT day, minutes FROM reading_logs WHERE user_id = ? AND day >= ? AND day <= ? ORDER BY day DESC',
     userId,
-    Math.min(400, days),
+    dayKey(first),
+    dayKey(today),
   )
   const byDay = new Map(rows.map((r) => [r.day, Number(r.minutes)]))
   const out: Array<{ date: string; minutes: number }> = []
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date()
+  for (let i = requestedDays - 1; i >= 0; i--) {
+    const d = new Date(today)
     d.setDate(d.getDate() - i)
     const key = dayKey(d)
     out.push({ date: key, minutes: byDay.get(key) ?? 0 })
@@ -423,19 +446,19 @@ export function readingStats(userId: string, days = 30) {
   return {
     days: out,
     total,
-    average: Math.round((total / days) * 10) / 10,
+    average: Math.round((total / requestedDays) * 10) / 10,
     best,
-    streak: readingStreak(userId),
+    streak: readingStreak(byDay, today),
   }
 }
 
-function readingStreak(userId: string): number {
+function readingStreak(byDay: Map<string, number>, today: Date): number {
   let streak = 0
   for (let i = 0; i < 400; i++) {
-    const d = new Date()
+    const d = new Date(today)
     d.setDate(d.getDate() - i)
     const key = dayKey(d)
-    const minutes = readingMinutes(userId, key)
+    const minutes = byDay.get(key) ?? 0
     if (minutes <= 0) {
       if (i === 0) continue
       break
@@ -460,6 +483,14 @@ export function getSettings(userId: string) {
 }
 
 export function updateSettings(userId: string, patch: { reader?: Record<string, unknown>; ui?: Record<string, unknown> }) {
+  if (!isProfileBanner(patch.ui?.profileBanner)) return mergeSettings(userId, patch)
+  return transaction(() => {
+    run('DELETE FROM profile_banners WHERE user_id = ?', userId)
+    return mergeSettings(userId, patch)
+  })
+}
+
+function mergeSettings(userId: string, patch: { reader?: Record<string, unknown>; ui?: Record<string, unknown> }) {
   const current = getSettings(userId)
   const reader = { ...current.reader, ...(patch.reader ?? {}) }
   const ui = { ...current.ui, ...(patch.ui ?? {}) }

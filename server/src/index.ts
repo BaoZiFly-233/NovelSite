@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 
 import { config } from './config.ts'
-import { closeDatabase, count, get, run } from './db/client.ts'
+import { closeDatabase, count, db, get, run } from './db/client.ts'
 import { startJobs, stopJobs } from './lib/jobs.ts'
 import { createRequestHandler, serveStatic, stopHttpMaintenance, type Context } from './lib/http.ts'
 import { closeAllStreams } from './lib/sse.ts'
@@ -23,8 +23,8 @@ const handler = createRequestHandler({
     }
     return false
   },
-  onRequest: (ctx, status, ms) => {
-    recordRequest(ctx.method, ctx.url.pathname, status, ms)
+  onRequest: (ctx, status, ms, route) => {
+    recordRequest(ctx.method, route, status, ms)
     const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info'
     logger[level]('http.request', {
       requestId: ctx.requestId,
@@ -111,15 +111,17 @@ function shutdown(signal: string): void {
     closeDb()
     process.exit(1)
   }, 10_000).unref()
-  server.close(() => {
+  const drained = new Promise<void>(resolve => server.close(() => resolve()))
+  void Promise.all([drained, stopJobs()]).then(() => {
     flush()
+    try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)') } catch (error) {
+      logger.warn('server.shutdown.checkpoint-failed', { err: String(error) })
+    }
     closeDb()
     logger.info('server.closed')
     process.exit(failed ? 1 : 0)
   })
   closeAllStreams()
-  flush()
-  stopJobs()
   stopHttpMaintenance()
 }
 

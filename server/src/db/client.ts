@@ -32,6 +32,11 @@ function ensureColumn(table: string, column: string, definition: string): void {
 }
 
 ensureColumn('users', 'avatar_url', 'TEXT')
+ensureColumn('chapters', 'volume', "TEXT NOT NULL DEFAULT ''")
+ensureColumn('books', 'format', "TEXT NOT NULL DEFAULT 'novel'")
+ensureColumn('books', 'page_count', 'INTEGER NOT NULL DEFAULT 0')
+ensureColumn('chapters', 'page_count', 'INTEGER NOT NULL DEFAULT 0')
+ensureColumn('booklist_items', 'recommendation', "TEXT NOT NULL DEFAULT ''")
 
 if (!db.prepare("SELECT 1 FROM meta WHERE key = 'books_fts_version'").get()) {
   db.exec(`
@@ -100,13 +105,14 @@ export function run(sql: string, ...params: unknown[]) {
   const result = measure(sql, () => prepare(sql).run(...(params as never[])))
   if (Number(result.changes) > 0) {
     const table = /^\s*(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+(\w+)/i.exec(sql)?.[1]?.toLowerCase()
+    if (table === 'reading_guides' || table === 'guide_characters') cache.invalidate('book:')
     if (table && ['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items', 'promos', 'announcements'].includes(table)) {
       cache.invalidate('home:')
       cache.invalidate('site:')
       cache.invalidate('seo:')
       if (['books', 'book_tags', 'users', 'reviews'].includes(table)) cache.invalidate('rankings:')
       if (['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items'].includes(table)) cache.invalidate('book:')
-      if (table === 'books') cache.invalidate('categories:')
+      if (table === 'books' || table === 'book_tags') cache.invalidate('categories:')
     }
   }
   return result

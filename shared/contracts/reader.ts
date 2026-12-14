@@ -1,12 +1,19 @@
-export interface ChapterContent {
-  id: string
+export type WorkFormat = 'novel' | 'illustrated' | 'comic'
+
+export interface ChapterContent extends ChapterSummary {
+  version?: string
   bookId: string
-  index: number
-  title: string
   paragraphs: string[]
-  wordCount: number
-  publishedAt: string
-  isDemo?: boolean
+  illustrations?: Array<{
+    anchor: number
+    position: 'before' | 'after'
+    url: string
+    width: number
+    height: number
+    caption: string
+    sizePercent: number
+    align: string
+  }>
   hot?: Record<number, string[]>
   bookTitle?: string
   authorId?: string
@@ -16,6 +23,8 @@ export interface ChapterSummary {
   id: string
   index: number
   title: string
+  volume?: string
+  pageCount?: number
   wordCount: number
   publishedAt: string
   isDemo?: boolean
@@ -23,7 +32,7 @@ export interface ChapterSummary {
 
 export interface ChapterResponse {
   chapter: ChapterContent
-  book: { id: string; title: string; author: string; authorId: string; category: string; hue: number; coverUrl: string | null }
+  book: { id: string; title: string; author: string; authorId: string; category: string; hue: number; coverUrl: string | null; format: WorkFormat; pageCount: number }
   navigation: { prev: ChapterSummary | null; next: ChapterSummary | null; total: number }
   rating: { good: number; normal: number; bad: number; mine: 'good' | 'normal' | 'bad' | null }
   stats: { paragraphComments: Array<{ index: number; count: number }>; chapterComments: number; danmaku: number }

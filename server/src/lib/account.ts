@@ -25,7 +25,9 @@ export function checkedName(input: unknown, exceptId?: string) {
   const name = typeof input === 'string' ? input.trim() : ''
   const message = nameError(name)
   if (message) throw new HttpError(400, message, 'INVALID_NAME')
-  if (identifierTaken(name, exceptId)) throw new HttpError(409, '昵称已被使用，请换一个昵称', 'NAME_TAKEN')
+  if (get('SELECT 1 FROM users WHERE (handle = ? COLLATE NOCASE OR email = ? COLLATE NOCASE) AND id != ? LIMIT 1', name, name, exceptId ?? '')) {
+    throw new HttpError(409, '昵称不能与其他人的登录账号相同', 'NAME_TAKEN')
+  }
   return name
 }
 

@@ -5,8 +5,13 @@ import { excerpt, jsonArray, nowIso, splitParagraphs, uid } from '../lib/utils.t
 import { accountRole, type AuthUser, type BookRow, type ChapterRow, type CommentRow } from '../types.ts'
 import { assertBook, assertChapter, getChapter } from './catalog.service.ts'
 import { awardExp, completeGrowth, levelOf, rewardDaily } from './level.service.ts'
-import { notifyActor } from './notification.service.ts'
+import { notifyActor, pushNotification, getPrefs, inQuietHours, type NotificationDto } from './notification.service.ts'
+import { emit } from '../lib/sse.ts'
+import { logger } from '../lib/logger.ts'
 import { chapterContentError } from '../../../src/lib/content-rules.ts'
+import { attachMedia, parseMedia } from './comment-media.service.ts'
+import { emailRequired, hasVerifiedEmail } from './email.service.ts'
+import { circleTopics, replyPreviewSize, stickerSlot, type CommentMedia, type CircleDiscussion, type DiscussionPage } from '../../../shared/contracts/comment.ts'
 
 /* ───────────────────────── 通用作者信息 ───────────────────────── */
 
@@ -85,6 +90,9 @@ export interface CommentDto {
   paraIndex: number | null
   status: string
   replies?: CommentDto[]
+  media?: CommentMedia[]
+  pinned?: boolean
+  originalParagraph?: number
 }
 
 export function commentDto(row: CommentRow, viewer?: AuthUser | null, liked?: boolean, author = authorBrief(row.author_id)): CommentDto {
@@ -108,13 +116,21 @@ export function commentDto(row: CommentRow, viewer?: AuthUser | null, liked?: bo
   }
 }
 
-function commentDtos(rows: CommentRow[], viewer?: AuthUser | null) {
+const mediaColumn = `(SELECT json_group_array(json_object('url', m.url, 'kind', m.kind) ORDER BY m.position) FROM all_comment_media m WHERE m.comment_id = c.id) AS media_json`
+
+function commentDtos(rows: (CommentRow & { is_pinned?: number; media_json?: string })[], viewer?: AuthUser | null) {
   const authors = authorBriefMap(rows.map((row) => row.author_id))
   const liked = likedIdSet('comment_likes', 'comment_id', rows.map((row) => row.id), viewer?.id)
-  return rows.map((row) => commentDto(row, viewer, liked.has(row.id), authors.get(row.author_id)!))
+  const ids = rows.filter(row => row.target_type === 'paragraph' && row.is_pinned === undefined).map(row => row.id)
+  const pinned = new Set(ids.length ? all<{ comment_id: string }>(`SELECT comment_id FROM paragraph_comment_pins WHERE comment_id IN (${ids.map(() => '?').join(',')})`, ...ids).map(row => row.comment_id) : [])
+  return rows.map((row): CommentDto => ({
+    ...commentDto(row, viewer, liked.has(row.id), authors.get(row.author_id)!),
+    media: row.media_json && row.media_json !== '[]' ? JSON.parse(row.media_json) : undefined,
+    pinned: Boolean(row.is_pinned) || pinned.has(row.id),
+  }))
 }
 
-function targetExists(targetType: string, targetId: string, chapterId?: string, paraIndex?: number) {
+function targetExists(targetType: string, targetId: string, chapterId?: string, paraIndex?: number, chapterVersion?: unknown) {
   if (targetType === 'post') {
     const p = get('SELECT 1 FROM posts WHERE id = ? AND status = ?', targetId, 'visible')
     if (!p) throw new HttpError(404, '动态不存在', 'POST_NOT_FOUND')
@@ -140,6 +156,7 @@ function targetExists(targetType: string, targetId: string, chapterId?: string, 
     }
     const c = get<ChapterRow>('SELECT * FROM chapters WHERE id = ? AND status = ?', cid, 'published')
     if (!c) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
+    if (chapterVersion !== undefined && chapterVersion !== c.updated_at) throw new HttpError(409, '正文已修订，请刷新并核对段落后再发送，草稿已保留', 'PARAGRAPH_CHANGED')
     const para = get('SELECT 1 FROM paragraphs WHERE chapter_id = ? AND para_index = ?', cid, index)
     if (!para) throw new HttpError(404, '段落不存在', 'PARAGRAPH_NOT_FOUND')
     const b = get<BookRow>('SELECT * FROM books WHERE id = ?', c.book_id)
@@ -148,13 +165,67 @@ function targetExists(targetType: string, targetId: string, chapterId?: string, 
   throw new HttpError(400, '不支持的评论目标类型', 'INVALID_TARGET_TYPE')
 }
 
+type DiscussionRow = CommentRow & { reply_count: number; media_json: string; original_index: number | null }
+
+const discussionColumns = `c.*, ${mediaColumn},
+  (SELECT original_index FROM detached_paragraph_comments WHERE comment_id = c.id) AS original_index,
+  (SELECT COUNT(*) FROM comments child WHERE child.target_type = c.target_type AND child.target_id = c.target_id
+    AND child.reply_to_id = c.id AND child.status = 'visible') AS reply_count`
+
+export function discussionPage(targetType: string, targetId: string, viewer: AuthUser | null | undefined, options: {
+  parent?: string; focus?: string; sort: 'new' | 'hot'; limit: number; offset: number
+}): DiscussionPage<CommentDto> {
+  const target = targetExists(targetType, targetId)
+  if (target.bookId && !get(`SELECT 1 FROM books WHERE id = ? AND (visibility = 'public' OR author_id = ? OR ? = 'admin')`, target.bookId, viewer?.id ?? '', viewer?.role ?? '')) {
+    throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+  }
+  const { parent, focus, limit, offset } = options
+  const scope = `c.target_type = ? AND c.target_id = ? AND c.status = 'visible'`
+  const context = parent || (offset === 0 && focus)
+  const ancestors = context ? all<DiscussionRow>(`WITH RECURSIVE chain(id, parent, depth) AS (
+    SELECT c.id, c.reply_to_id, 1 FROM comments c WHERE c.id = ? AND ${scope}
+    UNION ALL SELECT c.id, c.reply_to_id, chain.depth + 1 FROM comments c JOIN chain ON c.id = chain.parent
+    WHERE ${scope} AND chain.depth < 64
+  ) SELECT ${discussionColumns} FROM chain JOIN comments c ON chain.id = c.id ORDER BY chain.depth DESC`,
+  context, targetType, targetId, targetType, targetId) : []
+  const complete = ancestors.length > 0 && ancestors[0].reply_to_id == null
+  if (parent && !complete) throw new HttpError(404, '回复目标不存在', 'REPLY_TARGET_NOT_FOUND')
+  const path = !parent && complete ? ancestors : []
+  const order = parent ? 'c.created_at, c.id' : [
+    targetType === 'paragraph' && 'EXISTS(SELECT 1 FROM paragraph_comment_pins pin WHERE pin.comment_id = c.id) DESC',
+    options.sort === 'hot' && 'c.likes DESC', 'c.created_at DESC', 'c.id DESC',
+  ].filter(Boolean).join(', ')
+  const items = all<DiscussionRow>(`SELECT ${discussionColumns} FROM comments c WHERE ${scope}
+    AND ${parent ? 'c.reply_to_id = ?' : 'c.reply_to_id IS NULL'} ORDER BY ${order} LIMIT ? OFFSET ?`,
+  targetType, targetId, ...(parent ? [parent] : []), limit + 1, offset)
+  const hasMore = items.length > limit
+  if (hasMore) items.pop()
+  const previews: DiscussionRow[] = []
+  let frontier = items.filter(item => item.reply_count > 0)
+  const budget = items.length * replyPreviewSize + 32
+  for (let depth = 0; depth < 6 && frontier.length && previews.length < budget; depth++) {
+    const batch = all<DiscussionRow>(`SELECT ${discussionColumns} FROM json_each(?) parent
+      CROSS JOIN comments c ON c.id IN (SELECT reply.id FROM comments reply WHERE reply.target_type = ? AND reply.target_id = ?
+        AND reply.status = 'visible' AND reply.reply_to_id = parent.value ORDER BY reply.created_at, reply.id LIMIT ?)
+      ORDER BY parent.key, c.created_at, c.id LIMIT ?`, JSON.stringify(frontier.map(row => row.id)), targetType, targetId,
+    replyPreviewSize, budget - previews.length)
+    previews.push(...batch)
+    frontier = batch.filter(item => item.reply_count > 0)
+  }
+  const rows = [...items, ...previews, ...path]
+  const result = commentDtos(rows, viewer).map((item, index) => ({ ...item, replyCount: rows[index].reply_count, originalParagraph: rows[index].original_index ?? undefined }))
+  const total = parent ? ancestors[ancestors.length - 1].reply_count : count(`SELECT COUNT(*) AS n FROM comments c WHERE ${scope}`, targetType, targetId)
+  return { items: result.slice(0, items.length), previews: result.slice(items.length, items.length + previews.length), path: result.slice(items.length + previews.length), total, hasMore }
+}
+
 export function listComments(
   targetType: string,
   targetId: string,
   viewer: AuthUser | null | undefined,
   opts: { sort: 'hot' | 'new'; limit: number; offset: number; flat?: boolean },
 ) {
-  const order = opts.sort === 'hot' ? 'c.likes DESC, c.created_at DESC' : 'c.created_at DESC'
+  const pinOrder = targetType === 'paragraph' ? 'EXISTS(SELECT 1 FROM paragraph_comment_pins p WHERE p.comment_id = c.id) DESC, ' : ''
+  const order = pinOrder + (opts.sort === 'hot' ? 'c.likes DESC, ' : '') + 'c.created_at DESC, c.id DESC'
   if (opts.flat) {
     const total = count(
       'SELECT COUNT(*) AS n FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = ?',
@@ -163,7 +234,7 @@ export function listComments(
       'visible',
     )
     const rows = all<CommentRow>(
-      `SELECT c.* FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible'
+      `SELECT c.*, ${mediaColumn} FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible'
        ORDER BY ${order} LIMIT ? OFFSET ?`,
       targetType,
       targetId,
@@ -173,7 +244,7 @@ export function listComments(
     return { items: commentDtos(rows, viewer), total }
   }
   const roots = all<CommentRow & { root_total: number }>(
-    `SELECT c.*, COUNT(*) OVER() AS root_total FROM comments c
+    `SELECT c.*, ${mediaColumn}, COUNT(*) OVER() AS root_total FROM comments c
      WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible' AND c.reply_to_id IS NULL
      ORDER BY ${order} LIMIT ? OFFSET ?`,
     targetType,
@@ -185,104 +256,184 @@ export function listComments(
   const ids = roots.map((r) => r.id)
   const replies = ids.length
     ? all<CommentRow>(
-        `SELECT * FROM comments WHERE status = 'visible' AND reply_to_id IN (${ids.map(() => '?').join(',')})
-         ORDER BY created_at ASC`,
-        ...ids,
+        `WITH RECURSIVE branch(id) AS (
+           SELECT id FROM comments WHERE status = 'visible' AND target_type = ? AND target_id = ? AND reply_to_id IN (${ids.map(() => '?').join(',')})
+           UNION ALL SELECT c.id FROM comments c JOIN branch ON c.reply_to_id = branch.id
+           WHERE c.status = 'visible' AND c.target_type = ? AND c.target_id = ?
+         ) SELECT c.*, ${mediaColumn} FROM branch JOIN comments c ON c.id = branch.id ORDER BY c.created_at, c.id`,
+        targetType, targetId, ...ids, targetType, targetId,
       )
     : []
-  const replyMap = new Map<string, CommentRow[]>()
-  for (const r of replies) {
-    const arr = replyMap.get(r.reply_to_id!) ?? []
-    arr.push(r)
-    replyMap.set(r.reply_to_id!, arr)
-  }
   const dtos = new Map(commentDtos([...roots, ...replies], viewer).map((item) => [item.id, item]))
+  for (const reply of replies) {
+    const parent = dtos.get(reply.reply_to_id!)!
+    parent.replies ??= []
+    parent.replies.push(dtos.get(reply.id)!)
+  }
   return {
-    items: roots.map((row) => ({ ...dtos.get(row.id)!, replies: (replyMap.get(row.id) ?? []).map((reply) => dtos.get(reply.id)!) })),
+    items: roots.map(row => ({ replies: [], ...dtos.get(row.id)! })),
     total,
     replyTotal: replies.length,
   }
 }
 
 export interface CreateCommentInput {
+  topic?: unknown
   targetType: string
   targetId: string
   content: string
   replyToId?: string
   replyToUserId?: string
+  media?: unknown
+  requestId?: unknown
+  chapterVersion?: unknown
   bookId?: string
   chapterId?: string
   paraIndex?: number
 }
 
-export function createComment(user: AuthUser, input: CreateCommentInput): CommentDto {
-  const content = String(input.content ?? '').trim()
-  if (!content) throw new HttpError(400, '评论不能为空', 'EMPTY_COMMENT')
+function commentLink(row: CommentRow) {
+  const focus = `comment=${encodeURIComponent(row.id)}`
+  if (row.book_id && row.chapter_id) return `/read/${row.book_id}/${row.chapter_id}?${row.para_index == null ? '' : `p=${row.para_index}&`}${focus}`
+  if (row.target_type === 'review') return `/book/${row.book_id}?review=${encodeURIComponent(row.target_id)}&${focus}`
+  return '/community'
+}
+
+function commentBody(targetType: string, text: unknown, attachments: unknown) {
+  const content = String(text ?? '').trim()
+  const media = parseMedia(attachments, targetType, content)
+  if (!content && !media.length) throw new HttpError(400, '评论不能为空', 'EMPTY_COMMENT')
   if (content.length > 1000) throw new HttpError(400, '评论最多 1000 字', 'COMMENT_TOO_LONG')
-  if (levelOf(user.exp).level < 1) throw new HttpError(403, 'LV1 才能发布评论，去签到或阅读涨经验吧', 'LEVEL_TOO_LOW')
-  const target = targetExists(input.targetType, input.targetId, input.chapterId, input.paraIndex)
+  return { content, media }
+}
+
+export function circleDiscussions(topic: string | undefined, offset: number, limit: number) {
+  const clause = `FROM circle_comments share JOIN comments c ON share.comment_id = c.id
+    JOIN chapters chapter ON chapter.id = c.chapter_id JOIN books book ON book.id = chapter.book_id
+    JOIN users author ON author.id = c.author_id
+    WHERE book.visibility = 'public' AND chapter.status = 'published' AND c.status = 'visible'
+    AND author.status = 'active' AND c.target_type = 'chapter' AND c.reply_to_id IS NULL ${topic ? 'AND share.topic = ?' : ''}`
+  const values = topic ? [topic] : []
+  const items = all<CircleDiscussion>(`SELECT c.id, share.topic, c.created_at AS createdAt, author.name,
+    book.id AS bookId, book.title, book.author_id AS ownerId, chapter.id AS chapterId, chapter.title AS chapterTitle, c.content
+    ${clause} ORDER BY share.created_at DESC, share.comment_id LIMIT ? OFFSET ?`, ...values, limit, offset)
+  return { items: items.map(item => ({ ...item, content: item.content.replaceAll(stickerSlot, '[表情]') || '[图片]' })),
+    total: count(`SELECT COUNT(*) AS n ${clause}`, ...values) }
+}
+
+export function createComment(user: AuthUser, input: CreateCommentInput): CommentDto {
+  if (emailRequired && user.role === 'reader' && !hasVerifiedEmail(user.id)) {
+    throw new HttpError(403, '请先在设置的账号安全中验证邮箱，再发表评论', 'EMAIL_VERIFICATION_REQUIRED')
+  }
+  const { content, media } = commentBody(input.targetType, input.content, input.media)
+  const target = targetExists(input.targetType, input.targetId, input.chapterId, input.paraIndex, input.chapterVersion)
+  const targetId = input.targetType === 'paragraph' ? `${target.chapterId}:${target.paraIndex}` : target.chapterId ?? input.targetId
+  const requestId = input.requestId
+  const topic = input.topic
+  if (topic !== undefined && (input.targetType !== 'chapter' || input.replyToId || !circleTopics.some(value => value === topic))) {
+    throw new HttpError(400, '只有章评主评论可选择公开话题', 'INVALID_TOPIC')
+  }
+  const fingerprint = createHash('sha256').update(JSON.stringify([input.targetType, targetId, input.replyToId, content, media, ...(topic ? [topic] : [])])).digest('hex')
+  if (requestId !== undefined) {
+    if (typeof requestId !== 'string' || !/^[\w-]{8,80}$/.test(requestId)) throw new HttpError(400, '提交编号无效', 'INVALID_REQUEST_ID')
+    const prior = get<CommentRow & { fingerprint: string }>(`SELECT c.*, ${mediaColumn}, s.fingerprint FROM comment_submissions s JOIN comments c ON s.comment_id = c.id WHERE s.user_id = ? AND s.request_id = ?`, user.id, requestId)
+    if (prior) {
+      if (prior.status !== 'visible' || prior.fingerprint !== fingerprint) throw new HttpError(409, '提交编号已使用', 'COMMENT_CONFLICT')
+      return commentDtos([prior], user)[0]!
+    }
+  }
+  let replyAuthor: string | null = null
   if (input.replyToId) {
     const parent = get<CommentRow>('SELECT * FROM comments WHERE id = ? AND status = ?', input.replyToId, 'visible')
-    if (!parent) throw new HttpError(404, '被回复的评论不存在', 'REPLY_TARGET_NOT_FOUND')
+    if (!parent || parent.target_type !== input.targetType || parent.target_id !== targetId) throw new HttpError(404, '被回复的评论不存在', 'REPLY_TARGET_NOT_FOUND')
+    replyAuthor = parent.author_id
+    const depth = count(`WITH RECURSIVE parents(id, depth) AS (SELECT ?, 1 UNION ALL SELECT c.reply_to_id, depth + 1 FROM comments c JOIN parents ON c.id = parents.id WHERE c.reply_to_id IS NOT NULL AND depth < 64) SELECT MAX(depth) AS n FROM parents`, parent.id)
+    if (depth >= 64) throw new HttpError(400, '讨论过长，请另开一条评论', 'THREAD_TOO_DEEP')
   }
   const now = nowIso()
   const row: CommentRow = {
     id: uid('cm'),
     target_type: input.targetType,
-    target_id: input.targetType === 'paragraph' && input.chapterId && input.paraIndex !== undefined
-      ? `${input.chapterId}:${input.paraIndex}`
-      : input.targetId,
+    target_id: targetId,
     author_id: user.id,
     content,
     created_at: now,
     updated_at: now,
     likes: 0,
     reply_to_id: input.replyToId ?? null,
-    reply_to_user_id: input.replyToUserId ?? null,
+    reply_to_user_id: replyAuthor,
     book_id: target.bookId,
     chapter_id: target.chapterId,
     para_index: target.paraIndex,
     status: 'visible',
     deleted_at: null,
   }
-  run(
-    `INSERT INTO comments(id, target_type, target_id, author_id, content, created_at, updated_at, likes,
+  transaction(() => {
+    run(
+      `INSERT INTO comments(id, target_type, target_id, author_id, content, created_at, updated_at, likes,
       reply_to_id, reply_to_user_id, book_id, chapter_id, para_index, status)
-     VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'visible')`,
-    row.id,
-    row.target_type,
-    row.target_id,
-    row.author_id,
-    row.content,
-    row.created_at,
-    row.updated_at,
-    row.reply_to_id,
-    row.reply_to_user_id,
-    row.book_id,
-    row.chapter_id,
-    row.para_index,
-  )
+       VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'visible')`,
+      row.id,
+      row.target_type,
+      row.target_id,
+      row.author_id,
+      row.content,
+      row.created_at,
+      row.updated_at,
+      row.reply_to_id,
+      row.reply_to_user_id,
+      row.book_id,
+      row.chapter_id,
+      row.para_index,
+    )
+    attachMedia(user.id, row.id, media)
+    if (topic) run('INSERT INTO circle_comments(comment_id,topic,created_at) VALUES(?,?,?)', row.id, topic, now)
+    if (input.replyToId) run(`INSERT INTO detached_paragraph_comments(comment_id, chapter_id, text_hash, original_index)
+      SELECT ?, chapter_id, text_hash, original_index FROM detached_paragraph_comments WHERE comment_id = ?`, row.id, input.replyToId)
+    if (requestId) run('INSERT INTO comment_submissions(user_id, request_id, comment_id, fingerprint) VALUES(?, ?, ?, ?)', user.id, requestId, row.id, fingerprint)
+  })
   const got = rewardDaily(user.id, 'comment', '发表评论')
-  const link = target.bookId && target.chapterId ? `/read/${target.bookId}/${target.chapterId}` : '/community'
+  const link = commentLink(row)
+  const preview = excerpt(content.replaceAll(stickerSlot, '[表情]'), 60) || (media[0]?.kind === 'sticker' ? '[表情]' : '[图片]')
   if (target.ownerId) {
     notifyActor(user, target.ownerId, {
       type: 'comment',
       title: `${user.name} 评论了你的${input.targetType === 'post' ? '动态' : input.targetType === 'review' ? '书评' : '作品'}`,
-      content: excerpt(content, 60),
+      content: preview,
       link,
       bookId: target.bookId,
     })
   }
-  if (input.replyToUserId && input.replyToUserId !== target.ownerId) {
-    notifyActor(user, input.replyToUserId, {
+  if (replyAuthor && replyAuthor !== target.ownerId) {
+    notifyActor(user, replyAuthor, {
       type: 'comment',
       title: `${user.name} 回复了你`,
-      content: excerpt(content, 60),
+      content: preview,
       link,
       bookId: target.bookId,
     })
   }
-  return { ...commentDto(row, user), expGained: got } as CommentDto
+  return { ...commentDto(row, user), media, expGained: got } as CommentDto
+}
+
+export function editComment(user: AuthUser, id: string, input: Record<string, unknown>) {
+  return transaction(() => {
+    const row = get<CommentRow & { media_json: string }>(`SELECT c.*, ${mediaColumn} FROM comments c WHERE c.id = ? AND c.status = 'visible'`, id)
+    if (!row) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
+    if (row.author_id !== user.id) throw new HttpError(403, '只能编辑自己的评论', 'FORBIDDEN')
+    if (input.updatedAt !== row.updated_at || (input.targetId !== undefined && input.targetId !== row.target_id)) {
+      throw new HttpError(409, '评论已变更，请刷新后核对再编辑', 'COMMENT_CONFLICT')
+    }
+    targetExists(row.target_type, row.target_id, undefined, undefined, input.chapterVersion)
+    const { content, media } = commentBody(row.target_type, input.content ?? row.content, input.media ?? JSON.parse(row.media_json))
+    if (row.content === content && row.media_json === JSON.stringify(media)) return commentDtos([row], user)[0]!
+    const version = new Date(Math.max(Date.now(), Date.parse(row.updated_at) + 1)).toISOString()
+    run('UPDATE comments SET content = ?, updated_at = ? WHERE id = ?', content, version, id)
+    run('DELETE FROM comment_media WHERE comment_id = ?', id)
+    run('DELETE FROM comment_faces WHERE comment_id = ?', id)
+    attachMedia(user.id, id, media)
+    return commentDtos([{ ...row, content, updated_at: version, media_json: JSON.stringify(media) }], user)[0]!
+  })
 }
 
 export function deleteComment(user: AuthUser, id: string) {
@@ -292,14 +443,33 @@ export function deleteComment(user: AuthUser, id: string) {
     throw new HttpError(403, '没有权限删除该评论', 'FORBIDDEN')
   }
   const now = nowIso()
-  run("UPDATE comments SET status = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ? OR reply_to_id = ?", now, now, id, id)
+  transaction(() => {
+    run("UPDATE comments SET status = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ?", now, now, id)
+    run('UPDATE comments SET reply_to_id = ? WHERE reply_to_id = ?', row.reply_to_id, id)
+    run('DELETE FROM paragraph_comment_pins WHERE comment_id = ?', id)
+  })
   return { deleted: true }
 }
 
-export function toggleCommentLike(user: AuthUser, id: string) {
+export function setParagraphCommentPin(user: AuthUser, id: string, pinned: boolean) {
+  const comment = get<CommentRow>('SELECT * FROM comments WHERE id = ? AND status = ?', id, 'visible')
+  if (!comment || comment.target_type !== 'paragraph' || comment.reply_to_id || comment.para_index == null || !comment.chapter_id) {
+    throw new HttpError(400, '只能置顶可见的段评主评论', 'INVALID_PARAGRAPH_PIN')
+  }
+  const owner = get<{ author_id: string }>('SELECT b.author_id FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ?', comment.chapter_id)
+  if (owner?.author_id !== user.id) throw new HttpError(403, '仅作品作者可置顶段评', 'FORBIDDEN')
+  if (pinned) run(`INSERT INTO paragraph_comment_pins(chapter_id, para_index, comment_id) VALUES(?, ?, ?)
+    ON CONFLICT(chapter_id, para_index) DO UPDATE SET comment_id = excluded.comment_id`, comment.chapter_id, comment.para_index, id)
+  else run('DELETE FROM paragraph_comment_pins WHERE comment_id = ?', id)
+  return { id, pinned, chapterId: comment.chapter_id, paraIndex: comment.para_index }
+}
+
+export function toggleCommentLike(user: AuthUser, id: string, desired: unknown = null) {
   const row = get<CommentRow>('SELECT * FROM comments WHERE id = ? AND status = ?', id, 'visible')
   if (!row) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
   const liked = !!get('SELECT 1 FROM comment_likes WHERE comment_id = ? AND user_id = ?', id, user.id)
+  if (desired !== null && typeof desired !== 'boolean') throw new HttpError(400, '点赞状态无效', 'INVALID_LIKE')
+  if (desired === liked) return { liked, likes: Number(row.likes) }
   transaction(() => {
     if (liked) {
       run('DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?', id, user.id)
@@ -315,7 +485,7 @@ export function toggleCommentLike(user: AuthUser, id: string) {
       type: 'like',
       title: `${user.name} 赞了你的评论`,
       content: excerpt(row.content, 60),
-      link: row.book_id && row.chapter_id ? `/read/${row.book_id}/${row.chapter_id}` : '/community',
+      link: commentLink(row),
       bookId: row.book_id,
     })
   }
@@ -323,24 +493,27 @@ export function toggleCommentLike(user: AuthUser, id: string) {
 }
 
 export function paraStats(chapterId: string) {
-  const rows = all<{ para_index: number; n: number; top_id: string; top_content: string; top_likes: number }>(
-    `SELECT c.para_index, COUNT(*) AS n,
-       (SELECT id FROM comments x WHERE x.chapter_id = c.chapter_id AND x.para_index = c.para_index
-        AND x.status = 'visible' AND x.reply_to_id IS NULL ORDER BY x.likes DESC, x.created_at DESC LIMIT 1) AS top_id,
-       (SELECT content FROM comments x WHERE x.chapter_id = c.chapter_id AND x.para_index = c.para_index
-        AND x.status = 'visible' AND x.reply_to_id IS NULL ORDER BY x.likes DESC, x.created_at DESC LIMIT 1) AS top_content,
-       (SELECT likes FROM comments x WHERE x.chapter_id = c.chapter_id AND x.para_index = c.para_index
-        AND x.status = 'visible' AND x.reply_to_id IS NULL ORDER BY x.likes DESC, x.created_at DESC LIMIT 1) AS top_likes
-     FROM comments c
-     WHERE c.chapter_id = ? AND c.target_type = 'paragraph' AND c.status = 'visible'
-     GROUP BY c.para_index`,
-    chapterId,
-  )
-  const out: Record<number, { count: number; top: { id: string; content: string; likes: number } | null }> = {}
+  const rows = all<{ para_index: number; n: number; author_replied: number; top_id: string | null; top_content: string; top_likes: number; top_author: string; pinned: number }>(
+    `WITH visible AS (
+      SELECT c.*, b.author_id AS owner_id, CASE WHEN p.comment_id = c.id THEN 1 ELSE 0 END AS pinned
+      FROM comments c JOIN chapters ch ON ch.id = c.chapter_id JOIN books b ON b.id = ch.book_id
+      LEFT JOIN paragraph_comment_pins p ON p.chapter_id = c.chapter_id AND p.para_index = c.para_index
+      WHERE c.chapter_id = ? AND c.target_type = 'paragraph' AND c.status = 'visible'
+    ), totals AS (
+      SELECT para_index, COUNT(*) AS n, MAX(CASE WHEN author_id = owner_id AND reply_to_id IS NOT NULL THEN 1 ELSE 0 END) AS author_replied
+      FROM visible GROUP BY para_index
+    ), ranked AS (
+      SELECT *, ROW_NUMBER() OVER(PARTITION BY para_index ORDER BY pinned DESC, likes DESC, created_at DESC, id) AS rank
+      FROM visible WHERE reply_to_id IS NULL
+    )
+    SELECT t.*, r.id AS top_id, r.content AS top_content, r.likes AS top_likes, r.author_id AS top_author, r.pinned
+    FROM totals t LEFT JOIN ranked r ON r.para_index = t.para_index AND r.rank = 1`, chapterId)
+  const out: Record<number, { count: number; authorReplied: boolean; top: { id: string; content: string; likes: number; authorId: string; pinned: boolean } | null }> = {}
   for (const r of rows) {
     out[Number(r.para_index)] = {
       count: Number(r.n),
-      top: r.top_id ? { id: r.top_id, content: r.top_content, likes: Number(r.top_likes) } : null,
+      authorReplied: !!r.author_replied,
+      top: r.top_id ? { id: r.top_id, content: r.top_content, likes: Number(r.top_likes), authorId: r.top_author, pinned: !!r.pinned } : null,
     }
   }
   return out
@@ -348,7 +521,7 @@ export function paraStats(chapterId: string) {
 
 export function hotParaComments(bookId: string, limit = 8) {
   const rows = all<CommentRow>(
-    `SELECT * FROM comments WHERE book_id = ? AND target_type = 'paragraph' AND status = 'visible'
+    `SELECT c.*, ${mediaColumn} FROM comments c WHERE book_id = ? AND target_type = 'paragraph' AND status = 'visible'
      AND reply_to_id IS NULL ORDER BY likes DESC LIMIT ?`,
     bookId,
     limit,
@@ -360,7 +533,8 @@ export function hotParaComments(bookId: string, limit = 8) {
 /** 某章节下全部评论（章评 + 段评），供阅读页 SSR / 客户端一次性水合。 */
 export function listChapterComments(chapterId: string, limit = 500) {
   const rows = all<CommentRow>(
-    "SELECT * FROM comments WHERE chapter_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ?",
+    `SELECT c.*, ${mediaColumn}, EXISTS(SELECT 1 FROM paragraph_comment_pins p WHERE p.comment_id = c.id) AS is_pinned
+     FROM comments c WHERE c.chapter_id = ? AND c.status = 'visible' ORDER BY c.created_at DESC LIMIT ?`,
     chapterId,
     Math.min(1000, Math.max(1, limit)),
   )
@@ -371,7 +545,7 @@ export function listChapterComments(chapterId: string, limit = 500) {
 export function listCommentsByAuthor(authorId: string, limit = 100, offset = 0) {
   const total = count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", authorId)
   const rows = all<CommentRow>(
-    "SELECT * FROM comments WHERE author_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ? OFFSET ?",
+    `SELECT c.*, ${mediaColumn} FROM comments c WHERE author_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     authorId,
     Math.min(200, Math.max(1, limit)),
     Math.max(0, offset),
@@ -755,14 +929,17 @@ export function toggleReviewLike(user: AuthUser, id: string) {
 
 /* ───────────────────────── 书单 ───────────────────────── */
 
-type ListBook = { id: string; title: string; author: string; category: string; hue: number; coverUrl: string | null; rating: number }
+type ListBook = { id: string; title: string; author: string; category: string; hue: number; coverUrl: string | null; rating: number; recommendation: string }
+
+const listEntries = `SELECT i.list_id, i.recommendation, b.id, b.title, b.author, b.category, b.hue, b.cover_url AS coverUrl, b.rating
+  FROM booklist_items i JOIN books b ON b.id = i.book_id WHERE b.visibility = 'public'`
 
 function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null, batch?: { authors: ReturnType<typeof authorBriefMap>; books: Map<string, ListBook[]>; liked: Set<string>; saved: Set<string> }) {
   const id = String(row.id)
-  const books = batch ? batch.books.get(id) ?? [] : all<BookRow>(
-    `SELECT b.* FROM booklist_items i JOIN books b ON b.id = i.book_id WHERE i.list_id = ? ORDER BY i.position`,
+  const books = batch ? batch.books.get(id) ?? [] : all<ListBook>(
+    `${listEntries} AND i.list_id = ? ORDER BY i.position`,
     id,
-  ).map((b) => ({ id: b.id, title: b.title, author: b.author, category: b.category, hue: b.hue, coverUrl: b.cover_url, rating: b.rating }))
+  )
   return {
     id,
     title: row.title,
@@ -770,7 +947,8 @@ function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null, bat
     creatorId: row.creator_id,
     creator: batch ? batch.authors.get(String(row.creator_id))! : authorBrief(String(row.creator_id)),
     bookIds: books.map((b) => b.id),
-    books,
+    recommendations: Object.fromEntries(books.filter(book => book.recommendation).map(book => [book.id, book.recommendation])),
+    books: books.map(({ id, title, author, category, hue, coverUrl, rating }) => ({ id, title, author, category, hue, coverUrl, rating })),
     likes: Number(row.likes),
     saves: Number(row.saves),
     createdAt: row.created_at,
@@ -781,7 +959,7 @@ function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null, bat
   }
 }
 
-export function listBooklists(opts: { q?: string; tag?: string; creatorId?: string; sort: 'hot' | 'new' | 'saves'; limit: number; offset: number; viewer?: AuthUser | null }) {
+export function listBooklists(opts: { q?: string; tag?: string; creatorId?: string; bookId?: string; sort: 'hot' | 'new' | 'saves'; limit: number; offset: number; viewer?: AuthUser | null }) {
   const where = ["l.status = 'visible'"]
   const params: unknown[] = []
   if (opts.q) {
@@ -796,6 +974,11 @@ export function listBooklists(opts: { q?: string; tag?: string; creatorId?: stri
     where.push('l.creator_id = ?')
     params.push(opts.creatorId)
   }
+  if (opts.bookId) {
+    where.push(`l.id IN (SELECT i.list_id FROM booklist_items i JOIN books b ON b.id = i.book_id
+      WHERE i.book_id = ? AND b.visibility = 'public')`)
+    params.push(opts.bookId)
+  }
   const clause = where.join(' AND ')
   const total = count(`SELECT COUNT(*) AS n FROM booklists l WHERE ${clause}`, ...params)
   const order = opts.sort === 'new' ? 'l.created_at DESC' : opts.sort === 'saves' ? 'l.saves DESC' : 'l.likes DESC, l.saves DESC'
@@ -806,7 +989,7 @@ export function listBooklists(opts: { q?: string; tag?: string; creatorId?: stri
      FROM booklists l LEFT JOIN users u ON u.id = l.creator_id
      LEFT JOIN booklist_likes liked ON liked.list_id = l.id AND liked.user_id = ?
      LEFT JOIN booklist_saves saved ON saved.list_id = l.id AND saved.user_id = ?
-     WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`,
+     WHERE ${clause} ORDER BY ${order}, l.id LIMIT ? OFFSET ?`,
     opts.viewer?.id ?? '', opts.viewer?.id ?? '',
     ...params,
     opts.limit,
@@ -814,10 +997,10 @@ export function listBooklists(opts: { q?: string; tag?: string; creatorId?: stri
   )
   const ids = rows.map((row) => String(row.id))
   const books = new Map<string, ListBook[]>()
-  const entries = ids.length ? all<BookRow & { list_id: string }>(`SELECT b.*, i.list_id FROM booklist_items i JOIN books b ON b.id = i.book_id WHERE i.list_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.position`, ...ids) : []
+  const entries = ids.length ? all<ListBook & { list_id: string }>(`${listEntries} AND i.list_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.position`, ...ids) : []
   for (const entry of entries) {
     const list = books.get(entry.list_id) ?? []
-    list.push({ id: entry.id, title: entry.title, author: entry.author, category: entry.category, hue: entry.hue, coverUrl: entry.cover_url, rating: entry.rating })
+    list.push(entry)
     books.set(entry.list_id, list)
   }
   const batch = {
@@ -835,27 +1018,25 @@ export function getBooklist(id: string, viewer?: AuthUser | null) {
 
 export function createBooklist(
   user: AuthUser,
-  input: { title: string; description?: string; bookIds?: string[]; tags?: string[] },
+  input: { title: string; description?: string; bookIds?: string[]; tags?: string[]; recommendations?: unknown },
 ) {
   const title = String(input.title ?? '').trim()
   if (title.length < 2) throw new HttpError(400, '书单标题至少 2 个字', 'INVALID_TITLE')
   const id = uid('bl')
   const now = nowIso()
-  run(
-    `INSERT INTO booklists(id, title, description, creator_id, likes, saves, created_at, updated_at, tags, status)
-     VALUES(?, ?, ?, ?, 0, 0, ?, ?, ?, 'visible')`,
-    id,
-    title.slice(0, 60),
-    String(input.description ?? '').slice(0, 500),
-    user.id,
-    now,
-    now,
-    JSON.stringify((input.tags ?? []).slice(0, 8).map((t) => String(t).slice(0, 20))),
-  )
-  const ids = [...new Set(input.bookIds ?? [])].slice(0, 100)
-  ids.forEach((bookId, i) => {
-    assertBook(bookId)
-    run('INSERT OR IGNORE INTO booklist_items(list_id, book_id, position) VALUES(?, ?, ?)', id, bookId, i)
+  const ids = [...new Set(input.bookIds ?? [])]
+  if (ids.length > 100) throw new HttpError(400, '书单最多收录 100 本', 'LIST_LIMIT')
+  const notes = input.recommendations && typeof input.recommendations === 'object' ? input.recommendations as Record<string, unknown> : {}
+  transaction(() => {
+    run(`INSERT INTO booklists(id, title, description, creator_id, likes, saves, created_at, updated_at, tags, status)
+      VALUES(?, ?, ?, ?, 0, 0, ?, ?, ?, 'visible')`, id, title.slice(0, 60), String(input.description ?? '').slice(0, 500), user.id, now, now,
+      JSON.stringify((input.tags ?? []).slice(0, 8).map(tag => String(tag).slice(0, 20))))
+    ids.forEach((bookId, position) => {
+      if (assertBook(bookId).visibility !== 'public') throw new HttpError(404, '作品未公开', 'BOOK_NOT_FOUND')
+      const note = Object.hasOwn(notes, bookId) ? notes[bookId] : ''
+      if (typeof note !== 'string' || note.length > 200) throw new HttpError(400, '推荐语最多 200 字', 'INVALID_RECOMMENDATION')
+      run('INSERT INTO booklist_items(list_id, book_id, position, recommendation) VALUES(?, ?, ?, ?)', id, bookId, position, note.trim())
+    })
   })
   completeGrowth(user.id, 'list')
   return getBooklist(id, user)
@@ -1026,6 +1207,11 @@ export function createReport(user: AuthUser, input: { targetType: string; target
   if (!['post', 'comment', 'review', 'book', 'user'].includes(input.targetType)) {
     throw new HttpError(400, '举报对象类型不正确', 'INVALID_TARGET_TYPE')
   }
+  if (input.targetType === 'comment') {
+    if (!get("SELECT 1 FROM comments WHERE id = ? AND status = 'visible'", input.targetId)) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
+    const existing = get<{ id: string; status: string }>(`SELECT id, status FROM reports WHERE reporter_id = ? AND target_type = 'comment' AND target_id = ? AND status IN ('pending','reviewing')`, user.id, input.targetId)
+    if (existing) return existing
+  }
   const id = uid('rp')
   run(
     'INSERT INTO reports(id, reporter_id, target_type, target_id, reason, detail, status, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1046,8 +1232,14 @@ export function createReport(user: AuthUser, input: { targetType: string; target
 export function publishChapter(
   user: AuthUser,
   bookId: string,
-  input: { title: string; content: string; index?: number; requestId?: string },
+  input: { title: string; content: string; index?: number; requestId?: string; pages?: unknown },
+  manuscriptId?: string,
+  expectedSchedule?: { version: string; dueAt: string },
 ) {
+  if ((user.role !== 'author' && user.role !== 'admin') || user.status !== 'active') {
+    throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
+  }
+  if (!input.title.trim() || input.title.trim().length > 80) throw new HttpError(400, '章节标题需要 1-80 个字符', 'INVALID_TITLE')
   const book = assertBook(bookId)
   if (book.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '只能给自己的作品发布章节', 'FORBIDDEN')
@@ -1057,7 +1249,32 @@ export function publishChapter(
   if (requestId !== undefined && !/^[\w-]{8,80}$/.test(requestId)) {
     throw new HttpError(400, '发布请求编号无效', 'INVALID_REQUEST_ID')
   }
-  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, input.content, input.index])).digest('hex')
+  const comic = book.format === 'comic'
+  if (comic && (!requestId || input.content || !Array.isArray(input.pages) || !input.pages.length || input.pages.length > 100)) {
+    throw new HttpError(400, '漫画每话需要上传 1 至 100 页，并提供发布编号', 'INVALID_COMIC')
+  }
+  if (!comic && input.pages !== undefined) throw new HttpError(400, '只有漫画可以按页发布', 'INVALID_FORMAT')
+  const pages: unknown[] = Array.isArray(input.pages) ? input.pages : []
+  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, comic ? pages : input.content, input.index])).digest('hex')
+  const notifications: { userId: string; notification: NotificationDto }[] = []
+  const result = transaction(() => {
+  const liveAuthor = get<{ role: string; status: string }>('SELECT role, status FROM users WHERE id = ?', user.id)
+  if (!liveAuthor || !['author', 'admin'].includes(liveAuthor.role) || liveAuthor.status !== 'active') {
+    throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
+  }
+  const liveBook = assertBook(bookId)
+  if (liveBook.visibility === 'deleted' || (liveBook.author_id !== user.id && liveAuthor.role !== 'admin')) {
+    throw new HttpError(403, '作品已删除或作者已变更', 'FORBIDDEN')
+  }
+  if (manuscriptId) {
+    const manuscript = get<{ status: string; updated_at: string; scheduled_at: string | null }>('SELECT status, updated_at, scheduled_at FROM creator_manuscripts WHERE id = ? AND user_id = ?', manuscriptId, user.id)
+    if (!manuscript || !['draft', 'scheduled', 'failed', 'published'].includes(manuscript.status)) {
+      throw new HttpError(409, '存稿状态已变化', 'MANUSCRIPT_CONFLICT')
+    }
+    if (expectedSchedule && (manuscript.status !== 'scheduled' || manuscript.updated_at !== expectedSchedule.version || !manuscript.scheduled_at || manuscript.scheduled_at > expectedSchedule.dueAt)) {
+      throw new HttpError(409, '定时计划已取消或变更', 'MANUSCRIPT_CONFLICT')
+    }
+  }
   if (requestId) {
     const receipt = get<{ fingerprint: string; chapter_id: string }>(
       'SELECT fingerprint, chapter_id FROM publication_receipts WHERE user_id = ? AND request_id = ?', user.id, requestId,
@@ -1067,22 +1284,31 @@ export function publishChapter(
       return { chapter: getChapter(receipt.chapter_id, user).chapter, replayed: true }
     }
   }
-  const paragraphs = splitParagraphs(String(input.content ?? ''))
-  const contentMessage = chapterContentError(String(input.content ?? ''))
+  const pictures = pages.map((url, anchor) => {
+    const image = typeof url === 'string' && get<{ width: number; height: number }>(
+      'SELECT width,height FROM comic_uploads WHERE user_id = ? AND url = ?', user.id, url,
+    )
+    if (!image || typeof url !== 'string') throw new HttpError(400, `第 ${anchor + 1} 页未上传或已过期`, 'INVALID_PAGE')
+    return { url, anchor, ...image, position: 'after', sizePercent: 100, align: 'center', caption: '' }
+  })
+  const paragraphs = comic ? pictures.map(page => `第 ${page.anchor + 1} 页`) : splitParagraphs(String(input.content ?? ''))
+  const contentMessage = !comic && chapterContentError(String(input.content ?? ''))
   if (contentMessage) throw new HttpError(400, contentMessage, 'EMPTY_CHAPTER')
   const maxIndex = Number(
     get<{ n: number }>('SELECT COALESCE(MAX(chapter_index), -1) AS n FROM chapters WHERE book_id = ?', bookId)?.n ?? -1,
   )
-  const index = input.index !== undefined ? Math.max(0, Math.round(input.index)) : maxIndex + 1
+  if (input.index !== undefined && (!Number.isSafeInteger(input.index) || input.index < 0)) {
+    throw new HttpError(400, '章节序号不正确', 'INVALID_INDEX')
+  }
+  const index = input.index ?? maxIndex + 1
   const existing = get<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', bookId, index)
   if (existing) throw new HttpError(409, '该序号已有章节', 'CHAPTER_INDEX_TAKEN', { chapterId: existing.id })
   const id = `${bookId}-u${uid('x').slice(-10)}`
   const now = nowIso()
-  const wordCount = paragraphs.join('').replace(/\s+/g, '').length
-  transaction(() => {
+  const wordCount = comic ? 0 : paragraphs.join('').replace(/\s+/g, '').length
     run(
-      `INSERT INTO chapters(id, book_id, chapter_index, title, word_count, published_at, updated_at, is_demo, status)
-       VALUES(?, ?, ?, ?, ?, ?, ?, 0, 'published')`,
+      `INSERT INTO chapters(id, book_id, chapter_index, title, word_count, published_at, updated_at, is_demo, status, page_count)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 0, 'published', ?)`,
       id,
       bookId,
       index,
@@ -1090,13 +1316,20 @@ export function publishChapter(
       wordCount,
       now,
       now,
+      pictures.length,
     )
+    if (comic) {
+      run('INSERT INTO chapter_art(chapter_id,pictures) VALUES(?,?)', id, JSON.stringify(pictures))
+      for (const picture of pictures) run('INSERT OR IGNORE INTO comic_assets(chapter_id,url) VALUES(?,?)', id, picture.url)
+      run('UPDATE books SET page_count = page_count + ? WHERE id = ?', pictures.length, bookId)
+    }
     paragraphs.forEach((content, i) => {
       run('INSERT INTO paragraphs(chapter_id, para_index, content) VALUES(?, ?, ?)', id, i, content)
     })
     run(
-      'UPDATE books SET chapters_count = chapters_count + 1, word_count = ROUND(word_count + ?, 2), updated_at = ? WHERE id = ?',
-      wordCount / 10_000,
+      "UPDATE books SET chapters_count = (SELECT COUNT(*) FROM chapters WHERE book_id = ? AND status = 'published'), word_count = ROUND((SELECT COALESCE(SUM(word_count), 0) FROM chapters WHERE book_id = ? AND status = 'published') / 10000.0, 2), updated_at = ? WHERE id = ?",
+      bookId,
+      bookId,
       now,
       bookId,
     )
@@ -1104,11 +1337,11 @@ export function publishChapter(
       run('INSERT INTO publication_receipts(user_id, request_id, fingerprint, chapter_id) VALUES (?, ?, ?, ?)',
         user.id, requestId, fingerprint, id)
     }
-    run('DELETE FROM drafts WHERE user_id = ? AND book_id = ? AND title = ? AND content = ?', user.id, bookId, input.title, input.content)
-  })
-  completeGrowth(user.id, 'publish')
-  awardExp(user.id, '发布章节', 10)
-  // 通知收藏者与关注者
+    if (!manuscriptId) run('DELETE FROM drafts WHERE user_id = ? AND book_id = ? AND trim(title) = ? AND content = ?', user.id, bookId, input.title.trim(), input.content)
+    if (manuscriptId) {
+      run("UPDATE creator_manuscripts SET status = 'published', published_chapter_id = ?, last_error = NULL, updated_at = ? WHERE id = ?", id, now, manuscriptId)
+      notifications.push({ userId: user.id, notification: pushNotification({ userId: user.id, type: 'system', title: '存稿已发布', content: `《${book.title}》· ${input.title}`, link: `/read/${bookId}/${id}`, bookId, silent: true }) })
+    }
   const followers = all<{ user_id: string }>(
     'SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?',
     bookId,
@@ -1116,15 +1349,33 @@ export function publishChapter(
   )
   for (const f of followers) {
     if (f.user_id === user.id) continue
-    notifyActor(user, f.user_id, {
+    notifications.push({ userId: f.user_id, notification: pushNotification({
+      userId: f.user_id,
+      actorId: user.id,
+      silent: true,
       type: 'update',
       title: `《${book.title}》更新了`,
       content: `第 ${index + 1} 章 · ${String(input.title ?? '').trim() || '无题'}`,
       link: `/read/${bookId}/${id}`,
       bookId,
-    })
+    }) })
   }
-  return { chapter: { id, bookId, index, title: input.title, paragraphs, wordCount, publishedAt: now, isDemo: false } }
+  return { chapter: { id, bookId, index, title: input.title.trim(), paragraphs, wordCount, publishedAt: now, isDemo: false,
+    ...(comic && { illustrations: pictures, pageCount: pictures.length }) }, replayed: false }
+  })
+  if (!result.replayed) {
+    try {
+      completeGrowth(user.id, 'publish')
+      awardExp(user.id, '发布章节', 10)
+    } catch (error) { logger.error('publication.reward.failed', { err: String(error) }) }
+    for (const { userId, notification } of notifications) {
+      try {
+        const prefs = getPrefs(userId)
+        if (prefs[notification.type] && !inQuietHours(prefs)) emit(userId, 'notification', notification)
+      } catch (error) { logger.error('publication.event.failed', { err: String(error) }) }
+    }
+  }
+  return result
 }
 
 /* ───────────────────────── 主题 ───────────────────────── */

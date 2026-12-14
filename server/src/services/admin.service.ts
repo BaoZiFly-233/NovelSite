@@ -5,6 +5,7 @@ import { dayKey, jsonArray, nowIso, pageMeta, uid } from '../lib/utils.ts'
 import { accountRole, type AuthUser, type DbUserRow } from '../types.ts'
 import { levelOf } from './level.service.ts'
 import { pushNotification } from './notification.service.ts'
+import type { CommentMedia } from '../../../shared/contracts/comment.ts'
 
 /* ───────────────────────── 概览 ───────────────────────── */
 
@@ -229,7 +230,7 @@ export function listAdminContent(opts: {
   const clause = where.join(' AND ')
   const total = count(`SELECT COUNT(*) AS n FROM ${table} x WHERE ${clause}`, ...params)
   const rows = all<Record<string, unknown>>(
-    `SELECT x.*, u.name AS author_name, u.handle AS author_handle
+    `SELECT x.*, u.name AS author_name, u.handle AS author_handle${opts.type === 'comments' ? ', ' + moderationMedia('x') : ''}
      FROM ${table} x JOIN users u ON u.id = x.author_id
      WHERE ${clause} ORDER BY x.created_at DESC LIMIT ? OFFSET ?`,
     ...params,
@@ -242,6 +243,7 @@ export function listAdminContent(opts: {
       type: opts.type,
       content: opts.type === 'reviews' ? r.title : r.content,
       body: r.content,
+      media: opts.type === 'comments' ? json<CommentMedia[]>(String(r.media_json), []) : undefined,
       status: r.status,
       authorId: r.author_id,
       authorName: r.author_name,
@@ -273,10 +275,14 @@ export function moderateContent(
     throw new HttpError(400, '处置动作不正确', 'INVALID_ACTION')
   }
   const status = action === 'hide' ? 'hidden' : action === 'restore' ? 'visible' : 'deleted'
-  run(`UPDATE ${table} SET status = ? WHERE id = ?`, status, id)
-  if (action === 'delete' && type === 'comments') {
-    run("UPDATE comments SET status = 'deleted' WHERE reply_to_id = ?", id)
-  }
+  if (row.status === status) return { id, type, status }
+  transaction(() => {
+    run(`UPDATE ${table} SET status = ? WHERE id = ?`, status, id)
+    if (action === 'delete' && type === 'comments') {
+      run('UPDATE comments SET reply_to_id = (SELECT reply_to_id FROM comments WHERE id = ?) WHERE reply_to_id = ?', id, id)
+      run('DELETE FROM paragraph_comment_pins WHERE comment_id = ?', id)
+    }
+  })
   audit({
     actorId: actor.id,
     action: `admin.content.${action}`,
@@ -296,6 +302,11 @@ export function moderateContent(
 
 /* ───────────────────────── 举报 ───────────────────────── */
 
+function moderationMedia(alias: 'x' | 'c') {
+  return `(SELECT json_group_array(json_object('url', m.url, 'kind', m.kind) ORDER BY m.position)
+    FROM all_comment_media m WHERE m.comment_id = ${alias}.id) AS media_json`
+}
+
 export function listReports(opts: { status?: string; limit: number; offset: number }) {
   const where: string[] = ['1 = 1']
   const params: unknown[] = []
@@ -306,9 +317,12 @@ export function listReports(opts: { status?: string; limit: number; offset: numb
   const clause = where.join(' AND ')
   const total = count(`SELECT COUNT(*) AS n FROM reports r WHERE ${clause}`, ...params)
   const rows = all<Record<string, unknown>>(
-    `SELECT r.*, u.name AS reporter_name, h.name AS handled_name
+    `SELECT r.*, u.name AS reporter_name, h.name AS handled_name, c.content AS comment_content,
+      c.status AS comment_status, author.name AS comment_author, ${moderationMedia('c')}
      FROM reports r JOIN users u ON u.id = r.reporter_id
      LEFT JOIN users h ON h.id = r.handled_by
+     LEFT JOIN comments c ON r.target_type = 'comment' AND r.target_id = c.id
+     LEFT JOIN users author ON author.id = c.author_id
      WHERE ${clause} ORDER BY r.created_at DESC LIMIT ? OFFSET ?`,
     ...params,
     opts.limit,
@@ -319,6 +333,10 @@ export function listReports(opts: { status?: string; limit: number; offset: numb
       id: r.id,
       reporterId: r.reporter_id,
       reporterName: r.reporter_name,
+      commentContent: r.comment_content,
+      commentStatus: r.comment_status,
+      commentAuthor: r.comment_author,
+      media: json<CommentMedia[]>(String(r.media_json), []),
       targetType: r.target_type,
       targetId: r.target_id,
       reason: r.reason,
@@ -452,7 +470,7 @@ export function reviewPromoRequest(
     type: 'system',
     title: action === 'approve' ? '推广位申请通过' : '推广位申请未通过',
     content: action === 'approve' ? '你的内容将出现在站内推广位。' : `原因：${note || '暂不符合站内推广规范'}`,
-    link: '/promote',
+    link: '/creator',
   })
   return { id, status }
 }

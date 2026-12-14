@@ -60,9 +60,11 @@ export function stringArray(value: unknown): string[] {
   return []
 }
 
-export function tagsFromQuery(ctx: Context): string[] {
-  const tags = ctx.query.getAll('tag')
-  const csv = ctx.query.get('tags')
+export function tagsFromQuery(ctx: Context, key = 'tag'): string[] {
+  const tags = ctx.query.getAll(key)
+  const csv = ctx.query.get(`${key}s`)
   if (csv) tags.push(...csv.split(','))
-  return tags.map((t) => t.trim()).filter(Boolean)
+  const values = [...new Set(tags.map(tag => tag.trim()).filter(Boolean))]
+  if (values.length > (key === 'tag' ? 8 : 32)) throw new HttpError(400, key === 'tag' ? '最多组合 8 个标签' : '最多排除 32 个标签', 'TOO_MANY_TAGS')
+  return values
 }

@@ -1,7 +1,9 @@
 import { paginated, type Router } from '../lib/http.ts'
+import { saveSticker, stickers } from '../services/comment-media.service.ts'
 import { body, numberField, page, param, query, queryBool, required, stringArray, user } from '../lib/params.ts'
 import {
   addBookToList,
+  circleDiscussions,
   createBooklist,
   createComment,
   createPost,
@@ -9,8 +11,10 @@ import {
   createReview,
   deleteBooklist,
   deleteComment,
+  editComment,
   deletePost,
   deleteReview,
+  discussionPage,
   getBooklist,
   getPost,
   listBooklists,
@@ -21,6 +25,7 @@ import {
   listReviews,
   listTopics,
   paraStats,
+  setParagraphCommentPin,
   removeBookFromList,
   repostPost,
   toggleBooklistLike,
@@ -35,6 +40,20 @@ import {
 } from '../services/social.service.ts'
 
 export function registerSocialRoutes(router: Router): void {
+  router.get('/api/v1/circle', ctx => {
+    const pagination = page(ctx, 12)
+    const result = circleDiscussions(query(ctx, 'topic'), pagination.offset, pagination.pageSize)
+    paginated(ctx.res, result.items, pagination, result.total)
+  }, { summary: '同好广场公开章评', tags: ['comments'] })
+  router.get('/api/v1/comments/discussion', (ctx) => {
+    const pagination = page(ctx, 10)
+    const limit = Math.min(Math.floor(pagination.pageSize), 30)
+    return discussionPage(required(query(ctx, 'targetType'), '缺少评论目标类型'), required(query(ctx, 'targetId'), '缺少评论目标'), ctx.user, {
+      parent: query(ctx, 'parent'), focus: query(ctx, 'focus'), sort: query(ctx, 'sort') === 'new' ? 'new' : 'hot',
+      limit, offset: (Math.floor(pagination.page) - 1) * limit,
+    })
+  }, { summary: '分页读取主评、直属回复和通知定位路径', tags: ['comments'] })
+
   /* ── 评论（段评 / 章评 / 动态评论 / 书评回复） ── */
   router.get('/api/v1/comments', (ctx) => {
     const targetType = required(query(ctx, 'targetType'), '缺少 targetType')
@@ -47,7 +66,13 @@ export function registerSocialRoutes(router: Router): void {
       flat: queryBool(ctx, 'flat'),
     })
     paginated(ctx.res, result.items, p, result.total)
-  }, { summary: '评论列表（默认返回两级树）', tags: ['comments'] })
+  }, { summary: '评论列表（按主评分页，支持多级回复）', tags: ['comments'] })
+
+  router.get('/api/v1/me/stickers', ctx => stickers(user(ctx).id), { summary: '我的表情', auth: true, tags: ['comments'] })
+  router.put('/api/v1/me/stickers', ctx => {
+    const input = body(ctx)
+    return saveSticker(user(ctx).id, required(input.url, '缺少表情地址'), input.saved, input.commentId)
+  }, { summary: '收藏或移除表情', auth: true, tags: ['comments'] })
 
   router.get('/api/v1/comments/paragraph-stats/:chapterId', (ctx) => paraStats(param(ctx, 'chapterId')), {
     summary: '章节各段落评论统计',
@@ -68,15 +93,22 @@ export function registerSocialRoutes(router: Router): void {
   router.post('/api/v1/comments', (ctx) => {
     const input = body(ctx)
     return createComment(user(ctx), {
+      topic: input.topic,
       targetType: required(input.targetType, '缺少 targetType'),
       targetId: required(input.targetId, '缺少 targetId'),
-      content: required(input.content, '评论不能为空'),
+      content: typeof input.content === 'string' ? input.content : '',
+      media: input.media,
+      requestId: input.requestId,
+      chapterVersion: input.chapterVersion,
       replyToId: input.replyToId ? String(input.replyToId) : undefined,
-      replyToUserId: input.replyToUserId ? String(input.replyToUserId) : undefined,
       chapterId: input.chapterId ? String(input.chapterId) : undefined,
       paraIndex: input.paraIndex === undefined ? undefined : Number(input.paraIndex),
     })
   }, { summary: '发表评论 / 段评 / 回复', auth: true, tags: ['comments'] })
+
+  router.patch('/api/v1/comments/:id', ctx => editComment(user(ctx), param(ctx, 'id'), body(ctx)), {
+    summary: '编辑自己的评论或回复', auth: true, tags: ['comments'],
+  })
 
   router.delete('/api/v1/comments/:id', (ctx) => deleteComment(user(ctx), param(ctx, 'id')), {
     summary: '删除自己的评论',
@@ -88,6 +120,14 @@ export function registerSocialRoutes(router: Router): void {
     summary: '点赞 / 取消点赞评论',
     auth: true,
     tags: ['comments'],
+  })
+
+  router.put('/api/v1/comments/:id/like', ctx => toggleCommentLike(user(ctx), param(ctx, 'id'), body(ctx).liked ?? 'invalid'), {
+    summary: '设置评论点赞状态', auth: true, tags: ['comments'],
+  })
+
+  router.put('/api/v1/comments/:id/pin', (ctx) => setParagraphCommentPin(user(ctx), param(ctx, 'id'), body(ctx).pinned === true), {
+    summary: '作品作者置顶或取消段评', auth: true, tags: ['comments'],
   })
 
   /* ── 动态 ── */
@@ -222,6 +262,7 @@ export function registerSocialRoutes(router: Router): void {
       title: required(input.title, '请输入书单标题'),
       description: input.description ? String(input.description) : undefined,
       bookIds: stringArray(input.bookIds),
+      recommendations: input.recommendations,
       tags: stringArray(input.tags),
     })
   }, { summary: '创建书单', auth: true, tags: ['booklists'] })

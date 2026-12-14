@@ -1,4 +1,4 @@
-import { createHmac, randomInt } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
 import { emailError } from '../../../src/lib/account-rules.ts'
 import { config } from '../config.ts'
 import { get, run, transaction } from '../db/client.ts'
@@ -10,6 +10,33 @@ import { nowIso, uid } from '../lib/utils.ts'
 type Purpose = 'register' | 'bind' | 'reset'
 const labels = { register: '注册读者账号', bind: '绑定邮箱', reset: '重置密码' }
 export const mailEnabled = !!config.mailKey && !!config.mailFrom
+export const emailRequired = process.env.NODE_ENV === 'production' || mailEnabled
+
+export function hasVerifiedEmail(userId: string) {
+  return !!get(`SELECT 1 FROM verified_emails v JOIN users u ON u.id = v.user_id AND u.email = v.email
+    WHERE u.id = ? AND u.status = 'active'`, userId)
+}
+
+function invitationDigest(code: string) {
+  return createHash('sha256').update(code).digest('hex')
+}
+
+export function issueInvitation(userId: string) {
+  if (!hasVerifiedEmail(userId)) throw new HttpError(403, '请先验证邮箱', 'EMAIL_VERIFICATION_REQUIRED')
+  const code = randomBytes(16).toString('base64url')
+  const expiresAt = Date.now() + 7 * 86400_000
+  run('DELETE FROM reader_invitations WHERE expires_at <= ?', Date.now())
+  run('INSERT INTO reader_invitations(digest, inviter_id, expires_at) VALUES(?,?,?)', invitationDigest(code), userId, expiresAt)
+  return { code, expiresAt }
+}
+
+export function consumeInvitation(input: unknown) {
+  if (input == null || input === '') return
+  if (typeof input !== 'string' || !run(`DELETE FROM reader_invitations WHERE digest = ? AND expires_at > ?
+    AND EXISTS (SELECT 1 FROM users WHERE id = inviter_id AND status = 'active')`, invitationDigest(input.trim()), Date.now()).changes) {
+    throw new HttpError(400, '邀请码无效、已使用或已过期', 'INVALID_INVITATION')
+  }
+}
 
 export function checkedEmail(input: unknown) {
   const email = typeof input === 'string' ? input.trim().toLowerCase() : ''
@@ -39,7 +66,7 @@ export async function requestEmailCode(input: Record<string, unknown>, userId?: 
   const owner = purpose === 'reset' ? verifiedOwner(email) : purpose === 'bind' ? userId! : ''
   if (purpose !== 'reset' && identifierTaken(email, owner)) throw new HttpError(409, '此邮箱不可用，请更换邮箱或登录', 'EMAIL_TAKEN')
   const id = uid('challenge')
-  const code = randomInt(1_000_000).toString().padStart(6, '0')
+  const code = purpose === 'reset' ? randomBytes(32).toString('base64url') : randomInt(1_000_000).toString().padStart(6, '0')
   const now = Date.now()
   transaction(() => {
     run('DELETE FROM email_challenges WHERE expires_at <= ?', now)
@@ -47,7 +74,7 @@ export async function requestEmailCode(input: Record<string, unknown>, userId?: 
       throw new HttpError(429, '验证码已请求，请稍后再试', 'EMAIL_COOLDOWN')
     }
     run(`INSERT OR REPLACE INTO email_challenges(id, email, purpose, digest, created_at, expires_at)
-         VALUES(?, ?, ?, ?, ?, ?)`, id, email, purpose, codeDigest(id, owner ?? 'missing', code), now, now + 600_000)
+         VALUES(?, ?, ?, ?, ?, ?)`, id, email, purpose, codeDigest(id, owner ?? 'missing', code), now, now + (purpose === 'reset' ? 1800_000 : 600_000))
   })
   if (owner !== undefined) {
     try {
@@ -56,7 +83,9 @@ export async function requestEmailCode(input: Record<string, unknown>, userId?: 
         headers: { authorization: `Bearer ${config.mailKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({
           from: config.mailFrom, to: [email], subject: `海风团 · ${labels[purpose]}`,
-          text: `你正在${labels[purpose]}。验证码：${code}，10 分钟内有效。请勿向他人透露。若非本人操作，请忽略本邮件。`,
+          text: purpose === 'reset'
+            ? `请在 30 分钟内打开链接重置密码。请勿转发此邮件。若非本人操作，请忽略本邮件。\n${config.siteUrl}/forgot-password#${new URLSearchParams({ email, code })}`
+            : `你正在${labels[purpose]}。验证码：${code}，10 分钟内有效。请勿向他人透露。若非本人操作，请忽略本邮件。`,
         }),
       })
       if (!response.ok || !(await response.json() as { id?: string }).id) throw new Error('delivery failed')
@@ -76,7 +105,8 @@ export function consumeEmailCode<Result>(email: string, purpose: Purpose, code: 
       email, purpose, Date.now(),
     )
     if (!challenge) return null
-    if (owner === undefined || typeof code !== 'string' || !/^\d{6}$/.test(code) || codeDigest(challenge.id, owner, code) !== challenge.digest) {
+    const pattern = purpose === 'reset' ? /^[\w-]{43}$/ : /^\d{6}$/
+    if (owner === undefined || typeof code !== 'string' || !pattern.test(code) || codeDigest(challenge.id, owner, code) !== challenge.digest) {
       run('UPDATE email_challenges SET attempts = attempts + 1 WHERE id = ?', challenge.id)
       return null
     }

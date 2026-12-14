@@ -1,6 +1,6 @@
 import { config } from '../config.ts'
 import { count, get } from '../db/client.ts'
-import { HttpError, sendJson, sendText, type Router } from '../lib/http.ts'
+import { HttpError, sendJson, sendText, type Context, type Router } from '../lib/http.ts'
 import { body, page, param, query, required, user } from '../lib/params.ts'
 import { operationalMetrics, prometheusMetrics } from '../lib/operational-metrics.ts'
 import { connectedUsers } from '../lib/sse.ts'
@@ -10,15 +10,9 @@ import { promoStats, cancelMyPromoRequest, getMyPromoRequest, listAnnouncements,
 import { CATEGORIES } from '../services/creator.service.ts'
 import { overviewStats, topicList } from '../services/catalog.service.ts'
 import { cachedResponse } from '../lib/cached-response.ts'
+import { createTicket, tickets, ticketThread, replyTicket } from '../services/support.service.ts'
 
-const SITE = {
-  name: '有男不玩ML',
-  short: 'ML据点',
-  tagline: '原创作品据点',
-  desc: '以「有男不玩」为核心理念的民间团体据点。原创 ML 作品展览、同好交流、用爱发电——没有广告，没有付费章节。',
-  since: 2023,
-  helper: '据点小助手',
-}
+import { siteIdentity as SITE } from '../../../shared/contracts/site.ts'
 
 const UPLOAD_MIME: Record<string, string> = {
   'image/png': '.png',
@@ -43,6 +37,14 @@ function matchesImageType(buffer: Buffer, mime: string): boolean {
 }
 
 export function registerMiscRoutes(router: Router): void {
+  const support = { auth: true, tags: ['support'] }
+  router.post('/api/v1/support', ctx => createTicket(user(ctx), body(ctx)), { ...support, summary: '提交反馈' })
+  router.get('/api/v1/support', ctx => {
+    const { offset, pageSize } = page(ctx, 20)
+    return tickets(user(ctx), offset, pageSize, query(ctx, 'ticket'), query(ctx, 'scope') === 'mine')
+  }, { ...support, summary: '可查看的反馈' })
+  router.get('/api/v1/support/:id', ctx => ticketThread(user(ctx), param(ctx,'id')), { ...support, summary: '反馈记录' })
+  router.post('/api/v1/support/:id', ctx => replyTicket(user(ctx), param(ctx,'id'), body(ctx)), { ...support, summary: '回复反馈' })
   /* ── 站点信息 ── */
   router.get('/api/v1/site', (ctx) => cachedResponse(ctx, 'site:all', () => ({
     site: SITE,
@@ -100,9 +102,11 @@ export function registerMiscRoutes(router: Router): void {
   })
 
   /* ── 上传 ── */
-  router.post('/api/v1/uploads', async (ctx) => {
+  async function upload(ctx: Context, comic = false) {
     const me = user(ctx)
     const input = body(ctx)
+    const purpose = comic ? 'comic' : String(input.purpose ?? 'image')
+    if (purpose === 'comic' && me.role !== 'author' && me.role !== 'admin') throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
     const fileInput = input.file instanceof File ? input.file : null
     const mime = String(fileInput?.type ?? input.mimeType ?? '').toLowerCase()
     if (!Object.hasOwn(UPLOAD_MIME, mime)) throw new HttpError(400, '只支持 PNG / JPEG / WebP / GIF 图片', 'INVALID_MIME')
@@ -119,10 +123,11 @@ export function registerMiscRoutes(router: Router): void {
     if (!buffer.length) throw new HttpError(400, '文件为空', 'EMPTY_FILE')
     if (buffer.length > 4 * 1024 * 1024) throw new HttpError(413, '图片不能超过 4MB', 'FILE_TOO_LARGE')
     if (!matchesImageType(buffer, mime)) throw new HttpError(400, '文件内容与图片类型不符', 'INVALID_IMAGE')
-    const purpose = String(input.purpose ?? 'image')
-    if (!['image', 'avatar', 'cover'].includes(purpose)) throw new HttpError(400, '图片用途不正确', 'INVALID_PURPOSE')
+    if (!['image', 'avatar', 'cover', 'banner', 'comic'].includes(purpose)) throw new HttpError(400, '图片用途不正确', 'INVALID_PURPOSE')
     return processImage(buffer, me.id, purpose)
-  }, { summary: '上传图片（multipart file / 兼容 base64 JSON）', auth: true, tags: ['uploads'] })
+  }
+  router.post('/api/v1/uploads', ctx => upload(ctx), { summary: '上传图片（multipart file / 兼容 base64 JSON）', auth: true, tags: ['uploads'] })
+  router.post('/api/v1/creator/comic-pages', ctx => upload(ctx, true), { summary: '上传单张漫画画页', auth: true, tags: ['creator'] })
 
   router.get('/api/v1/uploads/limits', () => ({
     maxBytes: 4 * 1024 * 1024,

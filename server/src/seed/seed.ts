@@ -64,7 +64,7 @@ const SOCIAL_COMMENTS = [
 ]
 
 const EXTRA_NOTIFICATIONS = [
-  { id: 'n1', type: 'system', title: '春季征文「山海之间」开始征稿', content: '不限题材，不设奖金。入选作品将获得首页推荐位与编辑专访。', actorId: 'u_e1', link: '/promote', createdAt: hoursAgo(1), read: false },
+  { id: 'n1', type: 'system', title: '春季征文「山海之间」开始征稿', content: '不限题材，不设奖金。入选作品将获得首页推荐位与编辑专访。', actorId: 'u_e1', link: '/creator', createdAt: hoursAgo(1), read: false },
   { id: 'n2', type: 'level', title: '你距离 LV3 只差 8 点经验', content: '完成今日任务即可升级，解锁「彩色评论与表情 / 划线笔记 / 每日推荐票 +1」。', link: '/level', createdAt: hoursAgo(2), read: false },
   { id: 'n3', type: 'comment', title: '青崖散人 回复了你的段评', content: '「被你发现了」——来自《青崖白鹿》第一章。', actorId: 'u_a1', link: '/book/b1', bookId: 'b1', createdAt: hoursAgo(3), read: false },
   { id: 'n4', type: 'like', title: '凌晨四点的猫 赞了你的段评', content: '「先顾着别人，再顾着自己」——这句我记了十年。', actorId: 'u_r1', link: '/book/b1', bookId: 'b1', createdAt: hoursAgo(4), read: false },
@@ -75,7 +75,7 @@ const EXTRA_NOTIFICATIONS = [
   { id: 'n9', type: 'update', title: '《深空回信》更新了最新章节', content: '最新章节已发布，快去阅读吧', actorId: 'u_a2', link: '/book/b2', bookId: 'b2', createdAt: hoursAgo(31), read: true },
   { id: 'n10', type: 'comment', title: '不更就寄刀片 评论了你的动态', content: '「文明催更，从我做起。」', actorId: 'u_r7', link: '/community', createdAt: hoursAgo(40), read: true },
   { id: 'n11', type: 'follow', title: '选书人·闻笛 关注了你', content: '点击查看 Ta 的主页', actorId: 'u_e3', link: '/u/u_e3', createdAt: hoursAgo(52), read: true },
-  { id: 'n12', type: 'system', title: '欢迎来到据点', content: '这是一个非盈利的民间小说站。没有广告，没有付费章节。', actorId: 'u_e1', link: '/promote', createdAt: hoursAgo(120), read: true },
+  { id: 'n12', type: 'system', title: '欢迎来到据点', content: '这是一个非盈利的民间小说站。没有广告，没有付费章节。', actorId: 'u_e1', link: '/standards', createdAt: hoursAgo(120), read: true },
 ]
 
 const TABLES = [
@@ -715,7 +715,6 @@ function seedPersonalState(): void {
       paraSpacing: 0.9,
       pageWidth: 720,
       theme: 'white',
-      showInlineHot: true,
       showParaCount: true,
       danmaku: true,
       danmakuOpacity: 0.5,

@@ -5,7 +5,7 @@ import { all, get, run, transaction } from '../db/client.ts'
 import { createSession, hashNewPassword, matchesPassword, findUserById, isDisabledDemo, publicUser } from '../lib/auth.ts'
 import { checkedName, checkedPassword, checkHandle, findUserByLogin, identifierTaken } from '../lib/account.ts'
 import { audit } from '../lib/audit.ts'
-import { checkedEmail, consumeEmailCode, verifyEmail } from './email.service.ts'
+import { checkedEmail, consumeEmailCode, consumeInvitation, emailRequired, mailEnabled, verifyEmail } from './email.service.ts'
 import { HttpError } from '../lib/http.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser, DbUserRow } from '../types.ts'
@@ -18,7 +18,7 @@ function randomHandle(name: string): string {
     .replace(/[^a-z0-9_]/g, '')
     .slice(0, 12)
   const suffix = randomBytes(3).toString('hex')
-  return `${base || 'reader'}_${suffix}`
+  return `${/^[a-z]/.test(base) ? base : 'reader'}_${suffix}`
 }
 
 type Meta = { ip?: string; userAgent?: string }
@@ -26,6 +26,7 @@ type Meta = { ip?: string; userAgent?: string }
 function signIn(row: DbUserRow, meta: Meta) {
   const session = createSession(row.id, meta)
   return {
+    sessionId: session.id,
     token: session.token,
     expiresAt: session.expiresAt,
     user: userDto(row, publicUser(row)),
@@ -35,12 +36,14 @@ function signIn(row: DbUserRow, meta: Meta) {
 export async function register(input: Record<string, unknown>, meta: Meta) {
   const name = checkedName(input.name)
   const password = checkedPassword(input.password)
-  const email = input.email === undefined || input.email === '' ? null : checkedEmail(input.email)
-  const custom = input.handle === undefined ? null : checkHandle(input.handle)
+  if (emailRequired && !mailEnabled) throw new HttpError(503, '邮件服务暂不可用，暂时无法注册', 'MAIL_DISABLED')
+  const email = !emailRequired && (input.email === undefined || input.email === '') ? null : checkedEmail(input.email)
+  const custom = input.handle === undefined && process.env.NODE_ENV !== 'production' ? null : checkHandle(input.handle)
   if (custom && !custom.available) throw new HttpError(409, '账号已被使用，请换一个账号', 'HANDLE_TAKEN')
   const { hash, salt } = await hashNewPassword(password)
   const createReader = () => {
     checkedName(name)
+    consumeInvitation(input.invitation)
     let handle = custom?.handle ?? randomHandle(name)
     while (identifierTaken(handle)) {
       if (custom) throw new HttpError(409, '账号已被使用，请换一个账号', 'HANDLE_TAKEN')

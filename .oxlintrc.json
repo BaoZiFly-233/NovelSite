@@ -19,9 +19,18 @@
         "patterns": [
           {
             "group": [
-              "@/components/coss/*"
+              "@/components/coss/*",
+              "**/coss/*",
+              "@base-ui/react",
+              "@base-ui/react/*",
+              "@radix-ui/*",
+              "radix-ui",
+              "vaul",
+              "cmdk",
+              "m3-expressive-react",
+              "m3-expressive-react/*"
             ],
-            "message": "业务代码只能从 @/components/ui/* 引入组件；COSS 源码只允许在 src/components/ui/ 与 src/components/coss/ 内部引用。"
+            "message": "请从 @/components/ui/* 引入基础组件，底层交互库由组件层适配。"
           }
         ]
       }

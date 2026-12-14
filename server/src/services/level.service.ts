@@ -12,13 +12,13 @@ export interface LevelMeta {
 }
 
 export const LEVELS: LevelMeta[] = [
-  { level: 0, need: 0, title: '初识据点', color: '#C0C0C0', color2: '#D6D6D6', perks: ['浏览与阅读全站作品', '点赞、收藏、投推荐票'] },
-  { level: 1, need: 50, title: '提笔读者', color: '#C0C0C0', color2: '#D6D6D6', perks: ['发布段评与章评', '每日推荐票 +1'] },
-  { level: 2, need: 200, title: '墨香学徒', color: '#8BD29B', color2: '#A9E0B6', perks: ['创建与收藏书单'] },
-  { level: 3, need: 1500, title: '据点书生', color: '#7BCDEF', color2: '#A3DCF4', perks: ['彩色评论与表情', '划线笔记', '每日推荐票 +1'] },
-  { level: 4, need: 4500, title: '青崖居士', color: '#FEBB8B', color2: '#FFD0AE', perks: ['段评热评标记', '自定义阅读主题'] },
-  { level: 5, need: 10800, title: '云上先生', color: '#EE672A', color2: '#F58A58', perks: ['专属徽章与头衔', '评论附带书名链接', '活动优先报名'] },
-  { level: 6, need: 28800, title: '据点传说', color: '#FF0000', color2: '#FF5A4D', perks: ['彩色昵称', '评论置顶', '入选据点名人堂'] },
+  { level: 0, need: 0, title: '初识据点', color: '#C0C0C0', color2: '#D6D6D6', perks: [] },
+  { level: 1, need: 50, title: '提笔读者', color: '#C0C0C0', color2: '#D6D6D6', perks: [] },
+  { level: 2, need: 200, title: '墨香学徒', color: '#8BD29B', color2: '#A9E0B6', perks: [] },
+  { level: 3, need: 1500, title: '据点书生', color: '#7BCDEF', color2: '#A3DCF4', perks: [] },
+  { level: 4, need: 4500, title: '青崖居士', color: '#FEBB8B', color2: '#FFD0AE', perks: [] },
+  { level: 5, need: 10800, title: '云上先生', color: '#EE672A', color2: '#F58A58', perks: [] },
+  { level: 6, need: 28800, title: '据点传说', color: '#FF0000', color2: '#FF5A4D', perks: [] },
 ]
 
 export function levelOf(exp: number): LevelMeta {
@@ -63,11 +63,10 @@ export interface LevelTask {
 }
 
 export const DAILY_TASKS: LevelTask[] = [
-  { id: 'checkin', title: '每日签到', desc: '每天来看看，连续签到奖励更多', reward: 5, max: 1, type: 'daily', key: 'checkin', href: '/level', cta: '去签到' },
   { id: 'read', title: '阅读章节', desc: '阅读任意作品 1 章', reward: 1, max: 5, type: 'daily', key: 'read', href: '/browse', cta: '去阅读' },
-  { id: 'comment', title: '发表段评 / 章评', desc: '在阅读页点击段落，留下你的想法', reward: 2, max: 3, type: 'daily', key: 'comment', href: '/book/b1', cta: '去评论' },
+  { id: 'comment', title: '发表段评 / 章评', desc: '在阅读页点击段落，留下你的想法', reward: 2, max: 3, type: 'daily', key: 'comment', href: '/browse', cta: '去评论' },
   { id: 'like', title: '点赞', desc: '为喜欢的书评或段评点赞', reward: 1, max: 3, type: 'daily', key: 'like', href: '/browse', cta: '去点赞' },
-  { id: 'note', title: '写划线笔记', desc: '在阅读页选中文字，写下批注', reward: 2, max: 2, type: 'daily', key: 'note', href: '/book/b1', cta: '去写笔记' },
+  { id: 'note', title: '写划线笔记', desc: '在阅读页选中文字，写下批注', reward: 2, max: 2, type: 'daily', key: 'note', href: '/browse?format=novel', cta: '去写笔记' },
   { id: 'vote', title: '投推荐票', desc: '为喜欢的作品投出推荐票', reward: 2, max: 1, type: 'daily', key: 'vote', href: '/ranking', cta: '去投票' },
   { id: 'share', title: '分享作品', desc: '生成推广海报或复制链接', reward: 2, max: 1, type: 'daily', key: 'share', href: '/browse', cta: '去分享' },
 ]
@@ -77,7 +76,6 @@ export const GROWTH_TASKS: LevelTask[] = [
   { id: 'follow', title: '关注第一位书友', desc: '在作品页或作者主页点一次关注', reward: 5, max: 1, type: 'growth', key: 'follow', href: '/browse', cta: '去关注' },
   { id: 'shelf', title: '收藏第一本书', desc: '把喜欢的作品加入书架', reward: 5, max: 1, type: 'growth', key: 'shelf', href: '/browse', cta: '去收藏' },
   { id: 'list', title: '创建第一个书单', desc: '把几本书组织成一份书单', reward: 15, max: 1, type: 'growth', key: 'list', href: '/community?tab=lists', cta: '去创建' },
-  { id: 'streak7', title: '连续签到 7 天', desc: '每天来签个到', reward: 30, max: 1, type: 'growth', key: 'streak7', href: '/level', cta: '去签到' },
   { id: 'author', title: '成为作者', desc: '在创作中心创建第一部作品', reward: 100, max: 1, type: 'growth', key: 'author', href: '/creator', cta: '去创作' },
   { id: 'publish', title: '发布第一章', desc: '发布任意一个章节', reward: 50, max: 1, type: 'growth', key: 'publish', href: '/creator', cta: '去发布' },
 ]
@@ -141,8 +139,8 @@ export function awardExp(
         userId,
         type: 'level',
         title: `你升到了 LV${after} · ${meta.title}`,
-        content: `解锁权益：${meta.perks.join(' / ')}`,
-        link: '/level',
+        content: '你的个人主页已更新等级徽章。',
+        link: `/u/${userId}`,
       })
     }
     return { amount: give, exp, level: after, levelUp: after > before }
@@ -191,7 +189,6 @@ export function checkIn(userId: string): { ok: boolean; reward: number; streak: 
     nowIso(),
   )
   const result = awardExp(userId, `每日签到（连续 ${streak} 天）`, reward)
-  if (streak >= 7) completeGrowth(userId, 'streak7')
   return { ok: true, reward, streak, exp: result.exp }
 }
 
@@ -255,9 +252,7 @@ export function levelSummary(userId: string) {
 }
 
 export function voteQuota(userId: string): { quota: number; used: number; remain: number } {
-  const user = get<{ exp: number }>('SELECT exp FROM users WHERE id = ?', userId)
-  const level = levelOf(Number(user?.exp ?? 0)).level
-  const quota = 2 + (level >= 1 ? 1 : 0) + (level >= 3 ? 1 : 0)
+  const quota = 4
   const used = Number(
     get<{ n: number }>('SELECT COALESCE(SUM(amount), 0) AS n FROM votes WHERE user_id = ? AND day = ?', userId, dayKey())?.n ?? 0,
   )

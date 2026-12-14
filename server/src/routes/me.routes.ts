@@ -148,6 +148,8 @@ export function registerMeRoutes(router: Router): void {
       chapterIndex: input.chapterIndex === undefined ? undefined : Number(input.chapterIndex),
       chapterTitle: input.chapterTitle ? String(input.chapterTitle) : undefined,
       paraIndex: Number(input.paraIndex ?? 0),
+      startOffset: input.startOffset == null ? undefined : Number(input.startOffset),
+      endOffset: input.endOffset == null ? undefined : Number(input.endOffset),
       text: String(input.text ?? ''),
       thought: String(input.thought ?? ''),
     })

@@ -1,4 +1,23 @@
-/** 进程内运行指标：请求量、状态码、耗时、错误、业务计数。 */
+import { monitorEventLoopDelay } from 'node:perf_hooks'
+
+const delay = monitorEventLoopDelay({ resolution: 20 })
+delay.enable()
+const bounds = [1, 5, 10, 25, 50, 100, 200, 500, 1000, 2500, 5000, Infinity]
+const routes = new Map<string, { counts: number[]; sum: number }>()
+
+export function routeMetrics() {
+  const name = 'novelsite_http_request_duration_ms'
+  const lines = [`# TYPE ${name} histogram`]
+  for (const [labels, histogram] of routes) {
+    let count = 0
+    bounds.forEach((bound, index) => {
+      count += histogram.counts[index]!
+      lines.push(`${name}_bucket{${labels},le="${bound === Infinity ? '+Inf' : bound}"} ${count}`)
+    })
+    lines.push(`${name}_sum{${labels}} ${histogram.sum}`, `${name}_count{${labels}} ${count}`)
+  }
+  return lines.join('\n') + '\n'
+}
 const counters = new Map<string, number>()
 const statuses = new Map<number, number>()
 const latencies: number[] = []
@@ -16,7 +35,14 @@ export function recordRequest(method: string, path: string, status: number, ms: 
   if (latencies.length > 2000) latencies.splice(0, latencies.length - 2000)
   if (status >= 500) incr('errors.5xx')
   else if (status >= 400) incr('errors.4xx')
-  if (path.startsWith('/api/v1/')) incr(`route:${path.split('/').slice(0, 5).join('/')}`)
+  if (path.startsWith('/api/v1/')) {
+    const key = `method="${method}",route="${path}"`
+    const histogram = routes.get(key) ?? { counts: bounds.map(() => 0), sum: 0 }
+    const index = bounds.findIndex(bound => ms <= bound)
+    histogram.counts[index] = (histogram.counts[index] ?? 0) + 1
+    histogram.sum += ms
+    routes.set(key, histogram)
+  }
 }
 
 function percentile(p: number): number {
@@ -31,6 +57,7 @@ export function metricsSnapshot() {
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     pid: process.pid,
     memory: process.memoryUsage(),
+    eventLoopDelayMs: { p95: delay.percentile(95) / 1e6, p99: delay.percentile(99) / 1e6 },
     requests: {
       total: counters.get('requests') ?? 0,
       errors4xx: counters.get('errors.4xx') ?? 0,
@@ -42,6 +69,7 @@ export function metricsSnapshot() {
       latencyMs: {
         p50: percentile(50),
         p90: percentile(90),
+        p95: percentile(95),
         p99: percentile(99),
         avg: latencies.length ? Math.round((total / latencies.length) * 10) / 10 : 0,
       },
@@ -52,6 +80,8 @@ export function metricsSnapshot() {
 
 export function resetMetrics(): void {
   counters.clear()
+  routes.clear()
+  delay.reset()
   statuses.clear()
   latencies.length = 0
   startedAt = Date.now()

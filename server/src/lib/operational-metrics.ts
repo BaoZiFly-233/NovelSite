@@ -2,7 +2,7 @@ import { statSync } from 'node:fs'
 import { config } from '../config.ts'
 import { cache } from './cache.ts'
 import { pendingChapterViews } from './chapter-views.ts'
-import { metricsSnapshot } from './metrics.ts'
+import { metricsSnapshot, routeMetrics } from './metrics.ts'
 import { connectedUsers } from './sse.ts'
 
 export function operationalMetrics() {
@@ -15,6 +15,8 @@ export function prometheusMetrics(): string {
   const snapshot = operationalMetrics()
   const values: Array<[string, 'counter' | 'gauge', number]> = [
     ['requests_total', 'counter', snapshot.requests.total],
+    ['event_loop_delay_ms_p95', 'gauge', snapshot.eventLoopDelayMs.p95],
+    ['event_loop_delay_ms_p99', 'gauge', snapshot.eventLoopDelayMs.p99],
     ['errors_5xx_total', 'counter', snapshot.requests.errors5xx],
     ['sqlite_busy_total', 'counter', snapshot.business.sqliteBusy ?? 0],
     ['slow_sql_total', 'counter', snapshot.business.slowSql ?? 0],
@@ -26,5 +28,5 @@ export function prometheusMetrics(): string {
     ['sse_connections', 'gauge', snapshot.sseConnections],
     ['process_resident_memory_bytes', 'gauge', snapshot.memory.rss],
   ]
-  return values.map(([name, type, value]) => `# TYPE novelsite_${name} ${type}\nnovelsite_${name} ${value}\n`).join('')
+  return values.map(([name, type, value]) => `# TYPE novelsite_${name} ${type}\nnovelsite_${name} ${value}\n`).join('') + routeMetrics()
 }

@@ -9,6 +9,7 @@ import type { AuthUser } from '../types.ts'
 import { authenticate, extractBearer } from './auth.ts'
 import { pageMeta, type PageInput } from './utils.ts'
 import { RateLimiter } from './rate-limit.ts'
+import { browserSession, cookieToken, trustedWriteSource } from './session.ts'
 
 export class HttpError extends Error {
   status: number
@@ -200,7 +201,7 @@ export function readBody(req: IncomingMessage, limit: number): Promise<unknown> 
   })
 }
 
-async function readMultipart(req: IncomingMessage, limit: number): Promise<Record<string, FormDataEntryValue>> {
+async function readMultipart(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
   let size = 0
   const body = (Readable.toWeb(req) as ReadableStream<Uint8Array>).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -211,7 +212,10 @@ async function readMultipart(req: IncomingMessage, limit: number): Promise<Recor
   }))
   try {
     const request = new Request('http://localhost/uploads', { method: 'POST', headers: { 'content-type': String(req.headers['content-type']) }, body, duplex: 'half' } as RequestInit)
-    return Object.fromEntries(await request.formData())
+    const form = await request.formData()
+    const fields = Object.fromEntries(form)
+    const images = form.getAll('image')
+    return images.length > 1 ? { ...fields, image: images } : fields
   } catch (error) {
     if (error instanceof HttpError) throw error
     throw new HttpError(400, '上传表单格式不正确', 'INVALID_DATA')
@@ -252,13 +256,12 @@ export function serveStatic(res: ServerResponse, root: string, relative: string)
 
 /* ───────────────────────── 请求处理 ───────────────────────── */
 
-const rateBuckets = new RateLimiter(config.rateLimitWindowMs, 50_000)
-
-function rateLimited(key: string, max = config.rateLimitMax): boolean {
-  return rateBuckets.limited(key, max)
-}
-
-const rateCleanup = setInterval(() => rateBuckets.cleanup(), 60_000)
+const reads = new RateLimiter(config.rateLimitWindowMs, 50_000)
+const writes = new RateLimiter(config.rateLimitWindowMs, 25_000)
+const actions = new RateLimiter(config.rateLimitWindowMs, 25_000)
+const rateCleanup = setInterval(() => {
+  for (const limiter of [reads, writes, actions]) limiter.cleanup()
+}, 60_000)
 rateCleanup.unref()
 
 export function stopHttpMaintenance(): void {
@@ -272,8 +275,8 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
     'access-control-allow-origin': allowed ? origin ?? '*' : config.corsOrigins[0] ?? '*',
     'access-control-allow-credentials': 'true',
     'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-    'access-control-allow-headers': 'content-type,authorization,x-request-id',
-    'access-control-expose-headers': 'x-request-id,x-ratelimit-remaining',
+    'access-control-allow-headers': 'content-type,authorization,x-request-id,x-session-mode,x-session-id',
+    'access-control-expose-headers': 'x-request-id,x-ratelimit-remaining,retry-after',
     vary: 'Origin',
   }
 }
@@ -288,12 +291,19 @@ export interface ServerOptions {
   router: Router
   /** 静态文件处理，返回 true 表示已处理 */
   onStatic?: (ctx: Context) => boolean
-  onRequest?: (ctx: Context, status: number, ms: number) => void
+  onRequest?: (ctx: Context, status: number, ms: number, route: string) => void
 }
 
 export function createRequestHandler(options: ServerOptions) {
   return async (req: IncomingMessage, res: ServerResponse) => {
-    const started = Date.now()
+    const started = performance.now()
+    let route = 'unmatched'
+    const rateLimited = (key: string, max: number, limiter = actions) => {
+      const result = limiter.consume(key, max)
+      res.setHeader('x-ratelimit-remaining', result.remaining)
+      if (result.limited) res.setHeader('retry-after', result.retrySeconds)
+      return result.limited
+    }
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
     const cors = corsHeaders(origin)
     const requestId = String(req.headers['x-request-id'] ?? '') || `req_${Date.now().toString(36)}`
@@ -314,7 +324,7 @@ export function createRequestHandler(options: ServerOptions) {
         return
       }
 
-      if (rateLimited(`${ip}:${method === 'GET' ? 'read' : 'write'}`)) {
+      if (rateLimited(ip, config.rateLimitMax, method === 'GET' || method === 'HEAD' ? reads : writes)) {
         throw new HttpError(429, '请求过于频繁，请稍后再试', 'RATE_LIMITED')
       }
 
@@ -323,9 +333,17 @@ export function createRequestHandler(options: ServerOptions) {
 
       // /api/docs 与 /api/openapi.json 由 index.ts 注册为普通路由
       const matched = options.router.match(method, pathname)
+      const cookie = cookieToken(req)
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && (cookie || browserSession(req) || origin || req.headers['sec-fetch-site']) && !trustedWriteSource(req)) {
+        throw new HttpError(403, '请求来源不受信任', 'UNTRUSTED_ORIGIN')
+      }
       const authPath = matched?.route.pattern ?? ''
+      route = authPath || 'unmatched'
+      if (matched?.route.meta.auth) res.setHeader('cache-control', 'private, no-store')
       if (method !== 'GET' && method !== 'HEAD') {
         const sensitive = authPath === '/api/v1/uploads' ? ['upload', 12] as const
+          : authPath === '/api/v1/support' ? ['support', 12] as const
+          : authPath === '/api/v1/me/tieba' && method === 'POST' ? ['tieba-proof', 12] as const
           : authPath === '/api/v1/notifications/stream-ticket' ? ['stream-ticket', 30] as const
             : /\/(comments|reviews|posts|danmaku)(\/|$)/.test(authPath) ? ['social', 40] as const : null
         if (sensitive && rateLimited(`${ip}:${sensitive[0]}`, sensitive[1])) throw new HttpError(429, '操作频繁，请稍后再试', 'RATE_LIMITED')
@@ -337,7 +355,7 @@ export function createRequestHandler(options: ServerOptions) {
       }
       if (isAuth) {
         res.setHeader('cache-control', 'no-store')
-        const limits: Record<string, number> = { register: 10, login: 20, 'change-password': 8, 'email-code': 6, 'reset-password': 10, 'bind-email': 8 }
+        const limits: Record<string, number> = { register: 10, login: 20, invitations: 10, 'change-password': 8, 'email-code': 6, 'reset-password': 10, 'bind-email': 8 }
         const limit = limits[authPath.slice('/api/v1/auth/'.length)]
         if (method === 'POST' && limit && rateLimited(`${ip}:${authPath}`, limit)) {
           throw new HttpError(429, '操作频繁，请稍后再试', 'RATE_LIMITED')
@@ -347,7 +365,14 @@ export function createRequestHandler(options: ServerOptions) {
         method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readBody(req, isAuth ? Math.min(16_384, config.bodyLimit) : config.bodyLimit) : {}
 
       const bearer = extractBearer(typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined)
-      const auth = authenticate(bearer)
+      const auth = authenticate(bearer ?? cookie)
+      if (auth && !res.hasHeader('cache-control')) res.setHeader('cache-control', 'private, no-store')
+      if (authPath === '/api/v1/creator/comic-pages' && auth && rateLimited(`comic-pages:${auth.user.id}`, 120)) {
+        throw new HttpError(429, '画页上传频繁，请稍后重试剩余页', 'RATE_LIMITED')
+      }
+      if (req.headers['x-session-id'] && req.headers['x-session-id'] !== auth?.sessionId) {
+        throw new HttpError(409, '登录账号已更改，请刷新页面', 'SESSION_CHANGED')
+      }
 
       const ctx: Context = {
         req,
@@ -414,7 +439,8 @@ export function createRequestHandler(options: ServerOptions) {
           requestId,
         },
         status,
-        Date.now() - started,
+        Math.round((performance.now() - started) * 100) / 100,
+        route,
       )
     }
   }
