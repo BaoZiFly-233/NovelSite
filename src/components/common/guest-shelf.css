@@ -24,11 +24,6 @@
 .guest-shelf:has(button:is(:hover,:focus-visible)) .book { translate: 0 -7px; rotate: 7deg; }
 .guest-shelf:has(button:is(:hover,:focus-visible)) .glints { scale: 1.14; rotate: -6deg; }
 .guest-shelf:has(button:active) .shelf-art > g { scale: .91; transition-duration: 110ms; }
-@starting-style {
-  .guest-shelf .bloom { scale: .72; rotate: -23deg; }
-  .guest-shelf .book { translate: 0 16px; rotate: 12deg; }
-  .guest-shelf .glints { scale: .45; }
-}
 @media (max-width: 520px) {
   .guest-shelf p { font-size: 15px; max-width: 18em; }
   .guest-shelf button { padding-inline: clamp(10px, 4vw, 19px); font-size: 16px; }

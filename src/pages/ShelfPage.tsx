@@ -132,10 +132,21 @@ function ResumeBook({ book, chapterId, chapterTitle, at }: { book: Summary; chap
   )
 }
 
+function ResumePlaceholder({ retry }: { retry?: () => void }) {
+  return <div className="flex h-[164px] items-center gap-4 rounded-2xl bg-muted p-4 sm:h-[180px] sm:p-6" role="status">
+    {retry ? <Button variant="outline" onClick={retry}>最近阅读加载失败，重试</Button> : <>
+      <span className="h-[132px] w-[88px] animate-pulse rounded-lg bg-primary/10" />
+      <span className="text-sm text-muted-foreground">正在加载最近阅读…</span>
+    </>}
+  </div>
+}
+
 function GuestShelf() {
   const navigate = useRouteNavigate()
   const progress = useReaderService(state => state.progress)
   const [book, setBook] = useState<Summary>()
+  const [failed, setFailed] = useState<string>()
+  const [revision, setRevision] = useState(0)
   const ready = useBookService(state => state.status === 'ready')
   const latest = Object.entries(progress).filter(([, item]) => item?.chapterId).sort(([, first], [, second]) => +new Date(second.at) - +new Date(first.at))[0]
   const bookId = latest?.[0]
@@ -143,12 +154,15 @@ function GuestShelf() {
     if (!bookId || !ready) return
     const controller = new AbortController()
     void publicRequest<{ book: Summary }>(`books/${encodeURIComponent(bookId)}`, 'GET', controller.signal)
-      .then(result => { if (!controller.signal.aborted) setBook(result.book) }).catch(() => {})
+      .then(result => { if (!controller.signal.aborted) setBook(result.book) })
+      .catch(() => { if (!controller.signal.aborted) setFailed(bookId) })
     return () => controller.abort()
-  }, [bookId, ready])
+  }, [bookId, ready, revision])
   const resume = latest?.[1]
   return <div className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:p-10">
-    {book && book.id === bookId && resume?.chapterId && <ResumeBook book={book} chapterId={resume.chapterId} chapterTitle={`本机记录 · ${positionLabel(book, resume)}`} at={resume.at} />}
+    {bookId && resume?.chapterId && (book?.id === bookId
+      ? <ResumeBook book={book} chapterId={resume.chapterId} chapterTitle={`本机记录 · ${positionLabel(book, resume)}`} at={resume.at} />
+      : <ResumePlaceholder retry={failed === bookId ? () => { setFailed(undefined); setRevision(value => value + 1) } : undefined} />)}
     <GuestShelfIntro onLogin={() => useUIStore.getState().setAuthOpen(true)} onBrowse={() => navigate('/browse')} />
   </div>
 }
@@ -205,9 +219,8 @@ function LibraryPage() {
       setRevision((value) => value + 1)
     }}>书架加载失败，重试</Button></div>
   )
-  if (me && (status === 'loading' || (libraryIds && !ready))) return <p role="status" className="py-16 text-center">正在加载书架…</p>
-
   if (!me) return <GuestShelf />
+  const loading = status === 'loading' || (!!libraryIds && !ready)
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
@@ -215,7 +228,7 @@ function LibraryPage() {
         <div>
           <h1 className="font-serif text-2xl font-bold sm:text-3xl">我的书架</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {shelfBooks.length} 本收藏 · {bookmarks.length} 个书签 · {notes.length} 条笔记
+            {loading ? '正在加载书架…' : `${shelfBooks.length} 本收藏 · ${bookmarks.length} 个书签 · ${notes.length} 条笔记`}
           </p>
         </div>
         <Button variant="outline" className="rounded-full" asChild><Link to="/browse"><Library />去书库</Link></Button>
@@ -223,7 +236,7 @@ function LibraryPage() {
 
       {/* 阅读统计 */}
       <section className="mb-6 grid gap-4 md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        {lastBook && lastRead?.chapterId ? <ResumeBook book={lastBook} chapterId={lastRead.chapterId} chapterTitle={lastRead.chapterTitle} at={lastRead.at} /> :
+        {loading ? <ResumePlaceholder /> : lastBook && lastRead?.chapterId ? <ResumeBook book={lastBook} chapterId={lastRead.chapterId} chapterTitle={lastRead.chapterTitle} at={lastRead.at} /> :
           <div className="library-banner flex flex-col items-start justify-center gap-4 rounded-2xl p-6">
             <h2 className="font-serif text-xl font-bold">今天读点什么？</h2>
             <Button asChild variant="outline" className="rounded-full"><Link to="/community">逛逛主题书单</Link></Button>
@@ -270,7 +283,7 @@ function LibraryPage() {
 
         {/* 收藏 */}
         <TabsContent value="shelf" className="mt-4">
-          {shelfBooks.length === 0 ? (
+          {loading ? <div className="h-44 animate-pulse rounded-xl bg-muted" aria-busy="true" /> : shelfBooks.length === 0 ? (
             <Empty className="gap-3 rounded-lg border border-dashed border-border py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
