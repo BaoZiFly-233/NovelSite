@@ -1,0 +1,31 @@
+:root {
+  --surface-shadow: 0 2px 5px rgb(19 45 65 / 6%), 0 12px 32px -8px rgb(19 45 65 / 18%);
+  --surface-radius: var(--radius-xl);
+}
+
+.dark {
+  --surface-shadow: 0 2px 5px rgb(0 0 0 / 16%), 0 12px 32px -8px rgb(0 0 0 / 45%);
+}
+
+@layer utilities {
+  .ui-motion-pop:where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='popover-content']) {
+    --tw-shadow: var(--surface-shadow);
+    border-radius: var(--surface-radius);
+  }
+}
+
+@layer base {
+  :where(button, a[href], select, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+:is([data-slot='select-item'], [data-slot='dropdown-menu-item']) {
+  min-height: 32px;
+  border-radius: var(--radius-md);
+}
+
+@media (pointer: coarse) {
+  :is([data-slot='select-item'], [data-slot='dropdown-menu-item']) { min-height: 44px; }
+}

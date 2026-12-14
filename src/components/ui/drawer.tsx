@@ -2,12 +2,23 @@
 
 import * as React from "react"
 import { cn } from "cn"
+import { Dialog } from "radix-ui"
 import { Drawer as DrawerPrimitive } from "vaul"
 
 function Drawer({
+  children,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />
+  const nonModal = props.modal === false && props.open !== undefined
+  return (
+    <DrawerPrimitive.Root data-slot="drawer" {...props}>
+      {nonModal ? (
+        <Dialog.Root modal={false} open={props.open} onOpenChange={props.onOpenChange}>
+          {children}
+        </Dialog.Root>
+      ) : children}
+    </DrawerPrimitive.Root>
+  )
 }
 
 function DrawerTrigger({

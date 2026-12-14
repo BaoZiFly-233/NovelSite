@@ -90,13 +90,14 @@ export function DialogPopup({
             className,
           )}
           data-slot="dialog-popup"
+          data-bottom-stick={bottomStickOnMobile || undefined}
           {...props}
         >
           {children}
           {showCloseButton && (
             <DialogPrimitive.Close
-              aria-label="Close"
-              className="absolute end-2 top-2"
+              aria-label="关闭"
+              className="absolute end-2 top-2 rounded-full"
               render={<Button size="icon" variant="ghost" />}
               {...closeProps}
             >

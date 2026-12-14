@@ -12,6 +12,7 @@ export function chapterSnapshot(payload: ChapterResponse): ContentSnapshot {
     bookById: { [book.id]: { ...book, category: book.category as CategoryId, chapters: navigation.total } as Book },
     chapterById: { [chapter.id]: chapter }, navigation,
     rating: { ...rating, mine: ['good', 'normal', 'bad'].includes(rating.mine ?? '') ? rating.mine as 'good' | 'normal' | 'bad' : null },
+    chapterCommentCount: payload.stats.chapterComments,
     paraStats: Object.fromEntries(payload.stats.paragraphComments.map(({ index, count }) => [index, { count, top: null }])),
   }
 }

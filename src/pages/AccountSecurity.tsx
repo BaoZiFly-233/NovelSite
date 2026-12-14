@@ -12,6 +12,13 @@ export function AccountSecurity({ user }: { user: User }) {
   const [mode, setMode] = useState<'password' | 'email' | null>(null)
   const [working, setWorking] = useState(false)
   const [problem, setProblem] = useState('')
+  const [invitation, setInvitation] = useState<{ code: string; expiresAt: number }>()
+  async function invite() {
+    setWorking(true)
+    try {
+      setInvitation(await apiRequest('auth/invitations', 'POST'))
+    } catch (error) { toast.error(accountError(error)) } finally { setWorking(false) }
+  }
   const close = () => {
     setMode(null)
     setProblem('')
@@ -64,6 +71,12 @@ export function AccountSecurity({ user }: { user: User }) {
       {(mail || user.email) && <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="min-w-0 break-all text-sm">{user.email ? `${user.email} · ${user.emailVerified ? '已验证' : '未验证'}` : '暂未绑定邮箱'}</p>
         {mail && !mode && <Button variant="outline" onClick={() => setMode('email')}><MailCheck />{user.emailVerified ? '更换邮箱' : '验证邮箱'}</Button>}
+      </div>}
+      {user.emailVerified && !mode && <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <div>邀请书友 · 7 天内有效，仅可使用一次
+          {invitation && <p className="mt-1 select-all font-mono text-primary">{invitation.code}</p>}
+        </div>
+        <Button variant="outline" disabled={working} onClick={invite}>生成邀请码</Button>
       </div>}
       {mode && <form onSubmit={submit} onInput={() => setProblem('')} className="max-w-sm">
         <fieldset disabled={working} className="min-w-0 space-y-3">

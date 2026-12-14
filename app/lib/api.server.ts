@@ -38,6 +38,7 @@ async function apiEnvelope<T>(path: string): Promise<T> {
 }
 
 export interface PageMeta {
+  categories?: import('../../shared/contracts/guide').CategoryCount[]
   page: number
   pageSize: number
   total: number

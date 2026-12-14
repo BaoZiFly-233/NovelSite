@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { useContentSnapshot } from '@/lib/content-context'
 import type { User } from '@/types'
@@ -8,6 +8,9 @@ export const ROLE_LABEL: Record<User['role'], string> = {
   author: '认证作者',
   admin: '管理员',
 }
+
+export const InitialUser = createContext<User | null>(null)
+const subscribeHydration = () => () => {}
 
 interface UserState {
   users: Record<string, User>
@@ -37,7 +40,10 @@ export function useUser(id: string | undefined | null): User | undefined {
 }
 
 export function useCurrentUser(): User | null {
-  return useUserService((s) => s.currentUserId ? s.users[s.currentUserId] ?? null : null)
+  const initial = useContext(InitialUser)
+  const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false)
+  const current = useUserService((s) => s.currentUserId ? s.users[s.currentUserId] ?? null : null)
+  return hydrated ? current : initial
 }
 
 /** 批量读取用户（列表场景） */

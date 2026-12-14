@@ -2,44 +2,37 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 import { persistStorage } from '@/lib/persist-storage'
+import { defaultColorTheme, isColorTheme, type ColorTheme } from '@/lib/color-themes'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
-export type MotionPreference = 'system' | 'full' | 'light' | 'off'
-
-/**
- * 主题色系统
- * 每个主题只改变 --primary / --ring（见 src/index.css），表面与文字保持中性。
- */
-export type ColorTheme = 'zinc' | 'sakura' | 'sky' | 'violet' | 'mint' | 'amber' | 'indigo' | 'crimson'
-
-export const COLOR_THEMES: { id: ColorTheme; name: string; swatch: string }[] = [
-  { id: 'zinc', name: '默认', swatch: '#18181b' },
-  { id: 'sakura', name: '樱粉', swatch: '#db2777' },
-  { id: 'sky', name: '天青', swatch: '#0369a1' },
-  { id: 'violet', name: '堇紫', swatch: '#7c3aed' },
-  { id: 'mint', name: '薄荷', swatch: '#047857' },
-  { id: 'amber', name: '琥珀', swatch: '#b45309' },
-  { id: 'indigo', name: '靛蓝', swatch: '#4f46e5' },
-  { id: 'crimson', name: '绯红', swatch: '#dc2626' },
-]
+export type MotionPreference = 'full' | 'off'
+export type CommentTreeMode = 'keep' | 'compact' | 'indent'
+export type SettingsTab = 'profile' | 'appearance' | 'reading' | 'notify'
 
 interface UIState {
+  browseView: 'grid' | 'list'
   theme: ThemeMode
+  colorTheme: ColorTheme
+  setColorTheme: (colorTheme: ColorTheme) => void
   motion: MotionPreference
   setMotion: (motion: MotionPreference) => void
-  colorTheme: ColorTheme
+  commentTree: CommentTreeMode
+  setCommentTree: (mode: CommentTreeMode) => void
+  commentHeight: number
+  setCommentHeight: (height: number) => void
   commandOpen: boolean
   authOpen: boolean
-  mobileNavOpen: boolean
+  settingsTab: SettingsTab | null
+  backdrop: number
   searchHistory: string[]
   /** 持久化是否已经水合完成（SSR 首屏为 false） */
   hydrated: boolean
   setTheme: (theme: ThemeMode) => void
   toggleTheme: () => void
-  setColorTheme: (color: ColorTheme) => void
   setCommandOpen: (open: boolean) => void
   setAuthOpen: (open: boolean) => void
-  setMobileNavOpen: (open: boolean) => void
+  setSettingsTab: (tab: SettingsTab | null) => void
+  setBackdrop: (strength: number) => void
   addSearch: (q: string) => void
   clearSearch: () => void
   setHydrated: (hydrated: boolean) => void
@@ -51,40 +44,41 @@ export function resolveDark(theme: ThemeMode): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
-export function applyTheme(theme: ThemeMode, color: ColorTheme = 'zinc') {
+export function applyTheme(theme: ThemeMode, colorTheme: ColorTheme) {
   const root = document.documentElement
   root.classList.toggle('dark', resolveDark(theme))
-  root.dataset.theme = color
+  root.style.colorScheme = root.classList.contains('dark') ? 'dark' : 'light'
+  root.dataset.theme = colorTheme
 }
 
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
+      browseView: 'grid',
       theme: 'light',
-      motion: 'system',
+      colorTheme: defaultColorTheme,
+      setColorTheme: (colorTheme) => set({ colorTheme }),
+      motion: 'full',
       setMotion: (motion) => set({ motion }),
-      colorTheme: 'sky',
+      commentTree: 'keep',
+      setCommentTree: (commentTree) => set({ commentTree }),
+      commentHeight: 0,
+      setCommentHeight: (commentHeight) => set({ commentHeight }),
       commandOpen: false,
       authOpen: false,
-      mobileNavOpen: false,
-      searchHistory: ['青崖白鹿', '深空回信', '段评'],
+      settingsTab: null,
+      backdrop: 85,
+      searchHistory: [],
       hydrated: false,
-      setTheme: (theme) => {
-        set({ theme })
-        applyTheme(theme, get().colorTheme)
-      },
+      setTheme: (theme) => set({ theme }),
       toggleTheme: () => {
         const next: ThemeMode = resolveDark(get().theme) ? 'light' : 'dark'
         set({ theme: next })
-        applyTheme(next, get().colorTheme)
-      },
-      setColorTheme: (colorTheme) => {
-        set({ colorTheme })
-        applyTheme(get().theme, colorTheme)
       },
       setCommandOpen: (commandOpen) => set({ commandOpen }),
       setAuthOpen: (authOpen) => set({ authOpen }),
-      setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
+      setSettingsTab: (settingsTab) => set({ settingsTab }),
+      setBackdrop: (backdrop) => set({ backdrop }),
       addSearch: (q) => {
         const key = q.trim()
         if (!key) return
@@ -95,9 +89,17 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'zhiyuan-ui',
+      merge: (saved, current) => {
+        const state = { ...current, ...(saved as Partial<UIState>) }
+        return {
+          ...state,
+          colorTheme: isColorTheme(state.colorTheme) ? state.colorTheme : defaultColorTheme,
+          motion: state.motion === 'off' ? 'off' : 'full',
+        }
+      },
       storage: persistStorage,
       skipHydration: true,
-      partialize: (s) => ({ theme: s.theme, colorTheme: s.colorTheme, motion: s.motion, searchHistory: s.searchHistory }),
+      partialize: (s) => ({ theme: s.theme, colorTheme: s.colorTheme, motion: s.motion, commentTree: s.commentTree, commentHeight: s.commentHeight, searchHistory: s.searchHistory, backdrop: s.backdrop, browseView: s.browseView }),
     },
   ),
 )

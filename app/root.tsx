@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Links, Meta, Outlet, Scripts, ScrollRestoration, useRouteLoaderData, type HeadersArgs } from 'react-router'
+import { Links, Meta, Outlet, Scripts, ScrollRestoration, useRouteLoaderData, type HeadersArgs, type LoaderFunctionArgs } from 'react-router'
 export { RouteErrorBoundary as ErrorBoundary } from './lib/route-error'
 
 import { ViewTransitions } from '@/components/layout/ViewTransitions'
@@ -7,7 +7,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SITE } from '@/config/site'
 import { THEME_SCRIPT } from './lib/theme-script'
-import { apiMe, apiRequest, getApiToken, TOKEN_KEY } from '@/lib/api'
+import { apiRequest, getApiToken, restoreApiSession, setApiToken, SESSION_KEY, TOKEN_KEY } from '@/lib/api'
 import { toast } from 'sonner'
 import type { NotificationPrefs } from '@/types'
 import { NativeRouteMotion, useNativeMotion } from '@/lib/route-motion'
@@ -16,21 +16,23 @@ import { loadLibrary, resetLibrary, useBookService } from '@/services/book.servi
 import { useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
 import { useSocialService } from '@/services/social.service'
-import { useUserService } from '@/services/user.service'
+import { InitialUser, useUserService } from '@/services/user.service'
+import { loadSession } from './lib/session.server'
 import { useCrossTabSync } from '@/hooks/use-cross-tab-sync'
 import { useReaderOffline } from '@/hooks/use-reader-offline'
 
 import '../src/index.css'
 
-export async function loader() {
+export async function loader({ request }: LoaderFunctionArgs) {
   const { randomBytes } = await import('node:crypto')
-  return { nonce: randomBytes(18).toString('base64') }
+  return { nonce: randomBytes(18).toString('base64'), ...await loadSession(request) }
 }
 
 export function shouldRevalidate() { return false }
 
 /** 客户端首帧后再从 localStorage 水合，避免 SSR 与本地数据不一致。 */
 function HydrateStores() {
+  const initial = useRouteLoaderData<typeof loader>('root')
   useCrossTabSync()
   useReaderOffline()
   useEffect(() => {
@@ -43,6 +45,7 @@ function HydrateStores() {
       if (!cancelled) useUIStore.getState().setHydrated(true)
     })
     const switchAccount = (id: string | null) => {
+      const session = getApiToken()
       resetLibrary()
       useNotificationService.setState(useNotificationService.getInitialState())
       useSocialService.setState(useSocialService.getInitialState())
@@ -58,10 +61,10 @@ function HydrateStores() {
       void loadLibrary()
       void useNotificationService.getState().refresh()
       void apiRequest<NotificationPrefs>('notifications/prefs').then((prefs) => {
-        useNotificationService.setState({ prefs: { ...prefs, demoRealtime: false } })
+        if (session === getApiToken()) useNotificationService.setState({ prefs: { ...prefs, demoRealtime: false } })
       }).catch(() => {})
       type Interactions = Pick<ReturnType<typeof useSocialService.getState>, 'following' | 'likedComments' | 'likedReviews' | 'likedLists' | 'savedLists'>
-      void apiRequest<Interactions>('me/interactions').then((data) => useSocialService.setState(data)).catch(() => {})
+      void apiRequest<Interactions>('me/interactions').then((data) => { if (session === getApiToken()) useSocialService.setState(data) }).catch(() => {})
     }
     const unsubscribe = useUserService.subscribe((state, previous) => {
       if (state.currentUserId !== previous.currentUserId) switchAccount(state.currentUserId)
@@ -70,26 +73,32 @@ function HydrateStores() {
       if (!useUserService.getState().currentUserId) switchAccount(null)
       else useUserService.getState().logout()
     }
+    let restoreRevision = 0
     const restore = () => {
-      const bearer = getApiToken()
+      const revision = ++restoreRevision
       clear()
-      if (!bearer) return
-      void apiMe().then((user) => {
-        if (!cancelled && user?.id && bearer === getApiToken()) useUserService.getState().upsertApiUser(user)
+      void restoreApiSession().then(({ user }) => {
+        if (!cancelled && revision === restoreRevision && user?.id) useUserService.getState().upsertApiUser(user)
       }).catch(() => {
-        if (cancelled || bearer !== getApiToken()) return
+        if (cancelled || revision !== restoreRevision) return
         useBookService.setState({ status: 'error' })
         toast.error('无法确认登录状态', { action: { label: '重试', onClick: restore } })
       })
     }
-    const onOnline = () => { if (getApiToken() && !useUserService.getState().currentUserId) restore() }
+    const onOnline = () => restore()
     const onStorage = (event: StorageEvent) => {
-      if (event.key === TOKEN_KEY || event.key === null) restore()
+      if (event.key === SESSION_KEY || event.key === TOKEN_KEY || event.key === null) {
+        setApiToken(null, false)
+        restore()
+      }
     }
     window.addEventListener('storage', onStorage)
     window.addEventListener('session-ended', clear)
     window.addEventListener('online', onOnline)
-    restore()
+    if (initial?.user && initial.sessionId && !document.cookie.split(';').some((part) => part.trim().startsWith('novelsite-logout='))) {
+      setApiToken(initial.sessionId, false)
+      useUserService.getState().upsertApiUser(initial.user)
+    } else restore()
     return () => {
       unsubscribe()
       window.removeEventListener('online', onOnline)
@@ -97,7 +106,7 @@ function HydrateStores() {
       window.removeEventListener('session-ended', clear)
       cancelled = true
     }
-  }, [])
+  }, [initial?.sessionId, initial?.user])
   return null
 }
 
@@ -124,9 +133,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const initial = useRouteLoaderData<typeof loader>('root')
   const theme = useUIStore((s) => s.theme)
   const nativeMotion = useNativeMotion()
   return (
+    <InitialUser.Provider value={initial?.user ?? null}>
     <NativeRouteMotion.Provider value={nativeMotion}>
       <TooltipProvider>
         <HydrateStores />
@@ -135,6 +146,7 @@ export default function App() {
         <Toaster position="top-center" theme={resolveDark(theme) ? 'dark' : 'light'} />
       </TooltipProvider>
     </NativeRouteMotion.Provider>
+    </InitialUser.Provider>
   )
 }
 

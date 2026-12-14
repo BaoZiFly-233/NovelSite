@@ -1,0 +1,11 @@
+.breeze-jacket { display: block; position: relative; container-type: inline-size; aspect-ratio: 2/3; overflow: hidden; background: linear-gradient(#c8e1f3 65%, #f7fbff); }
+.breeze-jacket img { display: block; width: 100%; height: auto; aspect-ratio: 1; }
+.jacket-type { display: flex; flex-direction: column; align-items: center; justify-content: center; position: absolute; inset: 100cqw 6% 0; color: #0d2869; text-align: center; font-family: var(--font-sans, sans-serif); white-space: normal; }
+.jacket-type strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 700; font-size: 13.4cqw; line-height: 1.22; text-wrap: balance; }
+.jacket-type [data-length='long'] { font-size: 9cqw; }
+.jacket-type [data-length='extended'] { font-size: 7.4cqw; -webkit-line-clamp: 3; }
+.jacket-type span { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 3cqw; font-size: 5.6cqw; line-height: 1.4; font-weight: 500; letter-spacing: .08em; }
+@container (width < 100px) {
+  .jacket-type span { display: none; }
+  .jacket-type strong[data-length] { font-size: 12cqw; -webkit-line-clamp: 3; }
+}

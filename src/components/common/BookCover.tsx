@@ -1,8 +1,8 @@
-import { BookOpen } from 'lucide-react'
 import { useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { assetUrl } from '@/lib/api'
+import { DefaultCover } from './DefaultCover'
 import { cn } from '@/lib/utils'
 import type { Book } from '@/types'
 
@@ -12,7 +12,7 @@ export type CoverSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 const WIDTH: Record<CoverSize, number> = { xs: 36, sm: 56, md: 88, lg: 132, xl: 180 }
 
 interface BookCoverProps {
-  book: Pick<Book, 'id' | 'title' | 'author'> & { coverUrl?: string | null }
+  book: Pick<Book, 'id' | 'title' | 'author'> & { coverUrl?: string | null; category?: Book['category'] }
   size?: CoverSize
   className?: string
   /** 是否链接到书籍详情页 */
@@ -25,11 +25,6 @@ interface BookCoverProps {
   priority?: boolean
 }
 
-/**
- * 封面：统一 2:3 的原始图片。
- * ─ 不再程序化生成封面，页面只加载作者或管理员上传的那一张图。
- * ─ 没有图片或加载失败时显示统一的占位块。
- */
 export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false }: BookCoverProps) {
   const width = WIDTH[size]
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
@@ -54,6 +49,7 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
       decoding="async"
       draggable={false}
       data-book-id={book.id}
+      data-detail-cover={shared ? '' : undefined}
       style={style}
       onError={() => {
         setFailedUrl(book.coverUrl ?? null)
@@ -64,12 +60,11 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
   ) : (
     <div
       data-book-id={book.id}
+      data-detail-cover={shared ? '' : undefined}
       style={style}
-      role="img"
-      aria-label={`${book.title} 暂无封面`}
-      className={cn(frame, 'flex items-center justify-center text-muted-foreground/45')}
+      className={frame}
     >
-      <BookOpen className="size-1/3 min-h-3 min-w-3" />
+      <DefaultCover title={book.title} author={book.author} priority={priority} />
     </div>
   )
 
@@ -79,4 +74,12 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
       {cover}
     </Link>
   )
+}
+
+export function EnlargedCover({ book }: Pick<BookCoverProps, 'book'>) {
+  const [failed, setFailed] = useState<string>()
+  if (book.coverUrl && book.coverUrl !== failed) {
+    return <img className="mx-auto max-h-[80dvh] rounded-lg object-contain" src={assetUrl(book.coverUrl)} alt={book.title} onError={() => setFailed(book.coverUrl ?? undefined)} />
+  }
+  return <div className="mx-auto w-full max-w-[52dvh] overflow-hidden rounded-xl"><DefaultCover title={book.title} author={book.author} priority /></div>
 }

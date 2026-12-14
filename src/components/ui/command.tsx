@@ -38,11 +38,13 @@ function CommandDialog({
   description = "Search for a command to run...",
   children,
   className,
+  initialFocus,
   showCloseButton = false,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string
   description?: string
+  initialFocus?: React.ComponentProps<typeof DialogContent>['initialFocus']
   className?: string
   showCloseButton?: boolean
 }) {
@@ -50,10 +52,11 @@ function CommandDialog({
     <Dialog {...props}>
       <DialogContent
         className={cn(
-          "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
+          "overflow-hidden rounded-xl p-0",
           className
         )}
         showCloseButton={showCloseButton}
+        initialFocus={initialFocus}
       >
         <DialogHeader className="sr-only">
           <DialogTitle>{title}</DialogTitle>

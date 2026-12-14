@@ -1,6 +1,7 @@
 import { MessageCircle, Star, ThumbsUp, Trash2 } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -10,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useBook } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
-import { useSocialService, useThread } from '@/services/social.service'
+import { useSocialService } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
 import type { Review } from '@/types'
 import { CommentThread } from '../social/CommentThread'
@@ -39,8 +40,10 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
   const likeCount = useSocialService((state) => state.likes[review.id] ?? review.likes)
   const toggleLike = useSocialService((s) => s.toggleLikeReview)
   const deleteReview = useSocialService((s) => s.deleteReview)
-  const thread = useThread('review', review.id)
-  const [open, setOpen] = useState(false)
+  const [total, setTotal] = useState('replies' in review ? Number(review.replies) : 0)
+  const [params] = useSearchParams()
+  const [open, setOpen] = useState(params.get('review') === review.id)
+  useEffect(() => { if (params.get('review') === review.id) setOpen(true) }, [params, review.id])
   const isMine = me?.id === review.authorId
 
   return (
@@ -74,7 +77,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
       <div className="mt-3 flex items-center gap-1">
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setOpen((v) => !v)}>
           <MessageCircle className="size-4" />
-          {thread.length || '评论'}
+          {total || '评论'}
         </Button>
         <Button
           variant="ghost"
@@ -94,7 +97,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
 
       {open && (
         <div className="mt-3 border-t border-border/60 pt-3">
-          <CommentThread targetType="review" targetId={review.id} ownerId={review.authorId} initialCount={3} />
+          <CommentThread targetType="review" targetId={review.id} ownerId={review.authorId} initialCount={3} onTotal={setTotal} />
         </div>
       )}
     </article>

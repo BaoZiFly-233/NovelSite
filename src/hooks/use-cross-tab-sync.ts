@@ -3,7 +3,9 @@ import { getApiToken } from '@/lib/api'
 import { loadLibrary, useBookService } from '@/services/book.service'
 import { useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
-import { applyTheme, useUIStore } from '@/services/ui.service'
+import { paperPreferences } from '@/lib/reader-paper'
+import { useUIStore } from '@/services/ui.service'
+import { isColorTheme } from '@/lib/color-themes'
 import { useUserService } from '@/services/user.service'
 
 export function useCrossTabSync() {
@@ -18,14 +20,21 @@ export function useCrossTabSync() {
       if (!applying && !disposed) channel.postMessage({ type, value, userId: useUserService.getState().currentUserId })
     }
     const offTheme = useUIStore.subscribe((state, previous) => {
-      if (state.theme !== previous.theme || state.colorTheme !== previous.colorTheme || state.motion !== previous.motion) publish('theme', { theme: state.theme, colorTheme: state.colorTheme, motion: state.motion })
+      if (state.theme !== previous.theme || state.colorTheme !== previous.colorTheme || state.motion !== previous.motion) {
+        publish('theme', { theme: state.theme, colorTheme: state.colorTheme, motion: state.motion })
+      }
     })
     const offShelf = useBookService.subscribe((state, previous) => {
       const busy = Object.values(state.busy).some(Boolean)
       const completed = Object.values(previous.busy).some(Boolean) && !busy
       if (!refreshingLibrary && !busy && (state.shelf !== previous.shelf || completed)) publish('library')
     })
-    const offReader = useReaderService.subscribe((state, previous) => { if (state.progress !== previous.progress) publish('progress', state.progress) })
+    const offReader = useReaderService.subscribe((state, previous) => {
+      if (state.progress !== previous.progress) publish('progress', state.progress)
+      if (state.settings.dayPaper !== previous.settings.dayPaper || state.settings.nightPaper !== previous.settings.nightPaper) {
+        publish('paper', paperPreferences(state.settings))
+      }
+    })
     const offNotifications = useNotificationService.subscribe((state, previous) => { if (state.items !== previous.items) publish('notifications', state.items) })
     channel.onmessage = ({ data }) => {
       if (!data || typeof data !== 'object') return
@@ -34,9 +43,14 @@ export function useCrossTabSync() {
       try {
         if (data.type === 'theme') {
           const value = data.value
-          if (!value || !['light', 'dark', 'system'].includes(value.theme) || !['zinc', 'sakura', 'sky', 'violet', 'mint', 'amber', 'indigo', 'crimson'].includes(value.colorTheme) || !['system', 'full', 'light', 'off'].includes(value.motion)) return
-          useUIStore.setState({ theme: value.theme, colorTheme: value.colorTheme, motion: value.motion })
-          applyTheme(value.theme, value.colorTheme)
+          if (!value || !['light', 'dark', 'system'].includes(value.theme) || !['system', 'full', 'light', 'off'].includes(value.motion)) return
+          useUIStore.setState({
+            theme: value.theme,
+            colorTheme: isColorTheme(value.colorTheme) ? value.colorTheme : useUIStore.getState().colorTheme,
+            motion: value.motion === 'off' ? 'off' : 'full',
+          })
+        } else if (data.type === 'paper' && data.value && typeof data.value === 'object') {
+          useReaderService.setState(state => ({ settings: { ...state.settings, ...paperPreferences(data.value) } }))
         } else if (data.type === 'progress' && data.value && typeof data.value === 'object') {
           const progress = { ...useReaderService.getState().progress }
           for (const [bookId, value] of Object.entries(data.value) as [string, (typeof progress)[string]][]) {

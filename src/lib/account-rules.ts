@@ -1,9 +1,9 @@
-export const handleHint = '3–24 位英文字母、数字、下划线或短横线'
-export const passwordHint = '8–72 个字符，建议使用独立的长密码'
+export const handleHint = '3–40 位，英文字母开头，只能使用字母、数字和下划线'
+export const passwordHint = '10–128 个字符，建议使用独立的长密码'
 
 export function nameError(name: string) {
   const value = name.trim()
-  if (value.length > 48 || [...value].length < 2 || [...value].length > 24) return '昵称需要 2–24 个字符'
+  if (value.length > 80 || [...value].length < 2 || [...value].length > 40) return '昵称需要 2–40 个字符'
   if (/[@＠\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) return '昵称不能包含 @、换行或隐藏字符'
 }
 
@@ -12,11 +12,11 @@ export function normalizeHandle(handle: string) {
 }
 
 export function handleError(handle: string) {
-  if (!/^[a-zA-Z0-9_-]{3,24}$/.test(handle.trim().replace(/^@/, ''))) return handleHint
+  if (!/^[a-zA-Z][a-zA-Z0-9_]{2,39}$/.test(handle.trim())) return handleHint
 }
 
 export function passwordError(password: string) {
-  if (password.length > 144 || [...password].length < 8 || [...password].length > 72) return '密码需要 8–72 个字符'
+  if (password.length > 256 || [...password].length < 10 || [...password].length > 128) return '密码需要 10–128 个字符'
   if (!/[^\s\p{Cf}]/u.test(password) || /\p{Cc}/u.test(password)) return '密码不能全是空白或包含控制字符'
 }
 

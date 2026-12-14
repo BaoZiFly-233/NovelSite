@@ -1,13 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "overlayscrollbars/overlayscrollbars.css";
+@import "./components/ui/material.css";
+@import "./components/ui/surfaces.css";
 @import "./components/ui/motion.css";
 
 /* ── 字体 ───────────────────────────────────────────────────────────────
-   UI：Geist（拉丁/数字）+ 思源黑体（中文）
+   UI：思源黑体 / Noto Sans SC
    阅读字体：思源宋体 / 霞鹜文楷 / 站酷小薇 / 马善政楷书 / 龙藏体 / 庆科黄油体
    UI 与默认文楷全局加载，其余阅读字体由 fonts.ts 动态导入 */
-@import "@fontsource-variable/geist";
 @import "@fontsource/noto-sans-sc/400.css";
 @import "@fontsource/noto-sans-sc/500.css";
 @import "@fontsource/noto-sans-sc/700.css";
@@ -16,7 +18,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Geist Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-sans: "Source Han Sans SC", "思源黑体", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-serif: "Noto Serif SC", "Songti SC", "SimSun", serif;
   --font-heading: var(--font-sans);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -176,139 +178,99 @@
   --sidebar-ring: #a1a1aa;
 }
 
-/* ── 主题色系统 ─────────────────────────────────────────────────────────
-   每个主题只改 --primary / --ring，其余表面保持中性；
-   --theme-primary-light / --theme-primary-dark 供阅读页在亮 / 暗背景下取色。
-   新增主题：在下面加一组 [data-theme="xxx"] 与 .dark[data-theme="xxx"]，并在
-   src/services/ui.service.ts 的 COLOR_THEMES 里登记。 */
 :root,
-[data-theme="zinc"] {
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
-  --ring: #71717a;
-  --theme-primary-light: #18181b;
-  --theme-primary-light-fg: #fafafa;
-  --theme-primary-dark: #fafafa;
-  --theme-primary-dark-fg: #18181b;
+[data-theme="sky"], [data-swatch="sky"] {
+  --primary: #00677e;
+  --primary-foreground: #ffffff;
+  --ring: var(--primary);
+  --palette-container: #b5ebff;
+  --palette-tertiary: #406088;
 }
 
 .dark,
-.dark[data-theme="zinc"] {
-  --primary: #fafafa;
-  --primary-foreground: #18181b;
-  --ring: #71717a;
+.dark[data-theme="sky"], .dark [data-swatch="sky"] {
+  --primary: #41d6ff;
+  --primary-foreground: #003543;
+  --palette-container: #004e5f;
+  --palette-tertiary: #a9c9f7;
 }
 
-[data-theme="sakura"] {
-  --primary: #db2777;
-  --primary-foreground: #ffffff;
-  --ring: #ec4899;
-  --theme-primary-light: #db2777;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #f472b6;
-  --theme-primary-dark-fg: #2a0a18;
+[data-theme="sakura"], [data-swatch="sakura"] {
+  --primary: #ba0060;
+  --palette-container: #ffd9e2;
+  --palette-tertiary: #8b4e3b;
 }
-
-.dark[data-theme="sakura"] {
-  --primary: #f472b6;
-  --primary-foreground: #2a0a18;
-  --ring: #f472b6;
+.dark[data-theme="sakura"], .dark [data-swatch="sakura"] {
+  --primary: #ffb1c7;
+  --primary-foreground: #650031;
+  --palette-container: #8e0048;
+  --palette-tertiary: #ffb59e;
 }
-
-[data-theme="sky"] {
-  --primary: #0369a1;
-  --primary-foreground: #ffffff;
-  --ring: #0369a1;
-  --theme-primary-light: #0369a1;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #38bdf8;
-  --theme-primary-dark-fg: #082f49;
+[data-theme="violet"], [data-swatch="violet"] {
+  --primary: #7706ff;
+  --palette-container: #eaddff;
+  --palette-tertiary: #78517b;
 }
-
-.dark[data-theme="sky"] {
-  --primary: #38bdf8;
-  --primary-foreground: #082f49;
-  --ring: #38bdf8;
+.dark[data-theme="violet"], .dark [data-swatch="violet"] {
+  --primary: #d2bbff;
+  --primary-foreground: #3f008e;
+  --palette-container: #5a00c6;
+  --palette-tertiary: #e6b7e8;
 }
-
-[data-theme="violet"] {
-  --primary: #7c3aed;
-  --primary-foreground: #ffffff;
-  --ring: #7c3aed;
-  --theme-primary-light: #7c3aed;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #a78bfa;
-  --theme-primary-dark-fg: #1e1038;
+[data-theme="mint"], [data-swatch="mint"] {
+  --primary: #006c4e;
+  --palette-container: #3dffc0;
+  --palette-tertiary: #19696a;
 }
-
-.dark[data-theme="violet"] {
-  --primary: #a78bfa;
-  --primary-foreground: #1e1038;
-  --ring: #a78bfa;
+.dark[data-theme="mint"], .dark [data-swatch="mint"] {
+  --primary: #00e1a6;
+  --primary-foreground: #003827;
+  --palette-container: #00513a;
+  --palette-tertiary: #8cd3d3;
 }
-
-[data-theme="mint"] {
-  --primary: #047857;
-  --primary-foreground: #ffffff;
-  --ring: #047857;
-  --theme-primary-light: #047857;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #34d399;
-  --theme-primary-dark-fg: #022c22;
+[data-theme="amber"], [data-swatch="amber"] {
+  --primary: #9b4500;
+  --palette-container: #ffdbca;
+  --palette-tertiary: #7b581b;
 }
-
-.dark[data-theme="mint"] {
-  --primary: #34d399;
-  --primary-foreground: #022c22;
-  --ring: #34d399;
+.dark[data-theme="amber"], .dark [data-swatch="amber"] {
+  --primary: #ffb68e;
+  --primary-foreground: #532200;
+  --palette-container: #763300;
+  --palette-tertiary: #edbf78;
 }
-
-[data-theme="amber"] {
-  --primary: #b45309;
-  --primary-foreground: #ffffff;
-  --ring: #b45309;
-  --theme-primary-light: #b45309;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #fbbf24;
-  --theme-primary-dark-fg: #2a1803;
+[data-theme="indigo"], [data-swatch="indigo"] {
+  --primary: #4836ff;
+  --palette-container: #e2dfff;
+  --palette-tertiary: #715381;
 }
-
-.dark[data-theme="amber"] {
-  --primary: #fbbf24;
-  --primary-foreground: #2a1803;
-  --ring: #fbbf24;
+.dark[data-theme="indigo"], .dark [data-swatch="indigo"] {
+  --primary: #c3c0ff;
+  --primary-foreground: #1d00a5;
+  --palette-container: #2d00e6;
+  --palette-tertiary: #deb9ef;
 }
-
-[data-theme="indigo"] {
-  --primary: #4f46e5;
-  --primary-foreground: #ffffff;
-  --ring: #4f46e5;
-  --theme-primary-light: #4f46e5;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #818cf8;
-  --theme-primary-dark-fg: #14123a;
+[data-theme="crimson"], [data-swatch="crimson"] {
+  --primary: #c00013;
+  --palette-container: #ffdad6;
+  --palette-tertiary: #845325;
 }
-
-.dark[data-theme="indigo"] {
-  --primary: #818cf8;
-  --primary-foreground: #14123a;
-  --ring: #818cf8;
+.dark[data-theme="crimson"], .dark [data-swatch="crimson"] {
+  --primary: #ffb4ab;
+  --primary-foreground: #690005;
+  --palette-container: #93000b;
+  --palette-tertiary: #fab982;
 }
-
-[data-theme="crimson"] {
-  --primary: #dc2626;
-  --primary-foreground: #ffffff;
-  --ring: #dc2626;
-  --theme-primary-light: #dc2626;
-  --theme-primary-light-fg: #ffffff;
-  --theme-primary-dark: #f87171;
-  --theme-primary-dark-fg: #2c0707;
+[data-theme="zinc"], [data-swatch="zinc"] {
+  --primary: #5c5d6c;
+  --palette-container: #e2e1f3;
+  --palette-tertiary: #5b5d72;
 }
-
-.dark[data-theme="crimson"] {
-  --primary: #f87171;
-  --primary-foreground: #2c0707;
-  --ring: #f87171;
+.dark[data-theme="zinc"], .dark [data-swatch="zinc"] {
+  --primary: #c5c5d6;
+  --primary-foreground: #2e2f3d;
+  --palette-container: #454654;
+  --palette-tertiary: #c4c5dd;
 }
 
 @layer base {
@@ -332,33 +294,65 @@
   }
 }
 
-/* 细滚动条 */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+:root, .reader-root {
+  --scroll-ink: color-mix(in oklab, var(--foreground) 65%, var(--primary));
+  --scroll-thumb: color-mix(in oklab, var(--scroll-ink) 40%, transparent);
+  --scroll-hover: color-mix(in oklab, var(--scroll-ink) 68%, transparent);
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+:root:has(.reader-layout) {
+  --scroll-ink: color-mix(in oklab, var(--reader-fg) 65%, var(--reader-primary));
 }
 
-::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--foreground) 14%, transparent);
-  border-radius: 999px;
+@media (forced-colors: none) {
+  @supports not selector(::-webkit-scrollbar) {
+    :where(*:not([data-slot="scroll-area-viewport"], [data-overlayscrollbars-viewport])) { scrollbar-width: thin; }
+    :root, .reader-root { scrollbar-color: var(--scroll-thumb) transparent; }
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--scroll-thumb) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-hover); }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--scroll-ink); }
+
+  .os-scrollbar.os-haifeng {
+    --os-size: 12px;
+    --os-padding-axis: 4px;
+    --os-padding-perpendicular: 3px;
+    --os-handle-bg: var(--scroll-thumb);
+    --os-handle-bg-hover: var(--scroll-hover);
+    --os-handle-bg-active: var(--scroll-ink);
+    --os-handle-border-radius: 999px;
+    --os-handle-min-size: 40px;
+    --os-handle-interactive-area-offset: 3px;
+  }
+  body[data-scroll-locked] > .os-scrollbar { visibility: hidden; }
+
+  [data-slot="scroll-area-thumb"] { background-color: var(--scroll-thumb); }
+  [data-slot="scroll-area-scrollbar"]:hover [data-slot="scroll-area-thumb"] { background-color: var(--scroll-hover); }
+  [data-slot="scroll-area-thumb"]:active { background-color: var(--scroll-ink); }
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in oklab, var(--foreground) 26%, transparent);
+:root[data-motion=full] [data-slot="scroll-area-thumb"] {
+  transition: background-color 160ms var(--motion-enter);
 }
 
-/* ── 阅读页 ────────────────────────────────────────────────────────────
-   阅读主题只改背景 / 文字 / 边框，强调色跟随站点主题色。 */
-.reader-root {
+:root:not([data-paper]), [data-paper="white"] {
   --reader-bg: #ffffff;
-  --reader-fg: #09090b;
-  --reader-muted: #71717a;
+  --reader-fg: #19272e;
+  --reader-muted: #586872;
   --reader-surface: #ffffff;
-  --reader-border: #e4e4e7;
+  --reader-border: #dae5e9;
+  --reader-primary: #17647a;
+  --reader-on-primary: #ffffff;
+}
+
+body:has(.reader-layout), .reader-root {
   background-color: var(--reader-bg);
   color: var(--reader-fg);
 
@@ -369,74 +363,147 @@
   --card-foreground: var(--reader-fg);
   --popover: var(--reader-surface);
   --popover-foreground: var(--reader-fg);
-  --muted: color-mix(in oklab, var(--reader-fg) 6%, var(--reader-bg));
+  --muted: color-mix(in oklab, var(--reader-primary) 8%, var(--reader-bg));
   --muted-foreground: var(--reader-muted);
-  --secondary: color-mix(in oklab, var(--reader-fg) 8%, var(--reader-bg));
+  --secondary: color-mix(in oklab, var(--reader-primary) 12%, var(--reader-bg));
   --secondary-foreground: var(--reader-fg);
-  --accent: color-mix(in oklab, var(--reader-fg) 9%, var(--reader-bg));
+  --accent: color-mix(in oklab, var(--reader-primary) 16%, var(--reader-bg));
   --accent-foreground: var(--reader-fg);
   --border: var(--reader-border);
   --input: var(--reader-muted);
-  --primary: var(--theme-primary-light);
-  --primary-foreground: var(--theme-primary-light-fg);
-  --ring: var(--theme-primary-light);
+  --primary: var(--reader-primary);
+  --primary-foreground: var(--reader-on-primary);
+  --ring: var(--reader-primary);
+  --surface-page: var(--background);
+  --surface-card: var(--card);
+  --surface-overlay: var(--popover);
+  --surface-inset: var(--muted);
+  --text-primary: var(--foreground);
+  --text-secondary: var(--muted-foreground);
 }
 
-.reader-root[data-theme="sepia"] {
+[data-paper="sepia"] {
   --reader-bg: #faf6ef;
   --reader-fg: #3b332b;
   --reader-muted: #756958;
   --reader-surface: #fffdf8;
   --reader-border: #e8dfd0;
+  --reader-primary: #80512e;
+  --reader-on-primary: #fffaf1;
 }
 
-.reader-root[data-theme="green"] {
+[data-paper="green"] {
   --reader-bg: #e9f1e1;
   --reader-fg: #26301f;
   --reader-muted: #566448;
   --reader-surface: #f1f7ea;
   --reader-border: #d2dfc3;
+  --reader-primary: #356044;
+  --reader-on-primary: #f5ffef;
 }
 
-.reader-root[data-theme="gray"] {
+[data-paper="gray"] {
   --reader-bg: #f4f4f5;
   --reader-fg: #18181b;
   --reader-muted: #64646f;
   --reader-surface: #fafafa;
   --reader-border: #e4e4e7;
+  --reader-primary: #495665;
+  --reader-on-primary: #ffffff;
 }
 
-.reader-root[data-theme="night"],
-.reader-root[data-theme="ink"] {
-  --primary: var(--theme-primary-dark);
-  --primary-foreground: var(--theme-primary-dark-fg);
-  --ring: var(--theme-primary-dark);
+[data-paper="night"] {
+  --reader-bg: #101519;
+  --reader-fg: #c9d3d8;
+  --reader-muted: #98a7af;
+  --reader-surface: #192126;
+  --reader-border: #303d44;
+  --reader-primary: #94c8d2;
+  --reader-on-primary: #112e34;
 }
 
-.reader-root[data-theme="night"] {
-  --reader-bg: #0b0b0c;
-  --reader-fg: #d4d4d8;
-  --reader-muted: #a1a1aa;
-  --reader-surface: #121214;
-  --reader-border: #27272a;
+[data-paper="ink"] {
+  --reader-bg: #201e1d;
+  --reader-fg: #d9d2c9;
+  --reader-muted: #b4a89c;
+  --reader-surface: #2a2724;
+  --reader-border: #433c35;
+  --reader-primary: #d9b995;
+  --reader-on-primary: #382511;
 }
 
-.reader-root[data-theme="ink"] {
-  --reader-bg: #1c1c1e;
-  --reader-fg: #d4d4d8;
-  --reader-muted: #8a8a90;
-  --reader-surface: #242426;
-  --reader-border: #34343a;
+.paper-choice {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding-block: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.paper-choice[aria-pressed=true] { color: var(--primary); font-weight: 600; }
+.paper-sample, .paper-chip { color: var(--reader-fg); background: var(--reader-bg); }
+.paper-chip {
+  width: min(100%, 54px);
+  height: 40px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  border: 1px solid color-mix(in oklab, var(--reader-fg) 24%, var(--reader-bg));
+  border-radius: 12px;
+}
+.paper-chip > * { grid-area: 1 / 1; }
+.paper-chip svg { color: var(--reader-primary); stroke-width: 3; }
+.paper-chip {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+}
+.paper-choice[aria-pressed=true] .paper-chip {
+  outline-color: var(--primary);
+  outline-offset: 3px;
+}
+.paper-choice[aria-pressed=true] .paper-chip > span,
+[aria-pressed=false] > .paper-chip svg { opacity: 0; scale: .68; }
+:root[data-motion=full] :is(.paper-chip, .paper-chip > *) {
+  transition: outline-color 160ms, outline-offset 220ms var(--motion-enter), opacity 150ms, scale 240ms var(--shape-ease);
+}
+:root[data-motion=full] .paper-choice:active > .paper-chip { scale: .93; }
+:root[data-motion=full] :is(.reader-paper, .paper-sample, .reader-tools, .reader-root:not(.reader-drawer)) {
+  transition: background-color 200ms, color 200ms, border-color 180ms, box-shadow 200ms, transform 300ms, border-radius 220ms var(--motion-enter);
 }
 
-/* 段落：点击后「画出」主题色虚线。
-   虚线画在行内文字上：每一行文字多长，虚线就多长，文字结束虚线就停。 */
+.reader-ornament {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--reader-muted);
+  margin-top: 24px;
+}
+.reader-ornament::before, .reader-ornament::after {
+  content: '';
+  width: 58px;
+  height: 1px;
+  background: var(--reader-border);
+}
+.reader-root[data-quiet] .reader-para { cursor: text; }
+.reader-root[data-quiet] .reader-para-text { background: none; }
+.reader-root[data-quiet] .reader-mark { background: transparent; color: inherit; }
+@media (min-width: 768px) {
+  .reader-root { background: color-mix(in srgb, var(--reader-bg), var(--reader-fg) 4%); }
+  .reader-paper {
+    background: var(--reader-bg);
+    box-shadow: 0 0 0 48px var(--reader-bg), 0 4px 36px 48px #172b400a;
+    clip-path: inset(-24px -44px -48px round 18px);
+  }
+}
 .reader-paragraph {
   content-visibility: auto;
   contain-intrinsic-size: auto 3em;
 }
 
 .reader-para {
+  line-break: strict;
+  text-autospace: normal;
   position: relative;
   margin-inline: -0.5rem;
   padding-inline: 0.5rem;
@@ -446,40 +513,27 @@
 }
 
 .reader-para-text {
-  padding-bottom: 0.2em;
-  background-image: repeating-linear-gradient(90deg, var(--reader-line, transparent) 0 5px, transparent 5px 10px);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  --reader-line: color-mix(in srgb, var(--reader-fg) 34%, transparent);
+  background-image: repeating-linear-gradient(90deg, var(--reader-line) 0 3px, transparent 3px 6px);
   background-repeat: no-repeat;
-  background-position: 0 100%;
-  background-size: 0% 1.5px;
+  background-position: left bottom;
+  background-size: 100% 0;
+  transition: background-color 180ms ease-out;
 }
 
-.reader-para:hover .reader-para-text {
-  --reader-line: color-mix(in oklab, var(--reader-fg) 24%, transparent);
-  background-size: 100% 1.5px;
+.reader-para:is([data-comments], [data-active]) .reader-para-text {
+  background-size: 100% 1px;
 }
 
-.reader-para[data-comments="true"] .reader-para-text {
-  --reader-line: color-mix(in oklab, var(--reader-fg) 38%, transparent);
-  background-size: 100% 1.5px;
+@media (hover: hover) {
+  .reader-para:hover .reader-para-text { background-size: 100% 1px; }
 }
 
-.reader-para[data-active="true"] {
-  background-color: color-mix(in oklab, var(--primary) 10%, transparent);
-}
-
-.reader-para[data-active="true"] .reader-para-text {
-  --reader-line: var(--primary);
-  background-size: 100% 2px;
-  animation: reader-draw 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes reader-draw {
-  from {
-    background-size: 0% 2px;
-  }
-  to {
-    background-size: 100% 2px;
-  }
+.reader-para[data-active] .reader-para-text {
+  background-color: color-mix(in srgb, var(--reader-fg) 9%, transparent);
+  transition-duration: 115ms;
 }
 
 .reader-mark {

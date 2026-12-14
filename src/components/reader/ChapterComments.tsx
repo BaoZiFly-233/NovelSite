@@ -1,12 +1,12 @@
 import { Frown, Meh, Smile } from 'lucide-react'
 
 import { Separator } from '@/components/ui/separator'
+import { MaterialButton, MaterialButtonGroup } from '@/components/ui/material-button'
 
 import { CommentThread } from '@/components/social/CommentThread'
-import { cn } from '@/lib/utils'
 import { useContentSnapshot } from '@/lib/content-context'
 import { type ChapterRatingValue, useReaderService } from '@/services/reader.service'
-import { useThread } from '@/services/social.service'
+import { useState } from 'react'
 import type { Book, Chapter } from '@/types'
 
 const OPTIONS: { id: ChapterRatingValue; label: string; icon: typeof Smile }[] = [
@@ -17,46 +17,46 @@ const OPTIONS: { id: ChapterRatingValue; label: string; icon: typeof Smile }[] =
 
 /** 章评区：章节评价 + 评论列表 */
 export function ChapterComments({ book, chapter }: { book: Book; chapter: Chapter }) {
-  const thread = useThread('chapter', chapter.id)
-  const initial = useContentSnapshot()?.rating
+  const snapshot = useContentSnapshot()
+  const initial = snapshot?.rating
   const rating = useReaderService((s) => s.ratings[chapter.id]) ?? initial
   const rate = useReaderService((s) => s.rateChapter)
 
-  const total = thread.reduce((n, c) => n + 1 + c.replies.length, 0)
+  const [total, setTotal] = useState(snapshot?.chapterCommentCount ?? 0)
 
   return (
-    <section className="mt-16 font-sans">
+    <section className="chapter-comments mt-16 font-sans">
       <Separator className="my-10" />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-bold">章评 · {total} 条</h2>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">本章评价</span>
-          {OPTIONS.map((o) => (
-            <button
-              key={o.id}
-              onClick={() => rate(chapter.id, o.id)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors',
-                rating?.mine === o.id ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted',
-              )}
-            >
-              <o.icon className="size-3.5" />
-              {o.label}
-              <span className="tabular-nums opacity-70">{rating?.[o.id] ?? 0}</span>
-            </button>
-          ))}
+      <div className="chapter-comment-heading">
+        <h2 className="flex items-center gap-2 text-lg font-bold">{book.format === 'comic' ? '本话评论' : '章评'}<span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground tabular-nums">{total} 条</span></h2>
+        <div className="chapter-feedback">
+          <span className="text-xs text-muted-foreground">{book.format === 'comic' ? '本话评价' : '本章评价'}</span>
+          <MaterialButtonGroup className="breeze-m3 chapter-rating" variant="connected" size="sm" aria-label={book.format === 'comic' ? '本话评价' : '本章评价'}
+            selectionMode="single" value={rating?.mine ?? null}
+            onChange={(_, value) => {
+              const option = OPTIONS.find(item => item.id === (value ?? rating?.mine))
+              if (option) void rate(chapter.id, option.id)
+            }}>
+            {OPTIONS.map(({ id, label, icon: Icon }) => (
+              <MaterialButton key={id} value={id} variant="tonal" size="sm" startIcon={<Icon size={18} aria-hidden />}>
+                {label}<span className="ml-1.5 text-xs tabular-nums opacity-75">{rating?.[id] ?? 0}</span>
+              </MaterialButton>
+            ))}
+          </MaterialButtonGroup>
         </div>
       </div>
 
-      <div className="mt-6">
+      <div className="mt-4">
         <CommentThread
+          key={chapter.id}
           targetType="chapter"
+          onTotal={setTotal}
           targetId={chapter.id}
           bookId={book.id}
           chapterId={chapter.id}
           ownerId={book.authorId}
-          placeholder="聊聊这一章…"
+          placeholder={book.format === 'comic' ? '聊聊这一话…' : '聊聊这一章…'}
           initialCount={8}
         />
       </div>

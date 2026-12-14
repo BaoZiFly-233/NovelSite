@@ -1,17 +1,21 @@
 import { Check, Headphones, RotateCcw, Square, Upload } from 'lucide-react'
-import { useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
+import { DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
+import { ReaderDrawer } from './ReaderDrawer'
 import { Slider } from '@/components/ui/slider'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { FontSizeControl } from './FontSizeControl'
 import { Switch } from '@/components/ui/switch'
-import { useMediaQuery } from '@/hooks/use-media-query'
 import { findFont, loadLocalFont, READER_FONTS } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
-import { READER_THEMES, useReaderService } from '@/services/reader.service'
+import { useReaderService } from '@/services/reader.service'
+import { PaperPicker } from './PaperPicker'
 
 interface ReaderSettingsPanelProps {
+  comic?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   tts?: {
@@ -19,13 +23,33 @@ interface ReaderSettingsPanelProps {
     speaking: boolean
     speakFrom: (index: number) => void
     stop: () => void
+    remainingSeconds: number
+    setSleepTimer: (minutes: number) => void
   }
 }
 
 /** 阅读设置：主题 / 开源字体 / 字号 / 行距 / 段距 / 页宽 / 段评 / 弹幕 / 朗读 */
-export function ReaderSettingsPanel({ open, onOpenChange, tts }: ReaderSettingsPanelProps) {
-  const isDesktop = useMediaQuery('(min-width: 1024px)')
-  const settings = useReaderService((s) => s.settings)
+export function ReaderSettingsPanel({ open, onOpenChange, tts, comic }: ReaderSettingsPanelProps) {
+  const saved = useReaderService((s) => s.settings)
+  const [preview, setPreview] = useState<Partial<typeof saved> | null>(null)
+  const settings = { ...saved, ...preview }
+  const previewSetting = (key: 'fontSize' | 'lineHeight' | 'paraSpacing' | 'pageWidth' | 'danmakuOpacity' | 'ttsRate') =>
+    (value: number | null) => setPreview(value === null ? null : { [key]: value })
+  useLayoutEffect(() => {
+    if (!preview || !open) return
+    const article = document.querySelector<HTMLElement>('.reader-paper')
+    if (!article) return
+    const { fontSize, lineHeight, paraSpacing, pageWidth } = preview
+    if (fontSize) article.style.setProperty('--preview-size', `${fontSize}px`)
+    if (lineHeight) article.style.setProperty('--preview-line', String(lineHeight))
+    const layout = article.closest<HTMLElement>('.reader-layout')
+    if (pageWidth) layout?.style.setProperty('--preview-width', `${pageWidth}px`)
+    if (paraSpacing) article.style.setProperty('--preview-gap', `${paraSpacing}em`)
+    return () => {
+      layout?.style.removeProperty('--preview-width')
+      for (const key of ['size', 'line', 'gap']) article.style.removeProperty(`--preview-${key}`)
+    }
+  }, [preview, open])
   const setSetting = useReaderService((s) => s.setSetting)
   const resetSettings = useReaderService((s) => s.resetSettings)
   const customFonts = useReaderService((s) => s.customFonts)
@@ -48,38 +72,32 @@ export function ReaderSettingsPanel({ open, onOpenChange, tts }: ReaderSettingsP
   }
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} direction={isDesktop ? 'right' : 'bottom'}>
-      <DrawerContent className={cn(isDesktop ? 'h-full w-[380px] max-w-none' : 'max-h-[82vh]')}>
+    <ReaderDrawer panel="settings" open={open} onOpenChange={onOpenChange}>
         <DrawerHeader className="border-b pb-3 text-left">
           <DrawerTitle className="">阅读设置</DrawerTitle>
           <DrawerDescription>设置会自动保存在本机</DrawerDescription>
         </DrawerHeader>
 
-        <div className="space-y-6 overflow-y-auto p-4">
-          {/* 主题 */}
-          <section>
-            <h3 className="mb-2.5 text-xs font-medium text-muted-foreground">背景主题</h3>
-            <div className="grid grid-cols-6 gap-2">
-              {READER_THEMES.map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setSetting('theme', t.id)}
-                  style={{ backgroundColor: t.bg, color: t.fg }}
-                  className={cn(
-                    'flex aspect-square flex-col items-center justify-center rounded-full border text-sm transition-transform',
-                    settings.theme === t.id ? 'scale-105 ring-2 ring-primary ring-offset-2 ring-offset-background' : 'border-border/80',
-                  )}
-                  aria-label={t.name}
-                >
-                  文
-                </button>
-              ))}
+        <ScrollArea className="flex-1" overscrollContain>
+        <div className="space-y-6 p-4">
+          <section className="space-y-3">
+            <h3 className="text-xs font-medium text-muted-foreground">阅读方式</h3>
+            {comic ? <ComicSettings /> : <><div className="grid grid-cols-2 gap-2">
+              {(['scroll', 'page'] as const).map(mode => <Button key={mode} variant={settings.readingMode === mode ? 'default' : 'outline'} size="sm" aria-pressed={settings.readingMode === mode} onClick={() => setSetting('readingMode', mode)}>{mode === 'scroll' ? '连续滚动' : '整屏翻页'}</Button>)}
             </div>
-            <p className="mt-2 text-center text-[11px] text-muted-foreground">{READER_THEMES.find((t) => t.id === settings.theme)?.name}</p>
+            {settings.readingMode === 'page' && <>
+              <p className="text-xs text-muted-foreground">左右滑动、轻点正文两侧或使用方向键翻页。点中间可查看段评。</p>
+              <div className="flex flex-wrap items-center gap-2 text-xs">两侧点击区{([20,30,40] as const).map(value => <Button size="xs" key={value} aria-pressed={settings.pageEdge === value} variant={settings.pageEdge === value ? 'default' : 'outline'} onClick={() => setSetting('pageEdge',value)}>{value}%</Button>)}</div>
+              <ToggleRow label="平滑翻页" desc="关闭全站界面动效时自动停用" checked={settings.smoothPage} onChange={value => setSetting('smoothPage',value)} />
+            </>}
+            <ToggleRow label="首行缩进" desc="每段首行缩进两个汉字" checked={settings.firstLineIndent} onChange={value => setSetting('firstLineIndent', value)} />
+            </>}
           </section>
+          {/* 主题 */}
+          <PaperPicker />
 
           {/* 字体 */}
-          <section>
+          {!comic && <section>
             <div className="mb-2.5 flex items-center justify-between">
               <h3 className="text-xs font-medium text-muted-foreground">字体 · 全部为开源字体</h3>
               <Button variant="ghost" size="xs" onClick={() => fileRef.current?.click()}>
@@ -124,47 +142,45 @@ export function ReaderSettingsPanel({ open, onOpenChange, tts }: ReaderSettingsP
                 )
               })}
             </div>
-          </section>
+          </section>}
 
           {/* 字号 / 行距 / 段距 / 页宽 */}
           <section className="space-y-4">
+            {!comic && <>
             <SliderRow label="字号" value={`${settings.fontSize}px`}>
-              <Slider value={[settings.fontSize]} min={14} max={28} step={1} onValueChange={([v]) => setSetting('fontSize', v ?? 18)} />
+              <FontSizeControl onPreview={previewSetting('fontSize')} />
             </SliderRow>
             <SliderRow label="行距" value={settings.lineHeight.toFixed(1)}>
-              <Slider value={[settings.lineHeight]} min={1.5} max={2.4} step={0.1} onValueChange={([v]) => setSetting('lineHeight', v ?? 1.9)} />
+              <Slider label="行距" value={saved.lineHeight} onPreview={previewSetting('lineHeight')} min={1.5} max={2.4} step={0.1} onValueChange={value => setSetting('lineHeight', value)} />
             </SliderRow>
             <SliderRow label="段距" value={`${settings.paraSpacing.toFixed(1)}em`}>
-              <Slider value={[settings.paraSpacing]} min={0.4} max={1.6} step={0.1} onValueChange={([v]) => setSetting('paraSpacing', v ?? 0.9)} />
+              <Slider label="段距" value={saved.paraSpacing} onPreview={previewSetting('paraSpacing')} min={0.4} max={1.6} step={0.1} onValueChange={value => setSetting('paraSpacing', value)} />
             </SliderRow>
+            </>}
             <SliderRow label="页面宽度" value={`${settings.pageWidth}px`}>
-              <Slider value={[settings.pageWidth]} min={560} max={1000} step={20} onValueChange={([v]) => setSetting('pageWidth', v ?? 720)} />
+              <Slider label="页面宽度" value={saved.pageWidth} onPreview={previewSetting('pageWidth')} min={560} max={1000} step={20} onValueChange={value => setSetting('pageWidth', value)} />
             </SliderRow>
           </section>
 
           {/* 段评 / 弹幕 */}
           <section className="space-y-3">
             <ToggleRow
-              label="段落内显示热评"
-              desc="在正文里直接显示该段最热的一条段评"
-              checked={settings.showInlineHot}
-              onChange={(v) => setSetting('showInlineHot', v)}
-            />
-            <ToggleRow
-              label="段落旁显示评论数"
-              desc="有评论的段落会一直带一条虚线"
+              label={comic ? '画页下方显示评论数' : '段尾显示评论数'}
+              desc={comic ? '只在有页评时显示数量' : '仅标记已有评论的段落'}
               checked={settings.showParaCount}
               onChange={(v) => setSetting('showParaCount', v)}
             />
-            <ToggleRow label="弹幕" desc="本章弹幕会在正文上方飘过" checked={settings.danmaku} onChange={(v) => setSetting('danmaku', v)} />
+            <ToggleRow label="弹幕" desc={comic ? '只显示当前画页的弹幕' : '本章弹幕会在正文上方飘过'} checked={settings.danmaku} onChange={(v) => setSetting('danmaku', v)} />
             {settings.danmaku && (
               <SliderRow label="弹幕不透明度" value={`${Math.round(settings.danmakuOpacity * 100)}%`}>
                 <Slider
-                  value={[settings.danmakuOpacity]}
+                  label="弹幕不透明度"
+                  value={saved.danmakuOpacity}
+                  onPreview={previewSetting('danmakuOpacity')}
                   min={0.2}
                   max={1}
                   step={0.05}
-                  onValueChange={([v]) => setSetting('danmakuOpacity', v ?? 0.55)}
+                  onValueChange={value => setSetting('danmakuOpacity', value)}
                 />
               </SliderRow>
             )}
@@ -189,22 +205,59 @@ export function ReaderSettingsPanel({ open, onOpenChange, tts }: ReaderSettingsP
                 </span>
               </div>
               <SliderRow label="语速" value={`${settings.ttsRate}x`}>
-                <Slider value={[settings.ttsRate]} min={0.6} max={2} step={0.1} onValueChange={([v]) => setSetting('ttsRate', v ?? 1)} />
+                <Slider label="语速" value={saved.ttsRate} onPreview={previewSetting('ttsRate')} min={0.6} max={2} step={0.1} onValueChange={value => setSetting('ttsRate', value)} />
               </SliderRow>
+              <ToggleRow label="朗读跟随" desc="突出当前段落，自动滚动到正在朗读的位置" checked={settings.ttsFollow} onChange={value => setSetting('ttsFollow', value)} />
+              <label className="flex items-center justify-between gap-3 text-sm">
+                睡眠定时
+                <select className="rounded-md border bg-background px-2 py-1 text-xs" aria-label="朗读睡眠定时" disabled={!tts.speaking} value={tts.remainingSeconds ? String(Math.ceil(tts.remainingSeconds / 60)) : '0'} onChange={event => tts.setSleepTimer(Number(event.target.value))}>
+                  <option value="0">不定时</option>
+                  {tts.remainingSeconds > 0 && ![5, 15, 30, 60].includes(Math.ceil(tts.remainingSeconds / 60)) && <option value={Math.ceil(tts.remainingSeconds / 60)}>剩余 {Math.ceil(tts.remainingSeconds / 60)} 分钟</option>}
+                  {[5, 15, 30, 60].map(minutes => <option key={minutes} value={minutes}>{minutes} 分钟</option>)}
+                </select>
+              </label>
+              <p className="text-[11px] text-muted-foreground">语速从下一段生效。定时结束后停止朗读。</p>
             </section>
           )}
 
           <div className="flex items-center justify-between border-t pt-3 text-[11px] text-muted-foreground">
-            <span>当前字体：{current.name}</span>
+            <span>{comic ? '漫画与小说共用纸色和页面宽度' : `当前字体：${current.name}`}</span>
             <Button variant="ghost" size="xs" onClick={resetSettings}>
               <RotateCcw className="size-3.5" />
               恢复默认
             </Button>
           </div>
         </div>
-      </DrawerContent>
-    </Drawer>
+        </ScrollArea>
+    </ReaderDrawer>
   )
+}
+
+function ComicSettings() {
+  const { comicMode, comicFit } = useReaderService(state => state.settings)
+  const setSetting = useReaderService(state => state.setSetting)
+  const [fullscreen, setFullscreen] = useState(() => typeof document !== 'undefined' && !!document.fullscreenElement)
+  useEffect(() => {
+    const update = () => setFullscreen(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', update)
+    return () => document.removeEventListener('fullscreenchange', update)
+  }, [])
+  return <>
+    <div className="grid grid-cols-2 gap-2">
+      {(['strip', 'single'] as const).map(mode => <Button key={mode} variant={comicMode === mode ? 'default' : 'outline'} size="sm" aria-pressed={comicMode === mode}
+        onClick={() => setSetting('comicMode', mode)}>{mode === 'strip' ? '连续阅读' : '单页阅读'}</Button>)}
+    </div>
+    <p className="text-[11px] text-muted-foreground">点图放大，双击缩放。单页模式可左右滑动或用图下方的大按钮翻页，首尾页可切换话数。</p>
+    <h3 className="text-xs font-medium text-muted-foreground">画页尺寸</h3>
+    <div className="grid grid-cols-3 gap-2">
+      {(['screen', 'width', 'original'] as const).map((fit, index) => <Button key={fit} size="sm" variant={comicFit === fit ? 'default' : 'outline'} aria-pressed={comicFit === fit}
+        onClick={() => setSetting('comicFit', fit)}>{['适应屏幕', '适应宽度', '原始尺寸'][index]}</Button>)}
+    </div>
+    {typeof document !== 'undefined' && document.fullscreenEnabled && <ToggleRow label="全屏阅读" desc="按 Esc 可退出全屏" checked={fullscreen} onChange={value => {
+      const result = value ? document.documentElement.requestFullscreen() : document.exitFullscreen()
+      void result.catch(() => toast.error('浏览器未能切换全屏'))
+    }} />}
+  </>
 }
 
 function SliderRow({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
@@ -226,7 +279,7 @@ function ToggleRow({ label, desc, checked, onChange }: { label: string; desc: st
         <span className="block text-sm">{label}</span>
         <span className="block text-[11px] text-muted-foreground">{desc}</span>
       </span>
-      <Switch checked={checked} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
     </label>
   )
 }

@@ -1,0 +1,46 @@
+.breeze-page:has(.support-page) { width: min(1212px, 94%); }
+.dark .breeze-page:has(.support-page) { background: #101b2c; }
+.dark .support-categories { background: #18263b; color: #edf5fb; border: 1px solid #40536e; }
+.dark .support-categories [data-highlighted] { background: #40536e; }
+.dark .support-categories [data-state='checked'] { background: #515465; }
+.support-page {
+  --support-outline: color-mix(in srgb, var(--quiet) 42%, transparent);
+  padding: clamp(24px, 3vw, 36px) clamp(14px, 2.4vw, 30px) 0;
+}
+.support-card {
+  border: 1px solid var(--support-outline);
+  border-radius: 16px;
+  background: var(--card);
+  padding: clamp(16px, 2vw, 24px);
+}
+.dark .support-card { --card: #18263b; --support-outline: #40536e; --muted-foreground: #bbcce3; }
+.support-form fieldset { margin-top: 14px; }
+.support-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+.support-form :is([data-slot='input-control'], [data-slot='textarea-control'], [data-slot='select-trigger']), .support-upload {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 9px;
+  background: var(--card);
+  border: 1px solid var(--support-outline);
+  box-shadow: none;
+  font-size: 14px;
+}
+.support-form :is([data-slot='input-control'], [data-slot='textarea-control'], [data-slot='select-trigger'], .support-upload):focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 15%, transparent);
+}
+.support-form [data-slot='input'] { min-height: 44px; }
+.support-form [data-slot='textarea'] { min-height: 156px; padding-block: 12px; resize: vertical; }
+.support-upload { display: flex; align-items: center; gap: 10px; padding: 10px 13px; cursor: pointer; }
+.support-upload:hover { border-color: var(--ring); color: var(--primary); }
+.support-device { padding: 16px; background: var(--wash); font-size: 13px; line-height: 1.7; border-radius: 12px; }
+.dark .support-device { background: #253852; }
+:root[data-motion='full'] .support-device { transition: opacity 180ms, translate 250ms var(--motion-enter); }
+@starting-style {
+  :root[data-motion='full'] .support-device { opacity: 0; translate: 0 -6px; }
+}
+@media (max-width: 639px) {
+  .support-form :is([data-slot='input'],[data-slot='textarea']) { font-size: 16px; }
+  .support-form [data-slot='textarea'] { min-height: 124px; }
+  .support-device { padding: 12px; }
+}

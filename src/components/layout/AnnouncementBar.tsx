@@ -1,68 +1,34 @@
-import { X } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useMotionMode } from '@/lib/route-motion'
+import { Megaphone } from 'lucide-react'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import { useContentSnapshot } from '@/lib/content-context'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { ANNOUNCEMENTS } from '@/config/site'
-
-const KEY = 'zhiyuan-announcement-dismissed'
-
-/** 顶部公告条：站内活动 / 更新 / 招募 轮播 */
 export function AnnouncementBar() {
-  const motion = useMotionMode()
-  const [index, setIndex] = useState(0)
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem(KEY) === '1'
-    } catch {
-      return false
-    }
-  })
-
-  useEffect(() => {
-    if (dismissed || motion !== 'full') return
-    const t = window.setInterval(() => setIndex((v) => (v + 1) % ANNOUNCEMENTS.length), 5500)
-    return () => window.clearInterval(t)
-  }, [dismissed, motion])
-
-  if (dismissed) return null
-  const a = ANNOUNCEMENTS[index] ?? ANNOUNCEMENTS[0]!
-
+  const snapshot = useContentSnapshot()
+  const occupied = new Set(snapshot?.hero?.map(slide => slide.href))
+  const promotions = snapshot?.promos?.filter(promo => {
+    if (occupied.has(promo.href)) return false
+    occupied.add(promo.href)
+    return true
+  }) ?? []
+  const announcements = snapshot?.announcements ?? []
+  if (!promotions.length && !announcements.length) return null
   return (
-    <div className="border-b border-border bg-muted/40">
-      <div className="mx-auto flex h-8 max-w-[1280px] items-center gap-2 px-3 sm:px-6">
-        <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px]">
-          {a.tag}
-        </Badge>
-        <Link
-          key={a.id}
-          to={a.href}
-          className="min-w-0 flex-1 truncate text-xs text-muted-foreground transition-colors hover:text-foreground animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none"
-        >
-          {a.text}
-        </Link>
-        <span className="hidden shrink-0 text-[10px] text-muted-foreground tabular-nums sm:inline">
-          {index + 1}/{ANNOUNCEMENTS.length}
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground"
-          onClick={() => {
-            setDismissed(true)
-            try {
-              sessionStorage.setItem(KEY, '1')
-            } catch {
-              /* ignore */
-            }
-          }}
-          aria-label="关闭公告"
-        >
-          <X className="size-3.5" />
-        </Button>
-      </div>
-    </div>
+    <Accordion type="single" collapsible className="breeze-paper !py-1">
+      <AccordionItem value="news">
+        <AccordionTrigger className="items-center gap-3">
+          <Megaphone className="size-4 shrink-0 text-primary" />
+          <span className="shrink-0">站内消息</span>
+          <span className="truncate font-normal text-muted-foreground">{announcements[0]?.text ?? promotions[0]?.title}</span>
+        </AccordionTrigger>
+        <AccordionContent className="grid gap-3 py-3 sm:grid-cols-2">
+          {announcements.map(item => <div key={item.id} className="[overflow-wrap:anywhere]">
+            <span className="mr-2 text-primary">{item.tag || '公告'}</span>
+            {item.href?.startsWith('/') && !item.href.startsWith('//') ? <Link to={item.href}>{item.text}</Link> : item.text}
+          </div>)}
+          {promotions.map(item => <Link key={item.id} to={item.href} data-promo-id={item.id}>{item.title} · {item.cta}</Link>)}
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   )
 }

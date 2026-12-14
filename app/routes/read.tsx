@@ -1,8 +1,5 @@
 import type { ClientLoaderFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router'
 import { useLoaderData } from 'react-router'
-import { useEffect, useState } from 'react'
-import { publicRequest } from '@/lib/api'
-import type { Comment, User } from '@/types'
 
 import { ContentProvider } from '@/lib/content-context'
 import ReaderPage from '@/pages/ReaderPage'
@@ -35,20 +32,9 @@ export async function clientLoader({ params, serverLoader }: ClientLoaderFunctio
 }
 
 export default function ReadRoute() {
-  const { snapshot, chapterId, chapter } = useLoaderData<typeof loader>()
-  const [discussion, setDiscussion] = useState<{ id: string; comments: Comment[]; users: Record<string, User> }>()
-  useEffect(() => {
-    if (!chapter) return
-    const controller = new AbortController()
-    publicRequest<(Comment & { author?: User })[]>(`chapters/${encodeURIComponent(chapterId)}/comments?limit=200`, 'GET', controller.signal)
-      .then((comments) => {
-        const users = Object.fromEntries(comments.flatMap((item) => item.author ? [[item.author.id, item.author]] : []))
-        if (!controller.signal.aborted) setDiscussion({ id: chapterId, comments, users })
-      }).catch(() => {})
-    return () => controller.abort()
-  }, [chapterId, chapter])
+  const { snapshot } = useLoaderData<typeof loader>()
   return (
-    <ContentProvider value={discussion?.id === chapterId ? { ...snapshot, comments: discussion.comments, users: discussion.users } : snapshot}>
+    <ContentProvider value={snapshot}>
       <ReaderPage />
     </ContentProvider>
   )

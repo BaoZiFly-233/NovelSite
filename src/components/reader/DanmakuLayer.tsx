@@ -18,11 +18,9 @@ const LANES = 5
 let flySeq = 0
 
 /** 弹幕层：固定在视口上方，pointer-events-none，不影响阅读与点击 */
-export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; enabled: boolean; opacity: number }) {
+export function DanmakuLayer({ chapter, enabled, opacity, page }: { chapter: Chapter; enabled: boolean; opacity: number; page?: number }) {
   const userDanmaku = useReaderService((s) => s.danmaku)
-  const [items, setItems] = useState<Flying[]>([])
-
-  const list = useMemo(() => userDanmaku.filter((item) => item.chapterId === chapter.id), [chapter.id, userDanmaku])
+  const list = useMemo(() => userDanmaku.filter(item => item.chapterId === chapter.id && (page === undefined || item.paraIndex === page)), [chapter.id, page, userDanmaku])
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -31,11 +29,12 @@ export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; 
     return () => controller.abort()
   }, [chapter.id, enabled])
 
+  return enabled && list.length > 0 ? <FlyingDanmaku key={`${chapter.id}:${page}`} list={list} opacity={opacity} /> : null
+}
+
+function FlyingDanmaku({ list, opacity }: { list: Danmaku[]; opacity: number }) {
+  const [items, setItems] = useState<Flying[]>([])
   useEffect(() => {
-    if (!enabled || !list.length) {
-      setItems([])
-      return
-    }
     let i = 0
     const push = () => {
       const d = list[i]
@@ -46,18 +45,19 @@ export function DanmakuLayer({ chapter, enabled, opacity }: { chapter: Chapter; 
         { key: `${d.id}-${++flySeq}`, text: d.text, lane: Math.floor(Math.random() * LANES), duration: 9 + Math.random() * 5 },
       ])
     }
-    push()
+    const first = window.setTimeout(push, 0)
     const timer = window.setInterval(push, 1700)
-    return () => window.clearInterval(timer)
-  }, [enabled, list])
+    return () => { window.clearTimeout(first); window.clearInterval(timer) }
+  }, [list])
 
-  if (!enabled || items.length === 0) return null
+  if (items.length === 0) return null
 
   return (
     <div className="danmaku-layer fixed inset-x-0 top-12 bottom-0 z-20" style={{ opacity }} aria-hidden="true">
       {items.map((d) => (
         <div
           key={d.key}
+          onAnimationEnd={() => setItems(previous => previous.filter(item => item.key !== d.key))}
           className="danmaku-item rounded-full px-2 text-sm font-medium"
           style={
             {

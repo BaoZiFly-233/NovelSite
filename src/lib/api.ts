@@ -2,9 +2,14 @@ import type { Book, Chapter, User } from '@/types'
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 export const TOKEN_KEY = 'zhiyuan-api-token'
+export const SESSION_KEY = 'zhiyuan-session-id'
+const LOGOUT_KEY = 'zhiyuan-pending-logout'
+let sessionId: string | null = null
+let sessionRevision = 0
+let mutations = Promise.resolve()
 
 export interface ApiAuthResult {
-  token: string
+  sessionId: string
   expiresAt: string
   user: import('@/types').User
 }
@@ -14,27 +19,65 @@ export function apiUrl(path: string): string {
 }
 
 export function assetUrl(path: string): string {
-  if (path.startsWith('/hero/')) return path
+  if (path.startsWith('/hero/') || path.startsWith('/tieba/')) return path
   if (!path || /^(https?:|data:|blob:)/.test(path)) return path
   return API_BASE ? `${API_BASE}${path.startsWith('/') ? path : `/${path}`}` : path
 }
 
 export function getApiToken(): string | null {
-  if (typeof window === 'undefined') return null
-  return window.localStorage.getItem(TOKEN_KEY)
+  return typeof window === 'undefined' ? null : sessionId
 }
 
 function token(): string | null {
   return getApiToken()
 }
 
-export function setApiToken(value: string | null): void {
+export function setApiToken(value: string | null, publish = true): void {
   if (typeof window === 'undefined') return
-  if (value) window.localStorage.setItem(TOKEN_KEY, value)
-  else {
+  const changed = sessionId !== value
+  sessionId = value
+  if (changed) sessionRevision += 1
+  try {
     window.localStorage.removeItem(TOKEN_KEY)
-    window.dispatchEvent(new Event('session-ended'))
-  }
+    if (publish) {
+      if (value) window.localStorage.setItem(SESSION_KEY, value)
+      else window.localStorage.removeItem(SESSION_KEY)
+    }
+  } catch {}
+  if (changed || !value) window.dispatchEvent(new Event('session-ended'))
+}
+
+function mutateSession<Result>(action: () => Promise<Result>): Promise<Result> {
+  const execute = () => typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request('novelsite:session', action) : action()
+  const result = mutations.then(execute, execute)
+  mutations = result.then(() => {}, () => {})
+  return result
+}
+
+export interface BrowserSession { user: User | null; sessionId: string | null }
+
+export async function restoreApiSession(): Promise<BrowserSession> {
+  let legacy: string | null = null
+  try { legacy = localStorage.getItem(TOKEN_KEY) } catch {}
+  return mutateSession(async () => {
+    const revision = sessionRevision
+    let pendingLogout: string | null = null
+    try { pendingLogout = localStorage.getItem(LOGOUT_KEY) } catch {}
+    if (pendingLogout) {
+      await finishLogout(pendingLogout)
+    }
+    let response = await fetch(apiUrl('/api/v1/auth/session'), { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+    if (!response.ok) throw await readError(response, '无法确认登录状态')
+    let result = (await response.json()).data as BrowserSession
+    if (!result.user && legacy) {
+      response = await fetch(apiUrl('/api/v1/auth/session'), { method: 'POST', credentials: 'include', headers: { 'x-session-mode': 'cookie', authorization: `Bearer ${legacy}` }, signal: AbortSignal.timeout(10_000) })
+      if (response.ok) result = (await response.json()).data as BrowserSession
+      else if (response.status !== 401) throw await readError(response, '无法迁移登录状态')
+    }
+    if (revision !== sessionRevision) throw new Error('登录账号已更改')
+    setApiToken(result.sessionId)
+    return result
+  })
 }
 
 async function ensureToken(): Promise<string> {
@@ -59,7 +102,9 @@ async function readError(res: Response, fallback: string) {
 export async function authPost<Result>(path: string, body: unknown): Promise<Result> {
   const res = await fetch(apiUrl('/api/v1/auth/' + path), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    credentials: 'include',
+    cache: 'no-store',
+    headers: { 'content-type': 'application/json', 'x-session-mode': 'cookie', ...(token() ? { 'x-session-id': token()! } : {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
   })
@@ -68,43 +113,59 @@ export async function authPost<Result>(path: string, body: unknown): Promise<Res
 }
 
 async function authenticate(action: 'login' | 'register', body: unknown) {
-  const previous = token()
-  const result = await authPost<ApiAuthResult>(action, body)
-  if (previous !== token()) throw new Error('登录账号已更改，请刷新页面')
-  if (!result?.token || typeof result.token !== 'string' || !result.user?.id || !result.user.handle ||
-    !result.user.name || !['reader', 'author', 'admin'].includes(result.user.role) || !(Date.parse(result.expiresAt) > Date.now())) {
-    throw new Error('未收到登录确认，请重新登录')
-  }
-  setApiToken(result.token)
-  return result
+  return mutateSession(async () => {
+    const previous = token()
+    const result = await authPost<ApiAuthResult>(action, body)
+    if (previous !== token()) throw new Error('登录账号已更改，请刷新页面')
+    if (!result?.sessionId || typeof result.sessionId !== 'string' || !result.user?.id || !result.user.handle ||
+      !result.user.name || !['reader', 'author', 'admin'].includes(result.user.role) || !(Date.parse(result.expiresAt) > Date.now())) {
+      throw new Error('未收到登录确认，请重新登录')
+    }
+    setApiToken(result.sessionId)
+    try { localStorage.removeItem(LOGOUT_KEY) } catch {}
+    document.cookie = 'novelsite-logout=; Path=/; Max-Age=0; SameSite=Lax'
+    return result
+  })
 }
 
 export function apiLogin(login: string, password: string) {
   return authenticate('login', { login, password })
 }
 
-export function apiRegister(input: { name: string; password: string; handle?: string; email?: string; code?: string }) {
+export function apiRegister(input: { name: string; password: string; handle?: string; email?: string; code?: string; invitation?: string }) {
   return authenticate('register', input)
 }
 
+export function saveSticker(url: string, saved: boolean, commentId?: string) {
+  return apiRequest<string[]>('me/stickers', 'PUT', { url, saved, commentId })
+}
+
+function withDeadline(ms: number, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(ms)
+  return signal ? AbortSignal.any([signal, deadline]) : deadline
+}
+
 export async function publicRequest<T>(path: string, method = 'GET', signal?: AbortSignal): Promise<T> {
-  const response = await fetch(apiUrl('/api/v1/' + path), { method, signal: signal ?? AbortSignal.timeout(15_000) })
+  const response = await fetch(apiUrl('/api/v1/' + path), { method, credentials: 'omit', signal: withDeadline(15_000, signal) })
   if (!response.ok) throw await readError(response, '加载失败')
   return (await response.json()).data as T
 }
 
-export async function apiRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function apiRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const bearer = await ensureToken()
+  const multipart = body instanceof FormData
   const res = await fetch(apiUrl('/api/v1/' + path), {
     method,
-    headers: { authorization: 'Bearer ' + bearer, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(20_000),
+    credentials: 'include',
+    cache: 'no-store',
+    headers: { 'x-session-mode': 'cookie', 'x-session-id': bearer, ...(body === undefined || multipart ? {} : { 'content-type': 'application/json' }) },
+    body: multipart ? body : JSON.stringify(body),
+    signal: withDeadline(20_000, signal),
     keepalive: method === 'PUT' && path.startsWith('me/progress/'),
   })
   if (!res.ok) {
     const error = await readError(res, '请求失败，请稍后重试')
-    if (res.status === 401 && error.code === 'UNAUTHORIZED' && bearer === token()) setApiToken(null)
+    if ((res.status === 401 || error.code === 'SESSION_CHANGED') && bearer === token()) setApiToken(null)
     throw error
   }
   const payload = await res.json() as { data?: T }
@@ -119,23 +180,31 @@ export function apiMe() {
 
 export async function apiLogout(): Promise<void> {
   const bearer = token()
+  try { if (bearer) localStorage.setItem(LOGOUT_KEY, bearer) } catch {}
+  if (bearer) document.cookie = `novelsite-logout=${encodeURIComponent(bearer)}; Path=/; SameSite=Lax`
   setApiToken(null)
   if (!bearer) return
-  try {
-    await fetch(apiUrl('/api/v1/auth/logout'), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${bearer}` },
-    })
-  } catch {
-    /* 网络失败也清除本地令牌 */
-  }
+  await mutateSession(() => finishLogout(bearer))
+}
+
+async function finishLogout(bearer: string): Promise<void> {
+  const response = await fetch(apiUrl('/api/v1/auth/logout'), {
+    method: 'POST',
+    credentials: 'include',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10_000),
+    headers: { 'x-session-mode': 'cookie', 'x-session-id': bearer },
+  })
+  if (!response.ok && response.status !== 401 && response.status !== 409) throw await readError(response, '退出未完成，请联网后重试')
+  try { if (localStorage.getItem(LOGOUT_KEY) === bearer) localStorage.removeItem(LOGOUT_KEY) } catch {}
+  document.cookie = 'novelsite-logout=; Path=/; Max-Age=0; SameSite=Lax'
 }
 
 export function apiUpdateProfile(patch: Record<string, unknown>) {
   return apiRequest<User>('users/me', 'PATCH', patch)
 }
 
-export async function uploadImage(file: File, purpose: 'image' | 'avatar' | 'cover' = 'image'): Promise<string> {
+export async function uploadImage(file: File, purpose: 'image' | 'avatar' | 'cover' | 'banner' | 'comic' = 'image', signal?: AbortSignal, rawPath = false): Promise<string> {
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) throw new Error('只支持 PNG / JPEG / WebP / GIF 图片')
   if (file.size > 4 * 1024 * 1024) throw new Error('图片不能超过 4MB')
 
@@ -143,12 +212,13 @@ export async function uploadImage(file: File, purpose: 'image' | 'avatar' | 'cov
   form.set('file', file)
   form.set('purpose', purpose)
   const send = async (bearer: string) =>
-    fetch(apiUrl('/api/v1/uploads'), {
+    fetch(apiUrl(purpose === 'comic' ? '/api/v1/creator/comic-pages' : '/api/v1/uploads'), {
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${bearer}`,
-      },
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'x-session-mode': 'cookie', 'x-session-id': bearer },
       body: form,
+      signal: withDeadline(60_000, signal),
     })
 
   const tokenValue = await ensureToken()
@@ -160,13 +230,15 @@ export async function uploadImage(file: File, purpose: 'image' | 'avatar' | 'cov
   }
   if (!res.ok) throw await readError(res, '上传失败')
   const payload = (await res.json()) as { data?: { url?: string } }
+  if (token() !== tokenValue) throw new Error('登录账号已更改')
   const url = payload.data?.url
   if (!url) throw new Error('上传返回异常')
-  return assetUrl(url)
+  return rawPath ? url : assetUrl(url)
 }
 
 export interface ApiBookInput {
   title: string
+  format?: Book['format']
   category: string
   tags?: string[]
   synopsis: string
@@ -184,6 +256,13 @@ export async function apiPublishChapter(bookId: string, title: string, content: 
   const result = await apiRequest<{ chapter: Chapter }>('books/' + encodeURIComponent(bookId) + '/chapters', 'POST', { title, content, requestId })
   if (!result?.chapter?.id || result.chapter.bookId !== bookId) throw new Error('未收到发布确认，请核对作品目录')
   return result.chapter
+}
+
+export async function apiPublishComic(bookId: string, title: string, pages: string[], requestId: string, signal: AbortSignal) {
+  const result = await apiRequest<{ chapter: Chapter }>(`books/${encodeURIComponent(bookId)}/chapters`, 'POST', { title, pages, requestId }, signal)
+  const chapter = result?.chapter
+  if (!chapter?.id || chapter.bookId !== bookId || chapter.pageCount !== pages.length) throw new Error('未收到完整发布确认，请核对作品目录')
+  return chapter
 }
 
 export function apiPatchBook(id: string, patch: Record<string, unknown>) {

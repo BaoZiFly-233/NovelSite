@@ -2,9 +2,77 @@
 :root {
   --motion-enter: cubic-bezier(.22, 1, .36, 1);
   --motion-leave: cubic-bezier(.4, 0, 1, 1);
+  --shape-ease: cubic-bezier(.2, 1.32, .36, 1);
 }
 
-:root[data-motion="full"] [data-cover-transition] { view-transition-name: book-cover; }
+.expressive-group[data-slot='segmented-control'] { padding: 4px; border-radius: 24px; }
+.expressive-group [data-slot='segmented-control-item'] { height: 36px; min-width: 42px; border-radius: 20px; }
+.expressive-group [data-slot='segmented-control-indicator'] { border-radius: 20px; }
+:root[data-motion='full'] :is(.expressive-group,.catalog-format) [data-slot='segmented-control-indicator'] {
+  transition: border-radius 280ms var(--shape-ease), translate 280ms var(--shape-ease), width 220ms var(--motion-enter), background-color 160ms, color 160ms, border-color 160ms;
+}
+
+:root[data-motion='full'] :is(.guest-shelf,.page-heading-actions) button[data-shape-state] {
+  transition: border-radius 320ms var(--shape-ease), scale 260ms var(--shape-ease), box-shadow 180ms, background-color 180ms;
+}
+:root[data-motion='full'] :is(.guest-shelf,.page-heading-actions) button[data-shape-state]:active {
+  scale: .955;
+  transition-duration: 85ms;
+}
+:root[data-motion='full'] :is(.guest-shelf,.page-heading-actions) button[data-shape-state] svg {
+  transition: translate 300ms var(--shape-ease), rotate 300ms var(--shape-ease);
+}
+:root[data-motion='full'] :is(.guest-shelf,.page-heading-actions) button[data-shape-state]:is(:hover,:focus-visible) svg {
+  translate: 2px 0;
+  rotate: -6deg;
+}
+
+:root[data-motion='full'] .breeze-m3.filter-choice {
+  transition: border-radius 320ms var(--shape-ease), scale 220ms var(--motion-enter);
+}
+:root[data-motion='full'] .breeze-m3.filter-choice:has(button:active) {
+  scale: .94;
+  transition-duration: 75ms;
+}
+:root[data-motion='full'] .filter-choice button > span:has(> svg) {
+  transition: width 280ms var(--shape-ease), opacity 160ms ease-out;
+}
+:root[data-motion='full'] .breeze-m3.filter-choice::before {
+  transition: background-color 180ms ease-out, box-shadow 160ms ease-out;
+}
+:root[data-motion='full'] button.breeze-m3 {
+  transition: border-radius 240ms var(--shape-ease), background-color 180ms ease-out;
+}
+
+:root[data-motion='full'] .m3-switch input:enabled + span::before {
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+:root[data-motion='full'] .m3-switch input:enabled + span > span {
+  transition: margin 320ms var(--shape-ease);
+}
+:root[data-motion='full'] .m3-switch input:enabled + span > span > span:last-child {
+  transition: width 220ms var(--motion-enter), height 220ms var(--motion-enter);
+}
+
+:root[data-motion='full'] .breeze-m3[data-slot='slider'] {
+  --slide-time: 240ms;
+}
+:root[data-motion='full'] .breeze-m3[data-slot='slider'][data-dragging] {
+  --slide-time: 0ms;
+}
+.breeze-m3[data-slot='slider'] input { touch-action: pan-y; }
+:root[data-motion='full'] .breeze-m3[data-slot='slider'] > span:first-child > span {
+  transition: width var(--slide-time) var(--motion-enter), inset-inline-start var(--slide-time) var(--motion-enter);
+}
+:root[data-motion='full'] .breeze-m3[data-slot='slider'] > [data-index] {
+  transition: inset-inline-start var(--slide-time) var(--motion-enter), width 180ms var(--shape-ease);
+}
+:root[data-motion='full'] .breeze-m3[data-slot='slider'] > [data-pressed] {
+  width: 8px;
+}
+
+
+:root[data-motion="full"] :is([data-cover-transition], [data-cover-return]) { view-transition-name: book-cover; }
 :root[data-motion="full"] [data-site-header] { view-transition-name: site-header; }
 :root[data-motion="full"] [data-site-tabs] { view-transition-name: site-tabs; }
 
@@ -15,7 +83,7 @@
   animation: page-in 240ms var(--motion-enter) both;
 }
 ::view-transition-group(book-cover) {
-  animation-duration: 240ms;
+  animation-duration: 320ms;
   animation-timing-function: var(--motion-enter);
 }
 ::view-transition-group(site-header), ::view-transition-group(site-tabs) {
@@ -47,11 +115,24 @@
   to { transform: scaleX(.92); }
 }
 
-:root[data-motion="full"] [data-slot="tabs-content"]:not([hidden]) {
-  animation: tab-enter 180ms var(--motion-enter);
+[data-slot="tabs-content"][data-activation-direction]:not([data-activation-direction="none"], [hidden]) {
+  transition: opacity 180ms var(--motion-enter), transform 180ms var(--motion-enter);
+  @starting-style {
+    opacity: .55;
+    transform: translateY(4px);
+  }
 }
-@keyframes tab-enter {
-  from { opacity: .55; transform: translateY(4px); }
+:root[data-motion="full"] [data-hero-enter] .hero-copy {
+  animation: hero-copy-in 320ms var(--motion-enter) 45ms backwards;
+}
+@keyframes hero-copy-in {
+  from { opacity: .45; transform: translateY(9px); }
+}
+:root[data-motion="full"] [data-hero-enter] [data-hero-layout="cover"] > img {
+  animation: hero-art-in 620ms var(--motion-enter);
+}
+@keyframes hero-art-in {
+  from { transform: scale(1.05); }
 }
 @media (hover: hover) and (pointer: fine) {
   :root[data-motion="full"] a:hover [data-book-id] {
@@ -97,10 +178,42 @@
 }
 
 .ui-motion-modal {
+  --ui-enter-time: 240ms;
+  --ui-exit-time: 150ms;
+  --ui-enter-y: 12px;
+  --ui-scale: .98;
+  transition: opacity var(--ui-enter-time) var(--motion-enter), transform var(--ui-enter-time) var(--motion-enter);
+}
+
+.ui-motion-overlay[data-slot='dialog-backdrop'] {
   --ui-enter-time: 200ms;
-  --ui-exit-time: 130ms;
-  --ui-enter-y: 8px;
-  --ui-scale: .975;
+  --ui-exit-time: 150ms;
+  transition: opacity var(--ui-enter-time) ease-out;
+}
+
+:is(.ui-motion-modal, .ui-motion-overlay[data-slot='dialog-backdrop']):is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+
+:is(.ui-motion-modal, .ui-motion-overlay[data-slot='dialog-backdrop'])[data-ending-style] {
+  transition-duration: var(--ui-exit-time);
+  transition-timing-function: var(--motion-leave);
+}
+
+.ui-motion-modal[data-starting-style] {
+  transform: translateY(var(--ui-enter-y)) scale(var(--ui-scale));
+}
+
+.ui-motion-modal[data-ending-style] {
+  transform: translateY(var(--ui-exit-y)) scale(var(--ui-scale));
+}
+
+@media (max-width: 639px) {
+  .ui-motion-modal[data-bottom-stick] {
+    --ui-enter-y: 48px;
+    --ui-exit-y: 32px;
+    --ui-scale: 1;
+  }
 }
 
 .ui-motion-sheet {
@@ -128,20 +241,20 @@
 }
 
 /* 打开：Radix 的 open / delayed-open，Base UI 的 open（instant 不播） */
-:is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="open"], [data-state="delayed-open"], [data-open]):not([data-instant]) {
+:is(.ui-motion-pop, .ui-motion-sheet):is([data-state="open"], [data-state="delayed-open"], [data-open]):not([data-instant]) {
   animation: ui-surface-in var(--ui-enter-time) var(--motion-enter) var(--ui-enter-delay) backwards;
 }
 
 /* 关闭 */
-:is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="closed"], [data-closed]) {
+:is(.ui-motion-pop, .ui-motion-sheet):is([data-state="closed"], [data-closed]) {
   animation: ui-surface-out var(--ui-exit-time) var(--motion-leave) forwards;
 }
 
-.ui-motion-overlay:is([data-state="open"], [data-open]) {
+.ui-motion-overlay:not([data-slot='dialog-backdrop']):is([data-state="open"], [data-open]) {
   animation: ui-overlay-in var(--ui-enter-time) ease-out;
 }
 
-.ui-motion-overlay:is([data-state="closed"], [data-closed]) {
+.ui-motion-overlay:not([data-slot='dialog-backdrop']):is([data-state="closed"], [data-closed]) {
   animation: ui-overlay-out var(--ui-exit-time) ease-in forwards;
 }
 
@@ -175,38 +288,24 @@
   to { opacity: 0; }
 }
 
-/* The system preference and the user's explicit choice resolve to one mode. */
-:root[data-motion="light"] :is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet) {
-  --ui-enter-time: 120ms;
-  --ui-enter-delay: 0ms;
-  --ui-exit-time: 90ms;
-}
-:root[data-motion="light"] :is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="open"], [data-state="delayed-open"], [data-open]):not([data-instant]) {
-  animation-name: ui-fade-in;
-}
-:root[data-motion="light"] :is(.ui-motion-pop, .ui-motion-modal, .ui-motion-sheet):is([data-state="closed"], [data-closed]) {
-  animation-name: ui-fade-out;
-}
 :root:not([data-motion="full"]) {
   scroll-behavior: auto;
 }
 :root:not([data-motion="full"]) :is(.animate-pulse, .animate-marquee, .animate-skeleton, .danmaku-item, .animate-in, .animate-out) {
   animation: none !important;
 }
-:root[data-motion="light"] * {
-  transition-property: color, background-color, border-color, opacity !important;
-  scroll-behavior: auto !important;
+:root[data-motion="off"] *:not(:where(.chapter-nav button span)),
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
 }
-:root[data-motion="light"] .route-pending {
-  animation: ui-fade-in 100ms ease-out 180ms backwards;
-}
-:root[data-motion="light"] [data-vaul-drawer] {
-  animation-duration: 1ms !important;
+:root[data-motion="off"] .chapter-nav button span {
+  animation-duration: 0s !important;
+  animation-fill-mode: none !important;
 }
 :root[data-motion="off"] *,
 :root[data-motion="off"] *::before,
 :root[data-motion="off"] *::after {
-  animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
 }
@@ -216,3 +315,10 @@
 :root:not([data-motion="full"])::view-transition-new(*) {
   animation: none !important;
 }
+@keyframes guide-cast-expand {
+  from { height: 0; opacity: 0; }
+  to { height: var(--radix-collapsible-content-height); opacity: 1; }
+}
+
+:root[data-motion="full"] .guide-cast[data-state="open"] { animation: guide-cast-expand 240ms ease-out; }
+:root[data-motion="full"] .guide-cast[data-state="closed"] { animation: guide-cast-expand 180ms ease-in reverse; }

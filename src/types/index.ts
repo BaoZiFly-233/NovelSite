@@ -4,6 +4,10 @@
  */
 
 export type CategoryId =
+  | '东方玄幻'
+  | '西方奇幻'
+  | '都市现实'
+  | '未分类'
   | '玄幻'
   | '仙侠'
   | '奇幻'
@@ -20,6 +24,7 @@ export type CategoryId =
 export type BookStatus = 'serial' | 'done'
 
 export interface Book {
+  readingGuide?: import('../../shared/contracts/guide').ReadingGuide
   id: string
   title: string
   author: string
@@ -29,6 +34,8 @@ export interface Book {
   status: BookStatus
   /** 单位：万字 */
   wordCount: number
+  format?: import('../../shared/contracts/reader').WorkFormat
+  pageCount?: number
   chapters: number
   views: number
   /** 10 分制 */
@@ -70,10 +77,14 @@ export interface Comment {
   /** paragraph: `${chapterId}:${paraIndex}`；其余为对应实体 id */
   targetId: string
   authorId: string
+  author?: { id: string; name: string; hue: number; avatarUrl?: string | null; level?: number }
+  pinned?: boolean
   content: string
   createdAt: string
+  updatedAt?: string
   likes: number
-  /** 回复某条根评论 */
+  media?: import('../../shared/contracts/comment').CommentMedia[]
+  originalParagraph?: number
   replyToId?: string
   replyToUserId?: string
   bookId?: string
@@ -102,6 +113,9 @@ export interface User {
   location?: string
   joinedAt: string
   exp: number
+  profileBanner?: import('../../shared/contracts/profile').ProfileBanner
+  profileBannerUrl?: string
+  stats?: { books: number; posts: number; comments: number; reviews: number; booklists: number; likesReceived: number }
 }
 
 export interface Post {
@@ -131,6 +145,7 @@ export interface Review {
 }
 
 export interface BookList {
+  recommendations?: Record<string, string>
   id: string
   title: string
   description: string
@@ -209,14 +224,20 @@ export interface ReaderSettings {
   lineHeight: number
   paraSpacing: number
   pageWidth: number
-  theme: ReaderTheme
-  /** 在正文内显示段评热评 */
-  showInlineHot: boolean
-  /** 段落右侧显示评论数 */
+  dayPaper: Exclude<ReaderTheme, 'night' | 'ink'>
+  comicMode: 'strip' | 'single'
+  comicFit: 'screen' | 'width' | 'original'
+  nightPaper: Extract<ReaderTheme, 'night' | 'ink'>
+  /** 段尾显示评论数 */
   showParaCount: boolean
   danmaku: boolean
   danmakuOpacity: number
   ttsRate: number
+  readingMode: 'scroll' | 'page'
+  pageEdge: 20 | 30 | 40
+  smoothPage: boolean
+  firstLineIndent: boolean
+  ttsFollow: boolean
 }
 
 export interface ShelfItem {
@@ -259,6 +280,8 @@ export interface Note {
   chapterIndex: number
   chapterTitle: string
   paraIndex: number
+  startOffset?: number | null
+  endOffset?: number | null
   text: string
   thought: string
   createdAt: string

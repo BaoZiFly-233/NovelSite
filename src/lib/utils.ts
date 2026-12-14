@@ -8,9 +8,16 @@ export function formatCount(n: number): string {
 }
 
 /** 字数（万字） */
+export function formatLength(book: { format?: string; pageCount?: number; wordCount: number }) {
+  return book.format === 'comic' ? `${book.pageCount ?? 0} 页` : formatWords(book.wordCount)
+}
+
+const wordUnits = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })
+
 export function formatWords(wan: number): string {
-  if (wan >= 10000) return (wan / 10000).toFixed(1).replace(/\.0$/, '') + '亿字'
-  return `${wan}万字`
+  if (wan < 0.1) return `${Math.round(wan * 10000)}字`
+  if (wan >= 10000) return `${wordUnits.format(wan / 10000)}亿字`
+  return `${wordUnits.format(wan)}万字`
 }
 
 export function pad2(n: number): string {

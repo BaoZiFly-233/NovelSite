@@ -9,7 +9,8 @@ import { toast } from 'sonner'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
 import { optimisticMutate } from '@/lib/optimistic-mutate'
-import type { Bookmark, Danmaku, Note, ReaderFont, ReaderSettings, ReaderTheme, ReadProgress } from '@/types'
+import type { Bookmark, Danmaku, Note, ReaderFont, ReaderSettings, ReadProgress } from '@/types'
+import { paperPreferences } from '@/lib/reader-paper'
 
 /**
  * 阅读服务
@@ -17,27 +18,24 @@ import type { Bookmark, Danmaku, Note, ReaderFont, ReaderSettings, ReaderTheme, 
  * ─ 阅读进度、书签、划线笔记、弹幕、阅读时长统计
  */
 
-export const READER_THEMES: { id: ReaderTheme; name: string; bg: string; fg: string }[] = [
-  { id: 'white', name: '纯白', bg: '#ffffff', fg: '#09090b' },
-  { id: 'sepia', name: '羊皮纸', bg: '#faf6ef', fg: '#3b332b' },
-  { id: 'green', name: '护眼', bg: '#e9f1e1', fg: '#26301f' },
-  { id: 'gray', name: '灰调', bg: '#f4f4f5', fg: '#18181b' },
-  { id: 'night', name: '夜间', bg: '#0b0b0c', fg: '#d4d4d8' },
-  { id: 'ink', name: '墨色', bg: '#1c1c1e', fg: '#d4d4d8' },
-]
-
 export const DEFAULT_SETTINGS: ReaderSettings = {
   fontId: 'kai',
   fontSize: 18,
   lineHeight: 1.9,
   paraSpacing: 0.9,
   pageWidth: 720,
-  theme: 'white',
-  showInlineHot: true,
+  ...paperPreferences(),
+  comicMode: 'strip',
+  comicFit: 'screen',
   showParaCount: true,
   danmaku: true,
   danmakuOpacity: 0.5,
   ttsRate: 1,
+  readingMode: 'scroll',
+  pageEdge: 20,
+  smoothPage: true,
+  firstLineIndent: true,
+  ttsFollow: true,
 }
 
 export type ChapterRatingValue = 'good' | 'normal' | 'bad'
@@ -161,7 +159,10 @@ export const useReaderService = create<ReaderState>()(
       storage: persistStorage,
       skipHydration: true,
       partialize: (state) => ({ settings: state.settings }),
-      merge: (saved, state) => ({ ...state, settings: { ...DEFAULT_SETTINGS, ...(saved as Partial<ReaderState>)?.settings } }),
+      merge: (saved, state) => {
+        const settings = (saved as Partial<ReaderState>)?.settings
+        return { ...state, settings: { ...DEFAULT_SETTINGS, ...settings, ...paperPreferences(settings) } }
+      },
     },
   ),
 )

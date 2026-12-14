@@ -1,0 +1,35 @@
+.guest-shelf {
+  --md-sys-color-on-primary-fixed-variant: #004e60;
+  --md-sys-color-primary-fixed-dim: #52d5fa;
+  --md-sys-color-primary-fixed: #b4ebff;
+  --md-sys-color-secondary-fixed: #def6ff;
+  --md-sys-color-on-tertiary-fixed-variant: #365386;
+  --md-sys-color-tertiary: #7898d6;
+  --shelf-spring: cubic-bezier(.2, 1.38, .35, 1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-block: clamp(24px, 6svh, 72px);
+}
+.guest-shelf h1 { margin-top: 26px; font-size: clamp(22px, 5.9vw, 36px); line-height: 1.35; font-weight: 700; text-wrap: balance; }
+.guest-shelf p { max-width: 28em; margin: 12px 0 30px; font-size: 16px; line-height: 1.7; text-wrap: balance; color: var(--quiet); }
+.guest-shelf small { display: flex; align-items: center; gap: 6px; margin-top: 24px; color: var(--quiet); font-size: 13px; }
+.guest-shelf button svg.lucide { width: 22px; height: 22px; fill: none; }
+.guest-shelf button:focus-visible { outline: 3px solid var(--md-sys-color-primary); outline-offset: 4px; }
+.guest-shelf .shelf-art { width: min(280px, 64vw, 40svh); overflow: visible; }
+.guest-shelf .shelf-art > g { transform-origin: center; transition: rotate 520ms var(--shelf-spring), scale 480ms var(--shelf-spring), translate 500ms var(--shelf-spring); }
+.guest-shelf .book { transform-box: fill-box; transform: rotate(-9deg); }
+.guest-shelf:has(button:is(:hover,:focus-visible)) .bloom { rotate: 15deg; }
+.guest-shelf:has(button:is(:hover,:focus-visible)) .book { translate: 0 -7px; rotate: 7deg; }
+.guest-shelf:has(button:is(:hover,:focus-visible)) .glints { scale: 1.14; rotate: -6deg; }
+.guest-shelf:has(button:active) .shelf-art > g { scale: .91; transition-duration: 110ms; }
+@starting-style {
+  .guest-shelf .bloom { scale: .72; rotate: -23deg; }
+  .guest-shelf .book { translate: 0 16px; rotate: 12deg; }
+  .guest-shelf .glints { scale: .45; }
+}
+@media (max-width: 520px) {
+  .guest-shelf p { font-size: 15px; max-width: 18em; }
+  .guest-shelf button { padding-inline: clamp(10px, 4vw, 19px); font-size: 16px; }
+}

@@ -15,10 +15,10 @@ interface LevelBadgeProps {
 }
 
 const HEIGHTS: Record<NonNullable<LevelBadgeProps['size']>, number> = {
-  xs: 14,
-  sm: 16,
-  md: 20,
-  lg: 28,
+  xs: 16,
+  sm: 18,
+  md: 23,
+  lg: 32,
   xl: 72,
 }
 
@@ -35,7 +35,7 @@ export function LevelBadge({ level, size = 'md', className }: LevelBadgeProps) {
       <img
         src={src}
         alt={`LV${lv}`}
-        style={{ height: h }}
+        style={{ height: h, width: Math.round(h * 1.86) }}
         onError={() => setFailed(true)}
         className={cn('inline-block w-auto shrink-0 select-none align-middle', className)}
         draggable={false}

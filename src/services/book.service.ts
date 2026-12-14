@@ -4,14 +4,18 @@ import { create } from 'zustand'
 import { apiRequest, getApiToken } from '@/lib/api'
 import { useContentSnapshot } from '@/lib/content-context'
 import { optimisticMutate } from '@/lib/optimistic-mutate'
-import type { Book, Bookmark, CategoryId, Chapter, HistoryItem, Note, ReadProgress, ShelfItem } from '@/types'
+import type { Book, Bookmark, CategoryId, HistoryItem, Note, ReadProgress, ShelfItem } from '@/types'
+import type { ChapterSummary } from '../../shared/contracts/reader'
 import { useReaderService } from './reader.service'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
 
-export type ChapterMeta = Pick<Chapter, 'id' | 'index' | 'title' | 'wordCount' | 'publishedAt' | 'isDemo'>
+export type ChapterMeta = ChapterSummary
+export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'status' | 'format' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null }
 
 export interface Draft {
+  baseVersion?: string | null
+  synced?: boolean
   title: string
   content: string
   updatedAt: string
@@ -28,6 +32,7 @@ interface Library {
 }
 
 interface BookState {
+  libraryBooks: { owner: string; ids: string; books: LibraryBook[] } | null
   shelf: ShelfItem[]
   history: HistoryItem[]
   status: 'loading' | 'ready' | 'error'
@@ -41,7 +46,7 @@ interface BookState {
   clearHistory: () => Promise<void>
 }
 
-const initial = { shelf: [], history: [], busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
+const initial = { libraryBooks: null, shelf: [], history: [], busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
 
 export const useBookService = create<BookState>((set, get) => ({
   ...initial,
@@ -144,13 +149,6 @@ export function useChapters(bookId: string | undefined) {
 export function useChapter(bookId: string | undefined, chapterId: string | undefined) {
   const chapter = useContentSnapshot()?.chapterById?.[chapterId ?? '']
   return chapter?.bookId === bookId ? chapter : undefined
-}
-
-export function searchBooks(books: Book[], query: string): Book[] {
-  const key = query.trim().toLowerCase()
-  if (!key) return []
-  return books.filter((book) => [book.title, book.author, book.category, ...book.tags, book.synopsis]
-    .some((text) => text.toLowerCase().includes(key)))
 }
 
 export type RankType = 'hot' | 'rise' | 'new' | 'done'

@@ -1,4 +1,4 @@
-const VERSION = 'novelsite-reader-v3'
+const VERSION = 'novelsite-reader-v4'
 const PAGE_CACHE = VERSION + '-pages'
 const ASSET_CACHE = VERSION + '-assets'
 const FONT_CACHE = VERSION + '-fonts'
@@ -62,6 +62,12 @@ self.addEventListener('fetch', (event) => {
         allowed = libraries.get(event.clientId)?.has(payload?.data?.book?.id)
       }
       if (allowed && cacheable) event.waitUntil(store(name, request, response.clone(), asset ? name === FONT_CACHE ? 128 : 160 : 5).catch(() => {}))
+      if (reader && allowed && response.ok && !cacheable && request.mode === 'navigate') {
+        event.waitUntil((async () => {
+          const anonymous = await fetch(new Request(request.url, { credentials: 'omit', headers: { accept: 'text/html' } }))
+          if (anonymous.ok && !/no-store|private/.test(anonymous.headers.get('cache-control') ?? '')) await store(PAGE_CACHE, request, anonymous, 5)
+        })().catch(() => {}))
+      }
       return response
     } catch (error) {
       const cached = await (await caches.open(name)).match(request)

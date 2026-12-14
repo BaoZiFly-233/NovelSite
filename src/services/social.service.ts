@@ -1,17 +1,17 @@
 import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import { apiRequest, getApiToken } from '@/lib/api'
+import { apiRequest, getApiToken, publicRequest } from '@/lib/api'
 import { useContentSnapshot } from '@/lib/content-context'
 import { mergeById } from '@/lib/utils'
 import { optimisticMutate } from '@/lib/optimistic-mutate'
-import type { BookList, Comment, CommentTargetType, Review } from '@/types'
+import type { BookList, Comment, Review } from '@/types'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
 
-type AddComment = Omit<Comment, 'id' | 'authorId' | 'likes' | 'createdAt'>
+type AddComment = Omit<Comment, 'id' | 'authorId' | 'likes' | 'createdAt'> & { requestId?: string }
 type AddReview = Pick<Review, 'bookId' | 'title' | 'content' | 'rating'>
-type AddList = Pick<BookList, 'title' | 'description' | 'bookIds' | 'tags'>
+type AddList = Pick<BookList, 'title' | 'description' | 'bookIds' | 'tags' | 'recommendations'>
 type LikeKind = 'comments' | 'reviews' | 'booklists'
 
 interface SocialState {
@@ -26,13 +26,15 @@ interface SocialState {
   comments: Comment[]
   reviews: Review[]
   booklists: BookList[]
+  paragraphStats: Record<string, Record<number, ParaStat>>
+  pinComment: (id: string, pinned: boolean) => Promise<void>
   toggleFollow: (id: string) => void
   toggleLikeComment: (id: string, count?: number) => void
   toggleLikeReview: (id: string, count?: number) => void
   toggleLikeList: (id: string, count?: number) => void
   toggleSaveList: (id: string, count?: number) => void
   deleteReview: (id: string) => void
-  deleteComment: (id: string) => void
+  deleteComment: (id: string) => Promise<boolean>
   addComment: (input: AddComment) => Promise<Comment | null>
   addReview: (input: AddReview) => Promise<Review | null>
   createBookList: (input: AddList) => Promise<BookList | null>
@@ -72,16 +74,27 @@ export const useSocialService = create<SocialState>((set, get) => {
         set({ [field[kind]]: membership(get()[field[kind]], id, !liked), likes: { ...get().likes, [id]: Math.max(0, previous + (liked ? -1 : 1)) } })
         return () => set({ [field[kind]]: membership(get()[field[kind]], id, liked), likes: { ...get().likes, [id]: previous } })
       },
-      request: () => apiRequest<{ liked: boolean; likes: number }>(`${kind}/${encodeURIComponent(id)}/like`, 'POST'),
+      request: () => apiRequest<{ liked: boolean; likes: number }>(`${kind}/${encodeURIComponent(id)}/like`, kind === 'comments' ? 'PUT' : 'POST', kind === 'comments' ? { liked: get().likedComments.includes(id) } : undefined),
       commit: (result) => set({ [field[kind]]: membership(get()[field[kind]], id, result.liked), likes: { ...get().likes, [id]: result.likes } }),
     })
   }
   async function remove(kind: 'comments' | 'reviews', id: string) {
-    if (await mutate(`${kind}/${encodeURIComponent(id)}`, undefined, 'DELETE')) set({ removed: [...get().removed, id] })
+    if (!await mutate(`${kind}/${encodeURIComponent(id)}`, undefined, 'DELETE')) return false
+    const deleted = kind === 'comments' && get().comments.find(item => item.id === id)
+    set({ removed: [...get().removed, id], comments: deleted ? get().comments.map(item => item.replyToId === id ? { ...item, replyToId: deleted.replyToId } : item) : get().comments })
+    return true
   }
   return {
     following: [], likedComments: [], likedReviews: [], likedLists: [], savedLists: [],
-    comments: [], reviews: [], booklists: [], likes: {}, saves: {}, removed: [],
+    comments: [], reviews: [], booklists: [], likes: {}, saves: {}, removed: [], paragraphStats: {},
+    async pinComment(id, pinned) {
+      const result = await mutate<{ chapterId: string; paraIndex: number }>(`comments/${encodeURIComponent(id)}/pin`, { pinned }, 'PUT')
+      if (!result) return
+      set(state => ({ comments: state.comments.map(comment => comment.chapterId === result.chapterId && comment.paraIndex === result.paraIndex ? { ...comment, pinned: comment.id === id && pinned } : comment) }))
+      const stats = await publicRequest<Record<number, ParaStat>>(`comments/paragraph-stats/${encodeURIComponent(result.chapterId)}`).catch(() => null)
+      if (stats) set(state => ({ paragraphStats: { ...state.paragraphStats, [result.chapterId]: stats } }))
+      toast.success(pinned ? '已置顶段评' : '已取消置顶')
+    },
     async toggleFollow(id) {
       const result = await mutate<{ following: boolean; myFollowing: number }>(`users/${encodeURIComponent(id)}/follow`)
       if (!result) return
@@ -110,7 +123,9 @@ export const useSocialService = create<SocialState>((set, get) => {
     },
     async addComment(input) {
       const comment = await mutate<Comment>('comments', input)
-      if (comment?.id) set({ comments: [comment, ...get().comments] })
+      if (comment?.id && !get().comments.some(item => item.id === comment.id)) {
+        set({ comments: [comment, ...get().comments] })
+      }
       return comment
     },
     async addReview(input) {
@@ -126,18 +141,7 @@ export const useSocialService = create<SocialState>((set, get) => {
   }
 })
 
-export interface CommentNode extends Comment { replies: CommentNode[] }
-
-export function buildThread(comments: Comment[], targetType: CommentTargetType, targetId: string, sort: 'hot' | 'new' = 'hot') {
-  const items = comments.filter((comment) => comment.targetType === targetType && comment.targetId === targetId)
-  const roots = new Map<string, CommentNode>()
-  for (const item of items) if (!item.replyToId) roots.set(item.id, { ...item, replies: [] })
-  for (const item of items) if (item.replyToId) roots.get(item.replyToId)?.replies.push({ ...item, replies: [] })
-  for (const root of roots.values()) root.replies.sort((first, second) => first.createdAt.localeCompare(second.createdAt))
-  return [...roots.values()].sort((first, second) => sort === 'hot' ? second.likes - first.likes : second.createdAt.localeCompare(first.createdAt))
-}
-
-export interface ParaStat { count: number; top: Comment | null }
+export interface ParaStat { count: number; authorReplied?: boolean; top: Pick<Comment, 'id' | 'content' | 'likes' | 'authorId' | 'pinned'> | null }
 
 function useComments() {
   const snapshot = useContentSnapshot()?.comments
@@ -146,25 +150,10 @@ function useComments() {
   return useMemo(() => mergeById(comments, snapshot).filter((comment) => !removed.includes(comment.id)), [comments, snapshot, removed])
 }
 
-export function useThread(type: CommentTargetType, id: string, sort: 'hot' | 'new' = 'hot') {
-  const comments = useComments()
-  return useMemo(() => buildThread(comments, type, id, sort), [comments, type, id, sort])
-}
-
 export function useParaStats(chapterId: string) {
   const snapshot = useContentSnapshot()
-  const comments = useComments()
-  return useMemo(() => {
-    const stats: Record<number, ParaStat> = {}
-    for (const comment of comments) {
-      if (comment.targetType !== 'paragraph' || comment.chapterId !== chapterId || comment.paraIndex == null) continue
-      const current = stats[comment.paraIndex] ?? { count: 0, top: null }
-      current.count++
-      if (!comment.replyToId && (!current.top || comment.likes > current.top.likes)) current.top = comment
-      stats[comment.paraIndex] = current
-    }
-    return snapshot?.comments ? stats : { ...snapshot?.paraStats, ...stats }
-  }, [comments, chapterId, snapshot])
+  const remoteStats = useSocialService(state => state.paragraphStats[chapterId])
+  return useMemo(() => ({ ...snapshot?.paraStats, ...remoteStats }), [snapshot, remoteStats])
 }
 
 export function useIsFollowing(userId: string | undefined) {

@@ -1,94 +1,78 @@
-import { Bell, CheckCheck } from 'lucide-react'
+import { ArrowRight, Bell, BellOff, CheckCheck, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useRouteNavigate } from '@/lib/route-motion'
+import { RouteLink } from '@/lib/RouteLink'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import { unreadCount, useNotificationService } from '@/services/notification.service'
+import { useCurrentUser } from '@/services/user.service'
 import { NotificationItem } from '../notification/NotificationItem'
 
 /** 顶部铃铛：未读角标 + 通知预览面板 */
 export function NotificationBell() {
-  const navigate = useRouteNavigate()
+  const me = useCurrentUser()
+  return me ? <AccountNotifications key={me.id} /> : null
+}
+
+function AccountNotifications() {
   const [open, setOpen] = useState(false)
   const items = useNotificationService((s) => s.items)
   const ping = useNotificationService((s) => s.ping)
   const markRead = useNotificationService((s) => s.markRead)
   const markAllRead = useNotificationService((s) => s.markAllRead)
   const unread = unreadCount(items)
-  const [ring, setRing] = useState(false)
-  const [tab, setTab] = useState<'all' | 'unread'>('all')
   const failed = useNotificationService((state) => state.failed)
 
   useEffect(() => {
     if (open) void useNotificationService.getState().refresh()
   }, [open])
 
-  useEffect(() => {
-    if (ping === 0) return
-    setRing(true)
-    const t = window.setTimeout(() => setRing(false), 900)
-    return () => window.clearTimeout(t)
-  }, [ping])
-
-  const list = (tab === 'unread' ? items.filter((n) => !n.read) : items).slice(0, 8)
+  const lists = { all: items.slice(0, 8), unread: items.filter(item => !item.read).slice(0, 8) }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative text-muted-foreground" aria-label={`通知${unread ? `，${unread} 条未读` : ''}`}>
-          <Bell className={cn('size-4 origin-top transition-transform', ring && 'animate-bounce text-primary')} />
+        <Button variant="ghost" size="icon-lg" className="breeze-tool relative" aria-label={`通知${unread ? `，${unread} 条未读` : ''}`}>
+          <Bell key={ping} className={cn('size-5 origin-top', ping > 0 && 'bell-arrival')} />
           {unread > 0 && (
-            <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-primary-foreground">
+            <span className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground ring-2 ring-background">
               {unread > 99 ? '99+' : unread}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] p-0">
-        <div className="flex items-center justify-between border-b px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">通知</span>
-            {unread > 0 && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{unread} 未读</span>}
-          </div>
-          <Button variant="ghost" size="xs" onClick={() => markAllRead('all')} disabled={unread === 0}>
+      <PopoverContent aria-label="通知" align="end" sideOffset={10} collisionPadding={12} className="notification-popover w-[min(380px,calc(100vw-24px))] gap-0 overflow-hidden p-0">
+        <div className="flex items-center justify-between px-4 pt-3 pb-2">
+          <h2 className="text-base font-semibold">通知</h2>
+          <Button variant="ghost" size="sm" className="text-xs text-primary" onClick={() => markAllRead('all')} disabled={unread === 0}>
             <CheckCheck className="size-3.5" />
             全部已读
           </Button>
         </div>
-        <div className="flex gap-1 border-b px-3 py-1.5">
-          {(['all', 'unread'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={cn(
-                'rounded-md px-2 py-0.5 text-xs transition-colors',
-                tab === t ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60',
-              )}
-            >
-              {t === 'all' ? '全部' : '未读'}
-            </button>
-          ))}
-        </div>
-        <ScrollArea className="max-h-[400px]">
-          {list.length ? (
-            <div className="divide-y divide-border/50 p-1">
-              {list.map((n) => (
-                <NotificationItem key={n.id} n={n} onRead={markRead} onClose={() => setOpen(false)} compact />
-              ))}
-            </div>
-          ) : (
-              <p className="px-4 py-10 text-center text-xs text-muted-foreground">{failed ? '通知加载失败' : '暂无通知'}</p>
-          )}
-        </ScrollArea>
+        <Tabs defaultValue="all">
+          <TabsList aria-label="筛选通知" className="mx-3" activateOnFocus>
+            <TabsTrigger value="all">全部</TabsTrigger>
+            <TabsTrigger value="unread">未读{unread > 0 && <span className="text-xs text-primary tabular-nums">{unread}</span>}</TabsTrigger>
+          </TabsList>
+          {(['all', 'unread'] as const).map(filter => <TabsContent key={filter} value={filter}>
+            <ScrollArea className="notification-list">
+              {failed && <div role="status" className="flex items-center justify-center gap-3 p-3 text-sm text-muted-foreground">
+                通知更新失败<Button size="sm" variant="outline" onClick={() => void useNotificationService.getState().refresh()}><RefreshCw />重试</Button>
+              </div>}
+              {lists[filter].length ? <div className="space-y-1 px-2 pb-2">
+                {lists[filter].map(item => <NotificationItem key={item.id} n={item} onRead={markRead} onClose={() => setOpen(false)} compact />)}
+              </div> : !failed && <div role="status" className="grid justify-items-center gap-3 py-10 text-sm text-muted-foreground">
+                <BellOff className="size-6" />{filter === 'unread' ? '没有未读通知' : '暂无通知'}
+              </div>}
+            </ScrollArea>
+          </TabsContent>)}
+        </Tabs>
         <div className="border-t p-1.5">
-          <Button variant="ghost" size="sm" className="w-full text-xs" onClick={() => {
-            setOpen(false)
-            navigate('/notifications')
-          }}>
-            查看全部通知
+          <Button asChild variant="ghost" className="w-full text-sm text-primary">
+            <RouteLink to="/notifications" onClick={() => setOpen(false)}>查看全部通知<ArrowRight /></RouteLink>
           </Button>
         </div>
       </PopoverContent>

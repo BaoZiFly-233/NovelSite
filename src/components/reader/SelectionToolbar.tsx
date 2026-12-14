@@ -12,12 +12,15 @@ interface Selection {
   text: string
   x: number
   y: number
+  below: boolean
   paraIndex: number
+  startOffset: number
+  endOffset: number
 }
 
 interface SelectionToolbarProps {
   containerRef: React.RefObject<HTMLElement | null>
-  onHighlight: (paraIndex: number, text: string, thought: string) => Promise<boolean>
+  onHighlight: (paraIndex: number, text: string, thought: string, startOffset: number, endOffset: number) => Promise<boolean>
   onShare: (paraIndex: number, text: string) => void
 }
 
@@ -29,6 +32,7 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
   const [pending, setPending] = useState<Selection | null>(null)
 
   useEffect(() => {
+    if (noteOpen) return
     let raf = 0
     const handler = () => {
       cancelAnimationFrame(raf)
@@ -38,7 +42,8 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
           setSel(null)
           return
         }
-        const text = s.toString().trim()
+        const raw = s.toString()
+        const text = raw.trim()
         if (text.length < 2 || text.length > 200) {
           setSel(null)
           return
@@ -51,21 +56,47 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
           setSel(null)
           return
         }
+        const count = para.querySelector('.reader-para-count')
+        if (count && range.intersectsNode(count)) {
+          setSel(null)
+          return
+        }
+        const prefix = document.createRange()
+        prefix.selectNodeContents(para)
+        prefix.setEnd(range.startContainer, range.startOffset)
+        const startOffset = prefix.toString().length + raw.length - raw.trimStart().length
         const rect = range.getBoundingClientRect()
+        const viewport = window.visualViewport
+        const top = (viewport?.offsetTop ?? 0) + 74
+        const bottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight) - 20
+        const below = rect.top < top + 70
+        if (rect.bottom < top || rect.top > bottom || (below && rect.bottom + 70 > bottom)) {
+          setSel(null)
+          return
+        }
         setSel({
           text,
-          x: Math.min(window.innerWidth - 150, Math.max(150, rect.left + rect.width / 2)),
-          y: Math.max(60, rect.top - 8),
+          x: rect.left + rect.width / 2,
+          y: below ? rect.bottom + 18 : rect.top - 14,
+          below,
           paraIndex: Number(para.dataset.para),
+          startOffset,
+          endOffset: startOffset + text.length,
         })
       })
     }
     document.addEventListener('selectionchange', handler)
+    window.addEventListener('scroll', handler, { passive: true })
+    window.addEventListener('resize', handler)
+    window.visualViewport?.addEventListener('resize', handler)
     return () => {
       document.removeEventListener('selectionchange', handler)
+      window.removeEventListener('scroll', handler)
+      window.removeEventListener('resize', handler)
+      window.visualViewport?.removeEventListener('resize', handler)
       cancelAnimationFrame(raf)
     }
-  }, [containerRef])
+  }, [containerRef, noteOpen])
 
   const clear = () => {
     window.getSelection()?.removeAllRanges()
@@ -74,7 +105,7 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
 
   const saveNote = async () => {
     if (!pending) return
-    if (!await onHighlight(pending.paraIndex, pending.text, thought.trim())) return
+    if (!await onHighlight(pending.paraIndex, pending.text, thought.trim(), pending.startOffset, pending.endOffset)) return
     setThought('')
     setNoteOpen(false)
     setPending(null)
@@ -85,16 +116,16 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
       {sel &&
         createPortal(
           <div
-            style={{ left: sel.x, top: sel.y }}
+            role="group" aria-label="选中文本操作" data-below={sel.below || undefined}
+            style={{ left: `clamp(var(--edge), ${sel.x}px, 100% - var(--edge))`, top: sel.y }}
             onMouseDown={(e) => e.preventDefault()}
-            className="fixed z-50 flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg animate-in fade-in zoom-in-95 motion-reduce:animate-none"
+            className="reader-selection fixed z-50 flex items-center justify-evenly rounded-3xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
           >
             <Button
               variant="ghost"
               size="xs"
-              onClick={() => {
-                onHighlight(sel.paraIndex, sel.text, '')
-                clear()
+              onClick={async () => {
+                if (await onHighlight(sel.paraIndex, sel.text, '', sel.startOffset, sel.endOffset)) clear()
               }}
             >
               <Highlighter className="size-3.5" />
@@ -105,6 +136,8 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
               size="xs"
               onClick={() => {
                 setPending(sel)
+                clear()
+                setThought('')
                 setNoteOpen(true)
               }}
             >

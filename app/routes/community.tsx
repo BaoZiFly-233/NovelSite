@@ -10,7 +10,7 @@ import { loadCommunity } from '../lib/data.server'
 import { seoMeta, SITE_NAME } from '../lib/seo'
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  return withApiRequest(request, async () => ({ snapshot: await loadCommunity() }))
+  return withApiRequest(request, async () => ({ snapshot: await loadCommunity(request) }))
 }
 
 export default function CommunityRoute() {

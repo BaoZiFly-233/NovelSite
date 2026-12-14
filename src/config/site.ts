@@ -1,14 +1,11 @@
 import type { CategoryId } from '@/types'
+import { siteIdentity } from '../../shared/contracts/site.ts'
 
 /** 站点信息：改名、换文案只改这里 */
 export const SITE = {
-  name: '有男不玩ML',
-  /** 导航栏 / 页脚使用的短名 */
-  short: 'ML据点',
-  tagline: '原创作品据点',
-  desc: '海风团的原创 ML 作品文库。免费阅读，书友交流在贴吧。',
-  since: 2023,
-  helper: '据点小助手',
+  ...siteIdentity,
+  library: siteIdentity.name,
+  tieba: 'https://tieba.baidu.com/f?kw=有男不玩ML&ie=utf-8',
   /** localStorage 键前缀（改动后旧数据会失效） */
   storagePrefix: 'zhiyuan',
 }
@@ -28,9 +25,9 @@ export interface NavItem {
 }
 
 export const NAV: NavItem[] = [
-  { label: '首页', href: '/' },
-  { label: '展览', href: '/browse' },
-  { label: '排行', href: '/ranking' },
+  { label: '发现', href: '/' },
+  { label: '书库', href: '/browse' },
+  { label: '同好广场', href: '/circle' },
   { label: '书架', href: '/shelf' },
   { label: '创作', href: '/creator' },
 ]
@@ -42,6 +39,9 @@ export interface CategoryMeta {
 }
 
 export const CATEGORIES: CategoryMeta[] = [
+  { id: '东方玄幻', icon: 'Sparkles', desc: '玄幻奇幻 · 东方玄幻' },
+  { id: '西方奇幻', icon: 'WandSparkles', desc: '玄幻奇幻 · 西方奇幻' },
+  { id: '都市现实', icon: 'Building2', desc: '都市与现实生活' },
   { id: '玄幻', icon: 'Sparkles', desc: '异世修行，热血成长' },
   { id: '仙侠', icon: 'Cloud', desc: '山水之间，求道长生' },
   { id: '奇幻', icon: 'WandSparkles', desc: '剑与魔法，异界漫游' },
@@ -58,10 +58,18 @@ export const CATEGORIES: CategoryMeta[] = [
 
 export const CATEGORY_NAMES = CATEGORIES.map((c) => c.id)
 
+export function categoryIcon(category: string) {
+  if (category === '玄幻奇幻') return 'Sparkles'
+  return CATEGORIES.find(item => item.id === category)?.icon ?? 'BookOpen'
+}
+
 /** 排序方式 */
 export const SORT_OPTIONS = [
+  { id: 'relevance', label: '相关性优先' },
+  { id: 'new', label: '最新入库' },
+  { id: 'updated', label: '最近更新' },
+  { id: 'chapters', label: '章节最多' },
   { id: 'hot', label: '人气' },
-  { id: 'new', label: '最新' },
   { id: 'rating', label: '评分' },
   { id: 'words', label: '字数' },
 ] as const
@@ -70,10 +78,9 @@ export type SortId = (typeof SORT_OPTIONS)[number]['id']
 
 /** 站内公告（顶部轮播） */
 export const ANNOUNCEMENTS: { id: string; tag: string; text: string; href: string }[] = [
-  { id: 'a1', tag: '活动', text: '春季原创征集「山海之间」开始征稿，不设奖金，只为让好故事被看见', href: '/promote' },
+  { id: 'a1', tag: '活动', text: '春季原创征集「山海之间」开始征稿，不设奖金，只为让好故事被看见', href: '/creator' },
   { id: 'a2', tag: '更新', text: '阅读页上线「段评」：点击任意段落，即可看到虚线下的讨论', href: '/book/b1' },
-  { id: 'a3', tag: '招募', text: '招募校对、美工、前端志愿者，一起用爱发电', href: '/promote#volunteer' },
   { id: 'a4', tag: '共读', text: '第 12 期共读《深空回信》进行中，段评区见', href: '/book/b2' },
 ]
 
-export const HOT_SEARCHES = ['青崖白鹿', '深空回信', '雾岛来信', '段评', '无限流', '群像', '克苏鲁', '日常']
+export const SEARCH_SUGGESTIONS = ['冒险', '成长', '治愈', '科幻', '奇幻']

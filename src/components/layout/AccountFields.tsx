@@ -7,17 +7,21 @@ import { Label } from '@/components/ui/label'
 import { emailError, passwordError, passwordHint } from '@/lib/account-rules'
 import { ApiError, apiRequest, authPost, publicRequest } from '@/lib/api'
 
-export function useMailEnabled(active = true) {
-  const [enabled, setEnabled] = useState(false)
+export function useMailOptions(active = true) {
+  const [options, setOptions] = useState<{ mailEnabled: boolean; emailRequired: boolean }>()
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
-    void publicRequest<{ mailEnabled: boolean }>('auth/options', 'GET', controller.signal)
-      .then((options) => { if (!controller.signal.aborted) setEnabled(options.mailEnabled === true) })
-      .catch(() => { if (!controller.signal.aborted) setEnabled(false) })
+    void publicRequest<{ mailEnabled: boolean; emailRequired: boolean }>('auth/options', 'GET', controller.signal)
+      .then(result => { if (!controller.signal.aborted) setOptions(result) })
+      .catch(() => { if (!controller.signal.aborted) setOptions({ mailEnabled: false, emailRequired: true }) })
     return () => controller.abort()
   }, [active])
-  return enabled
+  return options
+}
+
+export function useMailEnabled() {
+  return useMailOptions()?.mailEnabled
 }
 
 export function accountError(error: unknown) {
@@ -35,7 +39,7 @@ export function AccountField({ id, label, error, hint, type, ...props }: FieldPr
     <div className="min-w-0 space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
       <div className="relative">
-        <Input id={id} name={id} type={secret && visible ? 'text' : type} className={secret ? 'h-10 pr-11' : 'h-10'}
+        <Input id={id} name={id} type={secret && visible ? 'text' : type} className={secret ? 'h-10 [&>input]:h-full [&>input]:pr-11' : 'h-10 [&>input]:h-full'}
           aria-invalid={!!error} aria-describedby={error || hint ? `${id}-note` : undefined} {...props} />
         {secret && (
           <Button type="button" variant="ghost" size="icon-sm" className="absolute top-1 right-1" title={toggle}
@@ -72,7 +76,7 @@ export function validateNewPassword(form: FormData, prefix: string) {
   if (password !== form.get(`${prefix}-confirm`)) return { id: `${prefix}-confirm`, message: '两次输入的密码不一致' }
 }
 
-type EmailPurpose = 'register' | 'bind' | 'reset'
+type EmailPurpose = 'register' | 'bind'
 
 export function EmailFields({ purpose, initial = '', error }: { purpose: EmailPurpose; initial?: string; error?: string }) {
   const [email, setEmail] = useState(initial)
@@ -80,7 +84,6 @@ export function EmailFields({ purpose, initial = '', error }: { purpose: EmailPu
   const [sending, setSending] = useState(false)
   const [problem, setProblem] = useState('')
   const [seconds, setSeconds] = useState(0)
-  const optional = purpose === 'register'
   useEffect(() => {
     if (!seconds) return
     const timer = window.setTimeout(() => setSeconds(seconds - 1), 1000)
@@ -115,9 +118,8 @@ export function EmailFields({ purpose, initial = '', error }: { purpose: EmailPu
   return (
     <div className="space-y-3">
       <AccountField id={`${purpose}-email`} name="email" type="email" autoComplete="email" autoCapitalize="none" readOnly={sending}
-        label={optional ? '邮箱（选填，用于找回密码）' : '邮箱'} value={email} required={!optional} maxLength={254} error={problem || error}
+        label="邮箱" value={email} required maxLength={254} error={problem || error}
         onChange={(event) => { setEmail(event.target.value); setProblem(''); setCode('') }} />
-      {(!optional || email.trim()) && (
         <div className="flex items-end gap-2">
           <div className="min-w-0 flex-1">
             <AccountField id={`${purpose}-code`} name="code" label="邮箱验证码" autoComplete="one-time-code" required
@@ -127,9 +129,8 @@ export function EmailFields({ purpose, initial = '', error }: { purpose: EmailPu
             {sending ? '发送中…' : seconds ? `${seconds} 秒后重发` : '发送验证码'}
           </Button>
         </div>
-      )}
       {seconds > 0 && !problem && <p role="status" className="text-xs text-muted-foreground">
-        {purpose === 'reset' ? '如该邮箱已验证，请查收验证码。' : '请查收验证码。'}验证码 10 分钟内有效。
+        请查收验证码。验证码 10 分钟内有效。
       </p>}
     </div>
   )

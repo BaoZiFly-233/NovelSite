@@ -36,11 +36,6 @@ export function useContentPromos(fallback: Promo[]): Promo[] {
   return snap?.promos ?? (import.meta.env.DEV ? fallback : [])
 }
 
-export function useContentHero(fallback: Promo[]): Promo[] {
-  const snap = useContentSnapshot()
-  return snap?.hero ?? (import.meta.env.DEV ? fallback : [])
-}
-
 export function useContentTopics(fallback: Topic[]): Topic[] {
   const snap = useContentSnapshot()
   return snap?.topics?.length ? snap.topics : fallback

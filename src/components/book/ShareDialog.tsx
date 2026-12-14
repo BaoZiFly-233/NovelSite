@@ -58,7 +58,7 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
                 {book.author} · {book.category}
               </p>
               <div className="mt-2 flex flex-wrap gap-1">
-                {book.tags.slice(0, 3).map((t) => (
+                {book.tags.filter(tag => !tag.startsWith('提示·')).slice(0, 3).map((t) => (
                   <Badge key={t} variant="secondary" className="h-4 px-1.5 text-[10px]">
                     {t}
                   </Badge>

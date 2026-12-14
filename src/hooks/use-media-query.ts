@@ -1,18 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 /** 媒体查询 Hook（SSR 安全） */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => (typeof window !== 'undefined' ? window.matchMedia(query).matches : false))
-
-  useEffect(() => {
-    const mq = window.matchMedia(query)
-    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches)
-    setMatches(mq.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
+  const media = useMemo(() => {
+    const list = typeof window === 'undefined' ? null : window.matchMedia(query)
+    return {
+      subscribe(notify: () => void) {
+        list?.addEventListener('change', notify)
+        return () => list?.removeEventListener('change', notify)
+      },
+      matches: () => list?.matches ?? false,
+    }
   }, [query])
-
-  return matches
+  return useSyncExternalStore(media.subscribe, media.matches, () => false)
 }
 
 /** 防抖值 */

@@ -22,8 +22,8 @@ export async function smoke(base) {
   const button = (label) => click(`button:text-is("${label}") >> nth=0`)
   const visit = async (path) => { await page.goto(base + path); await ready() }
   await visit('/admin')
-  await wait(() => document.querySelector('h2')?.textContent === '用户' || !localStorage.getItem('zhiyuan-api-token'))
-  if (await page.evaluate(() => !localStorage.getItem('zhiyuan-api-token'))) {
+  await wait(() => document.querySelector('h2')?.textContent === '用户' || !document.querySelector('[aria-label="账号菜单"]'))
+  if (await page.evaluate(() => !document.querySelector('[aria-label="账号菜单"]'))) {
     await text('请使用管理员账号登录')
     await button('登录')
     await page.snapshot()
@@ -67,11 +67,11 @@ export async function smoke(base) {
   if (await page.evaluate(() => [...document.querySelectorAll('button')].some((button) => button.textContent === '已在书架'))) {
     await button('已在书架')
     await text('加入书架')
-    await second.waitForFunction(() => !document.querySelector('a[href="/book/b1"]'), undefined, { timeout: 10_000 })
+    await second.waitForFunction(() => !document.querySelector('[data-cover-area="shelf"] a[href="/book/b1"]'), undefined, { timeout: 10_000 })
   }
   await button('加入书架')
   await text('已在书架')
-  await second.waitForFunction(() => !!document.querySelector('a[href="/book/b1"]'), undefined, { timeout: 10_000 })
+  await second.waitForFunction(() => !!document.querySelector('[data-cover-area="shelf"] a[href="/book/b1"]'), undefined, { timeout: 10_000 })
   console.log('BroadcastChannel 跨标签书架同步通过')
 
   await visit('/read/b1/b1-c1')
@@ -84,8 +84,8 @@ export async function smoke(base) {
   await wait(() => performance.getEntriesByType('resource').some((entry) => entry.name.endsWith('/chapters/b1-c2/view')))
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some((entry) => entry.name.includes('/read/b1/b1-c2.data'))), false)
   await second.waitForFunction(() => {
-    const value = localStorage.getItem('zhiyuan-api-token')
-    return !!value
+    const value = localStorage.getItem('zhiyuan-session-id')
+    return !!value && !localStorage.getItem('zhiyuan-api-token') && !document.cookie.includes('novelsite-session=')
   }, undefined, { timeout: 10_000 })
   console.log('70% 下一章预取、缓存切章与阅读补报通过')
   await visit('/read/b1/b1-c2')

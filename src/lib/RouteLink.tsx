@@ -1,14 +1,15 @@
-import { useContext } from 'react'
-import { Link, NavLink, type LinkProps, type NavLinkProps } from 'react-router-dom'
+import { useContext, type RefAttributes } from 'react'
+import { Link, NavLink, useLocation, type LinkProps, type NavLinkProps } from 'react-router'
 
-import { markCoverTransition, NativeRouteMotion } from './route-motion'
+import { isChapterTurn, markCoverTransition, NativeRouteMotion } from './route-motion'
 
 /** Keep React Router in charge of click handling, prefetch and history. */
-export function RouteLink({ to, onClick, viewTransition = true, reloadDocument, ...props }: LinkProps) {
+export function RouteLink({ to, onClick, viewTransition = true, reloadDocument, ...props }: LinkProps & RefAttributes<HTMLAnchorElement>) {
   const nativeMotion = useContext(NativeRouteMotion)
+  const location = useLocation()
   const hasHash = typeof to === 'string' ? to.includes('#') : Boolean(to.hash)
   const useDocumentNavigation = reloadDocument || (props.download != null && props.download !== false)
-  const enabled = nativeMotion && viewTransition && !hasHash && !useDocumentNavigation
+  const enabled = nativeMotion && viewTransition && !hasHash && !useDocumentNavigation && !isChapterTurn(location.pathname, to)
 
   return <Link {...props} to={to} reloadDocument={useDocumentNavigation} viewTransition={enabled} onClick={(event) => {
     onClick?.(event)
@@ -18,11 +19,11 @@ export function RouteLink({ to, onClick, viewTransition = true, reloadDocument, 
 
     const url = new URL(anchor.href)
     if (url.origin !== window.location.origin) return
-    const bookPath = enabled && !url.hash && !window.location.pathname.startsWith('/book/')
+    const bookPath = viewTransition && !url.hash && !window.location.pathname.startsWith('/book/')
       ? /^\/book\/([^/]+)\/?$/.exec(url.pathname)
       : null
     const cover = bookPath ? anchor.querySelector<HTMLElement>('[data-book-id]') : null
-    markCoverTransition(cover && encodeURIComponent(cover.dataset.bookId ?? '') === bookPath?.[1] ? cover : null)
+    markCoverTransition(cover && encodeURIComponent(cover.dataset.bookId ?? '') === bookPath?.[1] ? cover : null, location.key)
   }} />
 }
 

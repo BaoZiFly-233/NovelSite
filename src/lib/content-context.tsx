@@ -8,6 +8,9 @@ import type { ParaStat } from '@/services/social.service'
  * 服务端 loader 注入的内容快照。
  */
 export interface ContentSnapshot {
+  categories?: import('../../shared/contracts/guide').CategoryCount[]
+  listPage?: { page: number; totalPages: number; hasMore: boolean }
+  collectedIn?: Array<{ id: string; title: string; saves: number; note: string }>
   browsePage?: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }
   chapterPages?: Record<string, { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }>
   recentChaptersByBook?: Record<string, ChapterMeta[]>
@@ -26,6 +29,7 @@ export interface ContentSnapshot {
   booklists?: BookList[]
   hotPara?: Comment[]
   paraStats?: Record<number, ParaStat>
+  chapterCommentCount?: number
   promos?: Promo[]
   hero?: Promo[]
   topics?: Topic[]

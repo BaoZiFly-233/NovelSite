@@ -1,91 +1,76 @@
-import { Flame, Search, X } from 'lucide-react'
-import { useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Hash, History, Search, X } from 'lucide-react'
+import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { EmptyState } from '@/components/common/EmptyState'
+import { PageHeading } from '@/components/common/PageHeading'
 import { BookCard } from '@/components/book/BookCard'
 import { UserCard } from '@/components/social/UserCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { HOT_SEARCHES } from '@/config/site'
-import { searchBooks, useBooks } from '@/services/book.service'
-import { useContentBooklists, useContentUsers } from '@/lib/content-hooks'
+import { SEARCH_SUGGESTIONS } from '@/config/site'
+import { useBooks } from '@/services/book.service'
+import { useContentSnapshot } from '@/lib/content-context'
 import { useUIStore } from '@/services/ui.service'
 
 export default function SearchPage() {
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
-  const books = useBooks()
-  const users = useContentUsers()
-  const booklists = useContentBooklists()
+  const bookResults = useBooks()
+  const snapshot = useContentSnapshot()
+  const userResults = Object.values(snapshot?.users ?? {})
+  const listResults = snapshot?.booklists ?? []
   const history = useUIStore((s) => s.searchHistory)
   const addSearch = useUIStore((s) => s.addSearch)
   const clearSearch = useUIStore((s) => s.clearSearch)
 
-  const key = q.trim().toLowerCase()
-  const bookResults = useMemo(() => searchBooks(books, q), [books, q])
-  const userResults = useMemo(
-    () => (key ? Object.values(users).filter((u) => u.name.toLowerCase().includes(key) || u.bio.toLowerCase().includes(key)) : []),
-    [users, key],
-  )
-  const listResults = useMemo(
-    () => (key ? booklists.filter((l) => l.title.toLowerCase().includes(key) || l.description.toLowerCase().includes(key)) : []),
-    [booklists, key],
-  )
-
   const submit = (keyword: string) => {
-    const k = keyword.trim()
-    if (!k) return
-    addSearch(k)
-    setParams({ q: k })
+    const query = keyword.trim()
+    if (query) addSearch(query)
+    setParams(query ? { q: query } : {})
   }
 
   return (
     <div className="mx-auto max-w-[1000px] px-4 pt-6 sm:px-6">
-      <form
+      <PageHeading artwork="search" title="站内搜索" description="查找作品、作者、标签、用户和主题书单。">
+      <form key={q} role="search"
         onSubmit={(e) => {
           e.preventDefault()
-          submit(q)
+          submit(String(new FormData(e.currentTarget).get('keyword') ?? ''))
         }}
-        className="relative"
+        className="site-search-form relative"
       >
-        <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Search className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          value={q}
-          onChange={(e) => setParams({ q: e.target.value }, { replace: true })}
-          placeholder="搜索书名 / 作者 / 标签 / 用户 / 书单…"
-          className="h-11 rounded-full pr-20 pl-10"
-          autoFocus
+          name="keyword" type="search" defaultValue={q}
+          aria-label="站内搜索" placeholder="书名、作者或标签"
+          className="peer h-11 rounded-full [&>input]:h-full [&>input]:pr-24 [&>input]:pl-10 [&>input]:text-sm"
+          autoFocus={!q}
         />
-        {q && (
-          <Button type="button" variant="ghost" size="icon-xs" className="absolute top-1/2 right-14 -translate-y-1/2" onClick={() => setParams({}, { replace: true })} aria-label="清空搜索">
+          <Button type="button" variant="ghost" size="icon-sm" className="absolute top-1/2 right-[68px] -translate-y-1/2 peer-has-[:placeholder-shown]:hidden" onClick={event => {
+            const field = event.currentTarget.form?.querySelector('input')
+            if (field) { field.value = ''; field.focus() }
+            if (q) setParams({})
+          }} aria-label="清空搜索">
             <X className="size-3.5" />
           </Button>
-        )}
         <Button type="submit" size="sm" className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-full">
           搜索
         </Button>
       </form>
+      </PageHeading>
 
-      {!key ? (
+      {!q.trim() ? (
         <div className="mt-8 space-y-6">
           <section>
             <h2 className="flex items-center gap-1.5 text-base font-bold">
-              <Flame className="size-4 text-primary" />
-              热搜
+              <Hash className="size-4 text-primary" />
+              试试这些标签
             </h2>
             <div className="mt-3 flex flex-wrap gap-2">
-              {HOT_SEARCHES.map((h, i) => (
-                <button
-                  key={h}
-                  onClick={() => submit(h)}
-                  className="flex items-center gap-1.5 rounded-full border border-border/80 px-3 py-1.5 text-sm transition-colors hover:border-primary/50 hover:text-primary"
-                >
-                  <span className="text-xs font-bold text-muted-foreground">{i + 1}</span>
-                  {h}
-                </button>
+              {SEARCH_SUGGESTIONS.map(keyword => (
+                <Button key={keyword} variant="secondary" className="min-h-9 rounded-full px-4" onClick={() => submit(keyword)}>{keyword}</Button>
               ))}
             </div>
           </section>
@@ -93,14 +78,14 @@ export default function SearchPage() {
           {history.length > 0 && (
             <section>
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold">最近搜索</h2>
+                <h2 className="flex items-center gap-1.5 font-bold"><History className="size-4 text-primary" />最近搜索</h2>
                 <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={clearSearch}>
                   清空
                 </Button>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {history.map((h) => (
-                  <button key={h} onClick={() => submit(h)} className="rounded-full bg-muted px-3 py-1.5 text-sm transition-colors hover:bg-muted/70">
+                  <button key={h} onClick={() => submit(h)} className="max-w-full cursor-pointer truncate rounded-full bg-muted px-3 py-2 text-sm transition-colors hover:bg-muted/70">
                     {h}
                   </button>
                 ))}
@@ -139,7 +124,7 @@ export default function SearchPage() {
 
           <TabsContent value="lists" className="mt-5 grid gap-3 sm:grid-cols-2">
             {listResults.map((l) => (
-              <Link key={l.id} to={`/community#list-${l.id}`} className="rounded-lg border border-border/70 bg-card p-4">
+              <Link key={l.id} to={`/community?list=${encodeURIComponent(l.id)}#list-${l.id}`} className="rounded-lg border border-border/70 bg-card p-4">
                 <h3 className="text-base font-bold">{l.title}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">{l.description}</p>
                 <p className="mt-2 text-[11px] text-muted-foreground">{l.bookIds.length} 本</p>

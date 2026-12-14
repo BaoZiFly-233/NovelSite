@@ -1,22 +1,23 @@
 import { Award, BadgeCheck, BookOpen, Calendar, ExternalLink, List, MapPin, PenLine, Settings, Star } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { RouteLink as Link } from '@/lib/RouteLink'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router'
 
 import { EmptyState } from '@/components/common/EmptyState'
 import { BookCard } from '@/components/book/BookCard'
 import { ReviewCard } from '@/components/book/ReviewCard'
 import { LevelBadge } from '@/components/common/LevelBadge'
 import { UserAvatar } from '@/components/common/UserAvatar'
+import { PrivateReadingFootprint, ProfileBannerPanel } from '@/components/common/ProfilePanels'
 import { FollowButton } from '@/components/social/FollowButton'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatCount, formatDate } from '@/lib/utils'
-import { useContentBooklists, useContentComments, useContentReviews } from '@/lib/content-hooks'
+import { useContentBooklists, useContentReviews } from '@/lib/content-hooks'
 import { useBookService, useBooks } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { ROLE_LABEL, useCurrentUser, useUser } from '@/services/user.service'
 import { ProfileVisibility } from './TiebaVerification'
+import { useUIStore } from '@/services/ui.service'
 import { apiRequest } from '@/lib/api'
 import type { Book } from '@/types'
 
@@ -24,28 +25,22 @@ export default function ProfilePage() {
   const { id } = useParams()
   const user = useUser(id)
   const me = useCurrentUser()
-  const comments = useContentComments()
   const reviews = useContentReviews()
   const booklists = useContentBooklists()
   const shelf = useBookService((s) => s.shelf)
+  const myId = me?.id
   const books = useBooks()
   const [library, setLibrary] = useState<{ userId: string; books: Book[] }>()
   useEffect(() => {
-    if (!me || me.id !== id) return
+    if (!myId || myId !== id) return
     let cancelled = false
-    void apiRequest<Book[]>('me/library/books').then((items) => { if (!cancelled) setLibrary({ userId: me.id, books: items }) }).catch(() => {})
+    void apiRequest<Book[]>('me/library/books').then((items) => { if (!cancelled) setLibrary({ userId: myId, books: items }) }).catch(() => {})
     return () => { cancelled = true }
-  }, [id, me?.id])
+  }, [id, myId])
   const libraryBooks = library?.userId === me?.id ? library?.books ?? books : books
 
   const userReviews = useMemo(() => reviews.filter((r) => r.authorId === id), [reviews, id])
   const userLists = useMemo(() => booklists.filter((l) => l.creatorId === id), [booklists, id])
-  const likesReceived = useMemo(
-    () =>
-      comments.filter((c) => c.authorId === id).reduce((n, c) => n + c.likes, 0) +
-      userReviews.reduce((n, r) => n + r.likes, 0),
-    [comments, userReviews, id],
-  )
   const shelfBooks = useMemo(() => shelf.map((i) => libraryBooks.find((b) => b.id === i.bookId)).filter((b): b is NonNullable<typeof b> => !!b), [shelf, libraryBooks])
   const authorBooks = useMemo(() => books.filter((b) => b.authorId === id), [books, id])
 
@@ -64,15 +59,16 @@ export default function ProfilePage() {
   const tieba = user.tieba
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 pt-6 sm:px-6 sm:pt-10">
-      <section className="border-b pb-6">
+    <div className="mx-auto max-w-[1120px] px-4 pt-5 sm:px-6 sm:pt-7">
+      <ProfileBannerPanel banner={user.profileBanner} url={user.profileBannerUrl} editable={isMe} />
+      <section className="relative mx-2 -mt-8 rounded-2xl border bg-card p-4 shadow-sm sm:mx-6 sm:-mt-10 sm:p-6">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-            <UserAvatar user={user} size="xl" className="ring-4 ring-primary/10 max-sm:size-16! max-sm:text-2xl!" />
+            <UserAvatar user={user} size="xl" className="ring-4 ring-background max-sm:size-16! max-sm:text-2xl!" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold [overflow-wrap:anywhere] sm:text-2xl">{user.name}</h1>
-                {tieba?.badge && <span title="海风团管理员已审核自填贴吧资料" className="inline-flex items-center gap-1 text-sm font-medium text-cyan-800 dark:text-cyan-300"><BadgeCheck className="size-5 fill-cyan-700 text-white dark:fill-cyan-400 dark:text-cyan-950" />认证吧友</span>}
+                {tieba?.badge && <span title="贴吧资料已通过人工审核" className="inline-flex items-center gap-1 text-sm font-medium text-cyan-800 dark:text-cyan-300"><BadgeCheck className="size-5 fill-cyan-700 text-white dark:fill-cyan-400 dark:text-cyan-950" />认证吧友</span>}
               </div>
               <div className="mt-2 flex items-center gap-2">
                 <LevelBadge level={levelOf(user.exp)} size="md" />
@@ -81,8 +77,8 @@ export default function ProfilePage() {
             </div>
             {isMe ? (
               <div className="flex flex-wrap gap-2 max-sm:w-full">
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/settings"><Settings />编辑资料</Link>
+                <Button variant="outline" size="sm" onClick={() => useUIStore.getState().setSettingsTab('profile')}>
+                  <Settings />编辑资料
                 </Button>
                 <ProfileVisibility key={user.id} />
               </div>
@@ -117,26 +113,28 @@ export default function ProfilePage() {
           <div className="mt-6 grid max-w-sm grid-cols-4 divide-x">
             <Stat label="关注" value={formatCount(user.following)} />
             <Stat label="粉丝" value={formatCount(user.followers)} />
-            <Stat label="获赞" value={formatCount(likesReceived)} />
-            <Stat label="书评" value={formatCount(userReviews.length)} />
+            <Stat label="获赞" value={formatCount(user.stats?.likesReceived ?? 0)} />
+            <Stat label="书评" value={formatCount(user.stats?.reviews ?? 0)} />
           </div>
         </div>
       </section>
+
+      {isMe && <PrivateReadingFootprint key={user.id} userId={user.id} />}
 
       <Tabs key={user.id} defaultValue={authorBooks.length ? 'works' : 'reviews'} className="mt-6">
         <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
           <TabsTrigger value="reviews" className="gap-1.5">
             <PenLine className="size-3.5" />
-            书评 {userReviews.length}
+            书评 {user.stats?.reviews ?? userReviews.length}
           </TabsTrigger>
           <TabsTrigger value="lists" className="gap-1.5">
             <List className="size-3.5" />
-            书单 {userLists.length}
+            书单 {user.stats?.booklists ?? userLists.length}
           </TabsTrigger>
           {authorBooks.length > 0 && (
             <TabsTrigger value="works" className="gap-1.5">
               <BookOpen className="size-3.5" />
-              作品 {authorBooks.length}
+              作品 {user.stats?.books ?? authorBooks.length}
             </TabsTrigger>
           )}
           <TabsTrigger value="badges" className="gap-1.5">
@@ -146,12 +144,13 @@ export default function ProfilePage() {
           {isMe && (
             <TabsTrigger value="shelf" className="gap-1.5">
               <Star className="size-3.5" />
-              收藏
+              我的收藏
             </TabsTrigger>
           )}
         </TabsList>
 
         <TabsContent value="reviews" className="mt-4 space-y-4">
+          {(user.stats?.reviews ?? 0) > userReviews.length && <p className="text-xs text-muted-foreground">最近 {userReviews.length} 篇书评 · 共 {user.stats?.reviews} 篇</p>}
           {userReviews.map((r) => (
             <ReviewCard key={r.id} review={r} showBook />
           ))}
@@ -159,8 +158,9 @@ export default function ProfilePage() {
         </TabsContent>
 
         <TabsContent value="lists" className="mt-4 grid gap-3 sm:grid-cols-2">
+          {(user.stats?.booklists ?? 0) > userLists.length && <p className="text-xs text-muted-foreground sm:col-span-2">最近 {userLists.length} 份书单 · 共 {user.stats?.booklists} 份</p>}
           {userLists.map((l) => (
-            <Link key={l.id} to={`/community#list-${l.id}`} className="rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-primary/40">
+            <Link key={l.id} to={`/community?list=${encodeURIComponent(l.id)}#list-${l.id}`} className="rounded-xl border border-border/70 bg-card p-4 transition-colors hover:border-primary/40">
               <h3 className="text-base font-bold">{l.title}</h3>
               <p className="mt-1 text-xs text-muted-foreground">{l.description}</p>
               <p className="mt-3 text-[11px] text-muted-foreground">
@@ -173,6 +173,7 @@ export default function ProfilePage() {
 
         {authorBooks.length > 0 && (
           <TabsContent value="works" className="mt-4">
+            {(user.stats?.books ?? 0) > authorBooks.length && <p className="mb-4 text-xs text-muted-foreground">最近 {authorBooks.length} 部作品 · 共 {user.stats?.books} 部</p>}
             <div className="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-5 md:grid-cols-6">
               {authorBooks.map((b) => (
                 <BookCard key={b.id} book={b} />

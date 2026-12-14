@@ -1,4 +1,5 @@
-import { Library, LogOut, PenLine, Settings, Shield, User } from 'lucide-react'
+import { ChevronRight, Library, LogOut, PenLine, Settings, Shield, User } from 'lucide-react'
+import { useRef } from 'react'
 import { useRouteNavigate } from '@/lib/route-motion'
 import { RouteLink } from '@/lib/RouteLink'
 import { toast } from 'sonner'
@@ -13,27 +14,33 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { apiLogout } from '@/lib/api'
+import { useUIStore } from '@/services/ui.service'
 import { ROLE_LABEL, useCurrentUser } from '@/services/user.service'
 
 export function UserMenu() {
   const navigate = useRouteNavigate()
+  const openingSettings = useRef(false)
   const user = useCurrentUser()
   if (!user) return null
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="rounded-full outline-none ring-offset-background transition focus-visible:ring-2 focus-visible:ring-ring" aria-label="账号菜单">
+        <button className="breeze-tool breeze-account" aria-label="账号菜单">
           <UserAvatar user={user} size="sm" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
+      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={12} className="account-menu w-[min(276px,calc(100vw-24px))]" onCloseAutoFocus={event => {
+        if (!openingSettings.current) return
+        event.preventDefault()
+        openingSettings.current = false
+      }}>
         <DropdownMenuLabel className="p-0 font-normal">
-          <div className="flex items-center gap-3 p-3">
+          <div className="account-heading flex items-center gap-3 p-3">
             <UserAvatar user={user} size="md" />
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium">{user.name}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{ROLE_LABEL[user.role]}</p>
+              <p className="truncate text-base font-semibold">{user.name}</p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">{ROLE_LABEL[user.role]}</p>
             </div>
           </div>
         </DropdownMenuLabel>
@@ -47,15 +54,16 @@ export function UserMenu() {
         <DropdownMenuItem asChild>
           <RouteLink to="/creator"><PenLine className="size-4" />创作中心</RouteLink>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <RouteLink to="/settings"><Settings className="size-4" />设置</RouteLink>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => {
+          openingSettings.current = true
+          useUIStore.getState().setSettingsTab('profile')
+        }}><Settings className="size-4" />设置<ChevronRight className="ml-auto size-4" /></DropdownMenuItem>
         {user.role === 'admin' && <DropdownMenuItem asChild><RouteLink to="/admin"><Shield className="size-4" />管理工作台</RouteLink></DropdownMenuItem>}
+        <DropdownMenuSeparator />
         <DropdownMenuItem
+          variant="destructive"
           onSelect={() => {
-            void apiLogout()
-            toast('已退出登录')
+            void apiLogout().then(() => toast('已退出登录')).catch(() => toast.error('已清除本机身份，联网后将完成退出'))
             navigate('/')
           }}
         >

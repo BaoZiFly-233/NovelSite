@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { apiRequest, publicRequest } from '@/lib/api'
+import { apiRequest, getApiToken, publicRequest } from '@/lib/api'
 import { cn, formatDate } from '@/lib/utils'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
@@ -15,7 +15,6 @@ import type { PromoKind, PromoRequest } from '@/types'
 const KINDS: { id: PromoKind; label: string }[] = [
   { id: 'book', label: '作品推广' },
   { id: 'activity', label: '站内活动' },
-  { id: 'recruit', label: '招募 / 共建' },
   { id: 'notice', label: '公告通知' },
 ]
 
@@ -27,6 +26,7 @@ export function PromoApplyForm() {
 
 function ApplicationForm() {
   const me = useCurrentUser()
+  const userId = me?.id
   const setAuthOpen = useUIStore((s) => s.setAuthOpen)
   const [requests, setRequests] = useState<PromoRequest[]>([])
   const [slots, setSlots] = useState<{ id: string; name: string; position: string }[]>([])
@@ -42,21 +42,22 @@ function ApplicationForm() {
 
   useEffect(() => {
     let active = true
-    setFailed(false)
+    const session = getApiToken()
     Promise.all([
       publicRequest<typeof slots>('promo-slots'),
-      me ? apiRequest<PromoRequest[]>('me/promo-requests') : [],
+      userId ? apiRequest<PromoRequest[]>('me/promo-requests') : [],
     ]).then(([available, mine]) => {
-      if (!active) return
+      if (!active || session !== getApiToken()) return
       setSlots(available)
       setSlot((current) => available.some((item) => item.id === current) ? current : available[0]?.id ?? '')
       setRequests(mine)
-    }).catch(() => { if (active) setFailed(true) })
+    }).catch(() => { if (active && session === getApiToken()) setFailed(true) })
     return () => { active = false }
-  }, [me?.id, revision])
+  }, [userId, revision])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const session = getApiToken()
     if (busy) return
     if (!me) {
       setAuthOpen(true)
@@ -71,15 +72,18 @@ function ApplicationForm() {
       const result = await apiRequest<Pick<PromoRequest, 'id' | 'status'>>('promo-requests', 'POST', {
         kind, title: title.trim(), slot, dateRange: dateRange.trim() || '尽快', reason: reason.trim(), contact: contact.trim() || me.name,
       })
+      if (session !== getApiToken()) return
       if (!result?.id || result.status !== 'pending') throw new Error('未收到推广申请确认')
       toast.success('推广位申请已提交')
       setTitle('')
       setReason('')
       setDateRange('')
+      setFailed(false)
       setRevision((value) => value + 1)
     } catch (error) {
+      if (session !== getApiToken()) return
       toast.error(error instanceof Error ? error.message : '申请失败，请重试')
-    } finally { setBusy(false) }
+    } finally { if (session === getApiToken()) setBusy(false) }
   }
 
   return (
@@ -145,7 +149,7 @@ function ApplicationForm() {
 
       <div className="rounded-lg border border-border/70 bg-card p-5">
         <h3 className="text-base font-bold">我的申请</h3>
-        {failed && <Button variant="outline" onClick={() => setRevision((value) => value + 1)}>加载失败，重试</Button>}
+        {failed && <Button variant="outline" onClick={() => { setFailed(false); setRevision((value) => value + 1) }}>加载失败，重试</Button>}
         <div className="mt-3 space-y-2.5">
           {requests.map((r) => (
             <div key={r.id} className="rounded-lg border border-border/60 p-3">

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 if (typeof globalThis.useTaskSpace !== 'function') {
   const base = new URL(process.env.BASE_URL ?? 'http://127.0.0.1:5724')
@@ -10,9 +11,49 @@ if (typeof globalThis.useTaskSpace !== 'function') {
   process.exitCode = result.status ?? 1
 }
 
-export async function smoke(base) {
+export async function openSettings(page) {
+  await page.snapshot()
+  await page.evaluate(() => {
+    const report = { panels: 0, incomplete: false, animations: [] }
+    const seen = new WeakSet()
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue
+          const dialog = node.matches('[role="dialog"]') ? node : node.querySelector('[role="dialog"]')
+          if (!dialog || seen.has(dialog)) continue
+          seen.add(dialog)
+          report.panels += 1
+          if (!dialog.querySelector('.settings-body')) report.incomplete = true
+        }
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    const record = event => {
+      if (event.target.closest('[role="dialog"]') && ['ui-surface-in', 'tab-enter'].includes(event.animationName)) report.animations.push(event.animationName)
+      if (event.propertyName === 'opacity' && event.target.matches('[role="dialog"], .settings-dialog [role="tabpanel"]')) report.animations.push(event.target.role)
+    }
+    document.addEventListener('animationstart', record)
+    document.addEventListener('transitionrun', record)
+    window.finishSettingsProbe = () => {
+      observer.disconnect()
+      document.removeEventListener('animationstart', record)
+      document.removeEventListener('transitionrun', record)
+      return report
+    }
+  })
+  await page.click('[data-site-header] button[aria-label="设置"]')
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector('[role="dialog"]:not([data-starting-style])')
+    return dialog?.querySelector('.settings-body') && !dialog.getAnimations().length
+  }, undefined, { timeout: 8000 })
+  const result = await page.evaluate(() => ({ report: window.finishSettingsProbe(), motion: document.documentElement.dataset.motion }))
+  assert.deepEqual(result.report, { panels: 1, incomplete: false, animations: result.motion === 'full' ? ['dialog'] : [] })
+  console.log('设置单次入场通过', result)
+}
+
+export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   assert.equal((await (await fetch(base + '/__isolated_preview')).json()).isolated, true)
-  const name = 'NovelSite 阅读转场检查'
   const space = (await listTaskSpaces()).find((entry) => entry.name === name)
   const task = space ? await globalThis.useTaskSpace(name) : await createTaskSpace(name)
   const page = task.page('p1')
@@ -25,22 +66,234 @@ export async function smoke(base) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, path + ' 横向溢出')
   }
   const observe = () => page.snapshot({ scope: 'full_page' })
-  const click = async (selector) => { await observe(); await page.click(selector) }
+  const click = async (selector) => {
+    await observe()
+    if (selector.startsWith('a[href=') || selector.startsWith('nav[')) {
+      const target = selector.split(' >>')[0]
+      await wait(value => {
+        const link = document.querySelector(value)
+        if (!link || document.activeViewTransition) return false
+        const rect = link.getBoundingClientRect()
+        if (rect.top < 72 || rect.bottom > innerHeight - 72) {
+          link.scrollIntoView({ block: 'center', behavior: 'instant' })
+          return false
+        }
+        return link.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+      }, target)
+    }
+    await page.click(selector)
+  }
   const button = (text) => click(`button:text-is("${text}") >> nth=0`)
   const text = (value) => wait((marker) => document.body?.innerText.includes(marker), value)
   const motion = (mode) => wait((value) => document.documentElement.dataset.motion === value, mode)
   const media = (value) => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
   const mobile = () => page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   const desktop = () => page.cdp('Emulation.clearDeviceMetricsOverride')
-  const settings = async (label, mode) => {
-    await visit('/settings')
-    await click('loc=role:tab[name="外观"]')
+  async function materialMotion(mode) {
+    await click('loc=role:tab[name="阅读"]')
+    await text('默认字体')
+    await page.evaluate(() => {
+      window.materialFrames = []
+      const body = document.querySelector('.settings-dialog .settings-body')
+      body.addEventListener('click', event => {
+        if (!event.target.closest('.breeze-m3')) return
+        requestAnimationFrame(() => {
+          const frames = []
+          for (const animation of body.getAnimations({ subtree: true })) {
+            const control = animation.effect.target.closest('.breeze-m3')
+            if (!control || animation.effect.getTiming().duration < 50) continue
+            const key = control.matches('button') ? 'button' : control.querySelector('input')?.type
+            frames.push([key, animation.transitionProperty || Object.keys(animation.effect.getKeyframes()[0]).find(name => ['scale', 'opacity'].includes(name))])
+          }
+          window.materialFrames.push(frames)
+        })
+      })
+    })
+    const increase = await page.evaluate(() => !document.querySelector('[aria-label="增大字号"]').disabled)
+    await click(increase ? '[aria-label="增大字号"]' : '[aria-label="减小字号"]')
+    await wait(() => window.materialFrames.length >= 1)
+    const toggle = '.settings-dialog input[role="switch"] >> nth=0'
+    await click(toggle)
+    await wait(() => window.materialFrames.length >= 2)
+    const frames = await page.evaluate(() => window.materialFrames.flat().map(frame => frame.join(':')))
+    console.log('MD3E 交互动画', mode, [...new Set(frames)])
+    if (mode === 'full') {
+      assert.ok(frames.includes('button:scale'))
+      assert.ok(frames.some(name => /^range:(left|right|inset-inline-start)$/.test(name)))
+      assert.ok(frames.some(name => name.startsWith('checkbox:margin')))
+    } else assert.deepEqual(frames, [])
+    await click(toggle)
+    await click(increase ? '[aria-label="减小字号"]' : '[aria-label="增大字号"]')
+  }
+  const settings = async (label, mode, reading = false) => {
+    await visit('/')
+    await openSettings(page)
     await text('界面动效')
-    await click(`[aria-labelledby="motion-label"] [role="tab"]:text-is("${label}")`)
+    await wait(() => {
+      const categories = document.querySelector('.settings-dialog .settings-sections')
+      const body = document.querySelector('.settings-dialog .settings-body')
+      if (!categories || !body || body.scrollWidth > body.clientWidth) return false
+      const navRect = categories.getBoundingClientRect()
+      const bodyRect = body.getBoundingClientRect()
+      return matchMedia('(min-width: 48rem)').matches
+        ? navRect.right <= bodyRect.left && categories.dataset.orientation === 'vertical'
+        : navRect.bottom <= bodyRect.top && categories.dataset.orientation === 'horizontal'
+    })
+    await wait(() => location.pathname === '/' && document.querySelector('[role="dialog"]') && document.querySelector('[aria-label="首页推荐"]'))
+    assert.equal(await page.evaluate(() => document.querySelector('[aria-label="账号菜单"]')), null)
+    assert.doesNotMatch(await page.evaluate(() => document.querySelector('[role="dialog"]').innerText), /请先登录|资料|通知/)
+    if (reading) {
+      await click('loc=role:tab[name="阅读"]')
+      await text('默认字体')
+      const fontSize = await page.evaluate(() => parseFloat(document.querySelector('.settings-body p').style.fontSize))
+      const increase = fontSize < 28
+      const slider = '.settings-body .breeze-m3 input[type="range"][aria-label="字号"]'
+      await wait(selector => document.querySelector(selector)?.getBoundingClientRect().width > 60, slider)
+      await page.press(slider, increase ? 'ArrowRight' : 'ArrowLeft')
+      await wait(size => parseFloat(document.querySelector('.settings-body p').style.fontSize) === size, fontSize + (increase ? 1 : -1))
+      await page.press(slider, increase ? 'ArrowLeft' : 'ArrowRight')
+      await wait(size => parseFloat(document.querySelector('.settings-body p').style.fontSize) === size, fontSize)
+      await click(increase ? '[aria-label="增大字号"]' : '[aria-label="减小字号"]')
+      await wait(size => parseFloat(document.querySelector('.settings-body p').style.fontSize) === size, fontSize + (increase ? 1 : -1))
+      await click(increase ? '[aria-label="减小字号"]' : '[aria-label="增大字号"]')
+      await click('loc=role:tab[name="外观"]')
+    }
+    const toggle = '.settings-dialog input[aria-label="界面动效"]'
+    if (await page.evaluate(selector => document.querySelector(selector).checked, toggle) !== (mode === 'full')) {
+      await page.evaluate(() => {
+        window.replayed = false
+        const record = event => {
+          if (event.target.matches('[role="dialog"], [data-slot="dialog-backdrop"]') && (event.propertyName === 'opacity' || event.animationName)) window.replayed = true
+        }
+        document.addEventListener('transitionrun', record)
+        document.addEventListener('animationstart', record)
+      })
+      await click(toggle)
+      await motion(mode)
+      assert.equal(await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.replayed))))), false)
+    }
     await motion(mode)
+    if (reading) await materialMotion(mode)
+    await page.keyboard.press('Escape')
+    await wait(() => !document.querySelector('[role="dialog"]') && location.pathname === '/')
     await page.reload()
     await ready()
     await motion(mode)
+    await openSettings(page)
+    await wait(expected => document.querySelector('.settings-dialog input[aria-label="界面动效"]')?.checked === expected, mode === 'full')
+    await click('[aria-label="关闭设置"]')
+    await wait(() => !document.querySelector('[role="dialog"]'))
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    console.log('游客原地打开设置并刷新', label)
+  }
+  async function heroReturn(fallback = false) {
+    await visit('/')
+    await motion('full')
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    const layout = await page.evaluate(() => {
+      const hero = document.querySelector('[aria-label="首页推荐"]')
+      const sides = [...document.querySelectorAll('aside[aria-label="精选专题"] a')]
+      const bounds = hero.getBoundingClientRect()
+      const [top, bottom] = sides.map(link => link.getBoundingClientRect())
+      return {
+        variants: [...hero.querySelectorAll('[data-hero-layout]')].map(link => link.dataset.heroLayout),
+        distinct: sides.every(link => ![...hero.querySelectorAll('a')].some(slide => slide.href === link.href)),
+        placed: innerWidth > 960
+          ? top.left > bounds.right && top.bottom < bottom.top && Math.abs(bottom.bottom - bounds.bottom) < 2
+          : top.top > bounds.bottom && bottom.left > top.right,
+      }
+    })
+    assert.deepEqual(layout, { variants: ['poster', 'cover', 'cover', 'text'], distinct: true, placed: true })
+    await click('[aria-label="暂停轮播"]')
+    await click('[aria-label^="第 3 张："]')
+    await wait(() => {
+      const slide = document.querySelector('[data-cover-area="hero-h3"]:not([inert])')
+      return slide && Math.abs(slide.getBoundingClientRect().left - slide.closest('[data-slot="carousel"]').getBoundingClientRect().left) < 1
+    })
+    await page.evaluate(() => {
+      window.coverFlights = []
+      window.coverReturns = []
+      window.coverSource = document.querySelector('[data-cover-area="hero-h3"] [data-book-id]').getBoundingClientRect().toJSON()
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          if (record.target.hasAttribute('data-cover-return')) window.coverReturns.push(record.target.closest('[data-cover-area]')?.dataset.coverArea)
+        }
+      })
+      observer.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['data-cover-return'] })
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (frames, options) {
+        if (this.hasAttribute('data-cover-flight')) window.coverFlights.push([this.dataset.coverFlight, options.duration])
+        return animate.call(this, frames, options)
+      }
+    })
+    await click('[data-cover-area="hero-h3"] a')
+    await wait(() => location.pathname === '/book/b2' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
+    await page.evaluate(() => history.back())
+    await wait(() => location.pathname === '/' && document.querySelector('[aria-label="继续轮播"]') && !document.activeViewTransition)
+    await wait(() => {
+      const cover = document.querySelector('[data-cover-area="hero-h3"]:not([inert]) [data-book-id]')
+      return cover && Math.abs(cover.getBoundingClientRect().left - window.coverSource.left) < 2 && !document.querySelector('[data-cover-return], [data-cover-transition], [data-cover-flight]')
+    })
+    const result = await page.evaluate(() => {
+      const returned = document.querySelector('[data-cover-area="hero-h3"] [data-book-id]')
+      const rect = returned.getBoundingClientRect()
+      return { id: returned.dataset.bookId, visible: getComputedStyle(returned).visibility === 'visible' && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+        returns: window.coverReturns, flights: window.coverFlights }
+    })
+    assert.equal(result.id, 'b2')
+    assert.equal(result.visible, true)
+    if (fallback) assert.deepEqual(result.flights, [['detail', 320], ['hero-h3', 320]])
+    else assert.deepEqual(result.returns, ['hero-h3'])
+    console.log('首页布局、第三张往返和暂停状态', result)
+    await click('[aria-label="连载分类"]')
+    await click('loc=role:option[name="科幻"]')
+    await wait(() => document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.querySelector('[data-cover-area="featured"] a[href="/book/b1"]'))
+    await page.evaluate(() => {
+      document.querySelector('[data-cover-area="featured"]').scrollIntoView({ block: 'start', behavior: 'instant' })
+      window.featuredScroll = scrollY
+    })
+    await click('[data-cover-area="featured"] a[href="/book/b2"]')
+    await wait(() => location.pathname === '/book/b2' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
+    await page.evaluate(() => history.back())
+    await wait(() => location.pathname === '/' && document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.activeViewTransition && !document.querySelector('[data-cover-return], [data-cover-transition], [data-cover-flight]'))
+    const target = await page.evaluate(useFallback => useFallback ? window.coverFlights.at(-1)?.[0] : window.coverReturns.at(-1), fallback)
+    assert.equal(target, 'featured', '同书第二次往返必须回到热门连载而非轮播')
+    assert.ok(await page.evaluate(() => window.featuredScroll > 0 && Math.abs(scrollY - window.featuredScroll) < 2 && document.querySelector('[aria-label="连载分类"]')?.textContent.includes('科幻')))
+    if (fallback) {
+      await page.evaluate(() => {
+        const observer = new MutationObserver(() => {
+          if (!document.querySelector('[data-cover-flight="detail"]')) return
+          observer.disconnect()
+          window.interrupted = true
+          history.back()
+        })
+        observer.observe(document.body, { childList: true })
+      })
+      await click('[data-cover-area="featured"] a[href="/book/b2"]')
+      await wait(() => window.interrupted && location.pathname === '/' && document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.querySelector('[data-cover-flight], [data-cover-transition], [data-cover-return]'))
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-cover-area="featured"] [data-book-id="b2"]')).visibility), 'visible')
+    }
+    console.log('同书不同入口、筛选状态与滚动位置恢复通过', { fallback })
+  }
+  async function coverReturn() {
+    await motion('full')
+    const source = await page.evaluate(() => {
+      const cover = document.querySelector('main a[href^="/book/"] [data-book-id]')
+      window.returnedBooks = []
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          if (record.target.hasAttribute('data-cover-return')) window.returnedBooks.push(record.target.dataset.bookId)
+        }
+      })
+      observer.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['data-cover-return'] })
+      return { url: location.href, id: cover.dataset.bookId }
+    })
+    await click('main a[href^="/book/"] [data-book-id] >> nth=0')
+    await wait(id => document.querySelector('[data-detail-cover]')?.dataset.bookId === id && !document.activeViewTransition, source.id)
+    await page.evaluate(() => history.back())
+    await wait(url => location.href === url && document.querySelector('main a[href^="/book/"] [data-book-id]') && !document.activeViewTransition && !document.querySelector('[data-detail-cover], [data-cover-return]'), source.url)
+    assert.deepEqual(await page.evaluate(() => window.returnedBooks), [source.id], source.url)
+    console.log(new URL(source.url).pathname, '封面往返通过')
   }
   async function journey(mode, fallback = false) {
     await visit('/')
@@ -48,16 +301,20 @@ export async function smoke(base) {
     await page.evaluate(() => {
       window.transitions = []
       window.entries = []
+      window.directions = []
       const animate = Element.prototype.animate
       Element.prototype.animate = function (frames, options) {
         if (this.matches('main,article')) window.entries.push([this.tagName, options.duration])
+        if (this.matches('article') && options.duration === 160) window.directions.push(frames[0].transform)
         return animate.call(this, frames, options)
       }
       if (!document.startViewTransition) return
       const transition = document.startViewTransition.bind(document)
       document.startViewTransition = (...args) => {
         const result = transition(...args)
-        window.transitions.push(result.ready.then(() => true, () => false))
+        window.transitions.push(result.ready.then(() => document.getAnimations().some(animation =>
+          animation.effect?.pseudoElement?.startsWith('::view-transition') && animation.effect.getComputedTiming().activeDuration > 0
+        ), () => false))
         return result
       }
     })
@@ -67,9 +324,11 @@ export async function smoke(base) {
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-book-id="b1"]')).viewTransitionName), 'book-cover')
     await click('a[href="/read/b1/b1-c1"] >> nth=0')
     await wait(() => document.querySelector('article')?.innerText.includes('第一章 山中一日'))
-    await wait(() => !document.activeViewTransition)
-    await button('下一章')
-    await wait(() => location.pathname === '/read/b1/b1-c2' && document.querySelector('article') && !document.activeViewTransition)
+    await wait(() => !document.activeViewTransition && JSON.parse(localStorage.getItem('zhiyuan-guest-progress') ?? '{}').b1?.chapterId === 'b1-c1')
+    await page.evaluate(async () => { await document.fonts.ready })
+    await wait(() => document.querySelector('nav[aria-label="章节导航"] a[rel="next"]')?.getBoundingClientRect().height > 0)
+    await click('nav[aria-label="章节导航"] a[rel="next"]')
+    await wait(() => location.pathname === '/read/b1/b1-c2' && document.querySelector('article[data-chapter-index="1"]') && !document.activeViewTransition)
     const result = await page.evaluate(async () => ({
       native: await Promise.all(window.transitions), animations: window.entries,
       overflow: document.documentElement.scrollWidth - innerWidth,
@@ -77,31 +336,159 @@ export async function smoke(base) {
     }))
     console.log(mode, fallback ? '无原生接口' : '', result)
     assert.deepEqual(result.native, mode === 'full' && !fallback ? [true, true] : [])
-    const expected = mode === 'light' ? [['MAIN', 120], ['ARTICLE', 120], ['ARTICLE', 120]]
-      : mode === 'off' ? [] : fallback ? [['MAIN', 220], ['ARTICLE', 240], ['ARTICLE', 160]] : [['ARTICLE', 160]]
+    const expected = mode === 'off' ? [] : fallback ? [['MAIN', 220], ['ARTICLE', 240], ['ARTICLE', 160]] : [['ARTICLE', 160]]
     assert.deepEqual(result.animations, expected)
     assert.ok(result.overflow <= 0, `页面横向溢出 ${result.overflow}px`)
     if (mode !== 'full') assert.equal(result.danmaku, false)
+    await click('nav[aria-label="章节导航"] a[rel="prev"]')
+    await wait(() => location.pathname === '/read/b1/b1-c1' && document.querySelector('article')?.innerText.includes('第一章 山中一日'))
+    assert.deepEqual(await page.evaluate(() => window.directions), mode === 'full' ? ['translateX(8px)', 'translateX(-8px)'] : [])
+    await page.evaluate(() => history.go(-3))
+    await wait(() => location.pathname === '/book/b1' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
+    await page.evaluate(() => history.back())
+    await wait(() => location.pathname === '/' && document.querySelector('[aria-label="首页推荐"]') && !document.activeViewTransition && !document.querySelector('[data-cover-flight], [data-cover-return], [data-cover-transition]'))
+    const returned = await page.evaluate(async () => ({ native: await Promise.all(window.transitions), animations: window.entries }))
+    const back = fallback ? [['MAIN', 220], ['MAIN', 220]] : []
+    assert.deepEqual(returned.animations, [...expected, ...expected.slice(-1), ...back])
+    if (mode === 'full' && !fallback) assert.deepEqual(returned.native, [true, true, true, true])
+    else assert.ok(!returned.native.some(Boolean), '关闭和备用模式不应播放原生快照动画')
   }
   await mobile()
   await media('reduce')
-  await settings('跟随系统', 'light')
+  await settings('开启', 'full', true)
+  await visit('/browse')
+  await button('筛选')
+  await click('loc=role:button[name="连载中"]')
+  await wait(() => [...document.querySelectorAll('.filter-choice button[aria-pressed="true"]')].some(button => button.textContent === '连载中'))
+  assert.equal(await page.evaluate(() => location.search), '')
+  await button('应用筛选')
+  await wait(() => location.search.includes('status=serial') && !document.querySelector('[role="dialog"]'))
+  await observe()
+  await page.fill('input[aria-label="在书库中搜索"]', '青崖')
+  await page.press('input[aria-label="在书库中搜索"]', 'Enter')
+  await wait(() => new URLSearchParams(location.search).get('q') === '青崖' && document.querySelector('main [data-book-id="b1"]'))
+  await click('[aria-label="列表视图"]')
+  await page.reload()
+  await ready()
+  await wait(() => document.querySelector('[aria-label="列表视图"][aria-pressed="true"]'))
+  await click('[aria-label="网格视图"]')
+  await visit('/book/b1')
+  await observe()
+  await page.fill('input[aria-label="搜索章节"]', '山中一日')
+  await wait(() => document.querySelectorAll('.detail-directory .chapter-list a').length === 1)
+  await page.evaluate(() => document.querySelector('.detail-directory .chapter-list a').scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await click('.detail-directory .chapter-list a[href="/read/b1/b1-c1"]')
+  await wait(() => document.querySelector('article[data-chapter-index="0"]'))
+  await click('[aria-label="纯净阅读 (F)"]')
+  await wait(() => document.querySelector('[data-quiet]') && !document.querySelector('.danmaku-layer, [data-comments]'))
+  await click('nav[aria-label="章节导航"] a[rel="next"]')
+  await wait(() => document.querySelector('[data-quiet] article[data-chapter-index="1"]'))
+  await wait(() => !document.activeViewTransition && JSON.parse(localStorage.getItem('zhiyuan-guest-progress') ?? '{}').b1?.chapterId === 'b1-c2')
+  await page.evaluate(() => [...document.querySelectorAll('[data-quiet] button')].find(item => item.textContent === '退出纯净阅读').scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await button('退出纯净阅读')
+  await wait(() => !document.querySelector('[data-quiet]') && JSON.parse(localStorage.getItem('zhiyuan-guest-progress') ?? '{}').b1?.chapterId === 'b1-c2')
+  await visit('/shelf')
+  await wait(() => document.querySelector('[data-cover-area="resume"] a[href="/read/b1/b1-c2"]'))
+  console.log('手机组合筛选、视图偏好、章节搜索、纯净翻章与游客续读通过')
+  await visit('/')
+  await click('button:has-text("站内消息")')
+  await wait(() => document.querySelector('main [aria-expanded="true"]'))
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await visit('/settings')
+  await click('loc=role:tab[name="阅读"]')
+  await text('默认字体')
+  await click('[data-site-header] button[aria-label="设置"]')
+  await text('界面动效')
+  assert.equal(await page.evaluate(() => document.querySelector('[role="dialog"]')), null)
+  await click('[data-site-header] button[aria-label="搜索"]')
+  await wait(() => document.querySelector('[data-slot="command-input"]'))
+  await observe()
+  await page.fill('[data-slot="command-input"]', '雾岛')
+  await wait(() => document.querySelector('[role="dialog"] [data-book-id="b3"]'))
+  await click('[role="dialog"] [data-book-id="b3"]')
+  await wait(() => location.pathname === '/book/b3' && document.querySelector('[data-detail-cover]'))
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  console.log('手机公告、设置深链和跨页书库搜索通过')
   await media('no-preference')
   await motion('full')
-  await settings('关闭', 'off')
+  await heroReturn()
+  await settings('关闭', 'off', true)
   await journey('off')
-  await settings('轻柔', 'light')
-  await journey('light')
   await desktop()
-  await settings('完整', 'full')
+  await media('reduce')
+  await settings('完整', 'full', true)
+  await visit('/read/b1/b1-c1')
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    window.readerGeometry = () => {
+      const paragraph = document.querySelector('[data-para="1"]')
+      const { x, y, width, height } = paragraph.getBoundingClientRect()
+      const line = getComputedStyle(paragraph.querySelector('.reader-para-text'))
+      return [scrollY, x, y, width, height, line.backgroundSize, line.backgroundImage]
+    }
+  })
+  const geometry = await page.evaluate(() => window.readerGeometry())
+  assert.ok(await page.evaluate(() => {
+    const paragraphs = [...document.querySelectorAll('.reader-para')]
+    return !document.querySelector('.reader-hot, .reader-margin-note') && paragraphs.every(paragraph => {
+      const counts = paragraph.querySelectorAll('.reader-para-count')
+      if (!paragraph.hasAttribute('data-comments')) return !counts.length
+      if (counts.length !== 1 || !(Number(counts[0].textContent) > 0)) return false
+      const end = counts[0].previousElementSibling.getBoundingClientRect()
+      const badge = counts[0].getBoundingClientRect()
+      return badge.left >= end.right && badge.left - end.right < 8 && badge.top < end.bottom && badge.bottom > end.top
+    })
+  }), '段评数必须紧跟段尾文字')
+  await click('[data-para="1"] .reader-para-count')
+  await wait(() => document.querySelector('[data-reader-panel="discussion"] [data-discussion="1"]'))
+  assert.deepEqual(await page.evaluate(() => window.readerGeometry()), geometry)
+  assert.ok(await page.evaluate(() => {
+    const paragraph = document.querySelector('[data-para="2"]')
+    const bounds = paragraph.getBoundingClientRect()
+    return !document.querySelector('[data-slot="drawer-overlay"]') && !paragraph.closest('[aria-hidden="true"]') &&
+      paragraph.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
+  }))
+  await click('[data-para="2"]')
+  await wait(() => document.querySelector('[data-discussion="2"]'))
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-reader-panel]').length), 1)
+  await click('[aria-label="关闭段评"]')
+  await wait(() => !document.querySelector('[data-reader-panel]'))
+  assert.deepEqual(await page.evaluate(() => window.readerGeometry()), geometry)
+  console.log('桌面段评连续切段、正文位置和虚线一致性通过')
+  await visit('/browse')
+  await button('筛选')
+  await page.evaluate(() => {
+    window.chipTransitions = []
+    document.addEventListener('transitionrun', event => {
+      if (event.target.closest('.filter-choice')) window.chipTransitions.push(event.propertyName)
+    })
+  })
+  await click('loc=role:button[name="连载中"]')
+  await wait(() => window.chipTransitions.some(name => name.endsWith('radius')) && window.chipTransitions.includes('width'))
+  await media('no-preference')
+  await heroReturn()
   await journey('full')
+  await visit('/browse')
+  await click('[aria-label="网格视图"]')
+  await click('[aria-label="列表视图"]')
+  await coverReturn()
+  assert.equal(await page.evaluate(() => document.querySelector('[aria-label="列表视图"]').getAttribute('aria-pressed')), 'true')
+  await visit('/search')
+  await observe()
+  await page.fill('main input', '青崖')
+  await page.press('main input', 'Enter')
+  await wait(() => document.querySelector('main [data-book-id="b1"]'))
+  await coverReturn()
   const disabled = await page.cdp('Page.addScriptToEvaluateOnNewDocument', {
     source: "Object.defineProperty(document, 'startViewTransition', {value:undefined})",
   })
-  try { await journey('full', true) }
+  try {
+    await heroReturn(true)
+    await journey('full', true)
+  }
   finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: disabled.identifier }) }
   await media('reduce')
-  await settings('跟随系统', 'light')
+  await settings('开启', 'full')
   await page.cdp('Emulation.setEmulatedMedia', { features: [] })
   await visit('/browse')
   const firstPageIds = await page.evaluate(() => [...document.querySelectorAll('[data-book-id]')].map((element) => element.dataset.bookId))
@@ -115,7 +502,17 @@ export async function smoke(base) {
   await wait(() => location.pathname === '/read/b1/b1-c101' && !!document.querySelector('article h1'))
   await click('[aria-label="目录 (T)"]')
   await text('2 /')
-  await page.press('[data-slot="sheet-content"]', 'Escape')
+  await wait(() => document.querySelector('[data-reader-panel="toc"]')?.dataset.vaulDrawerDirection === 'left')
+  await page.press('[data-reader-panel="toc"]', 'Escape')
+  await wait(() => !document.querySelector('[role="dialog"]') && JSON.parse(localStorage.getItem('zhiyuan-guest-progress') ?? '{}').b1?.chapterId === 'b1-c101')
+  await click('a[href="/book/b1#chapter-b1-c101"]')
+  await wait(() => {
+    const rect = document.getElementById('chapter-b1-c101')?.getBoundingClientRect()
+    return rect && rect.top > 0 && rect.bottom < innerHeight
+  })
+  await visit('/book/b1')
+  await click('button:has-text("读至 101 章")')
+  await wait(() => document.activeElement?.getAttribute('href') === '/read/b1/b1-c101')
   console.log('服务端书库分页、百章目录分页与阅读目录定位通过')
   for (const [path, marker] of [['/community', '主题书单'], ['/community?tab=feed', '主题书单'], ['/u/u_me', '半盏清茶'], ['/search?q=青崖', '书单']]) {
     await visit(path)
@@ -144,8 +541,8 @@ export async function smoke(base) {
     await page.waitForSelector('[aria-label="账号菜单"]')
   }
   await visit('/creator')
-  if (await page.evaluate(() => !!localStorage.getItem('zhiyuan-api-token'))) {
-    await wait(() => document.querySelector('[aria-label="账号菜单"]') || !localStorage.getItem('zhiyuan-api-token'))
+  if (await page.evaluate(() => !!document.querySelector('[aria-label="账号菜单"]'))) {
+    await wait(() => document.querySelector('[aria-label="账号菜单"]') || !localStorage.getItem('zhiyuan-session-id'))
     if (await page.evaluate(() => !!document.querySelector('[aria-label="账号菜单"]'))) await logout()
     await visit('/creator')
   }
@@ -166,11 +563,59 @@ export async function smoke(base) {
   await wait(() => document.activeElement?.id === 'reg-confirm')
   assert.equal(await page.evaluate(() => {
     const dialog = document.querySelector('[role="dialog"]')
-    return dialog.scrollWidth <= dialog.clientWidth && dialog.clientHeight <= innerHeight && !localStorage.getItem('zhiyuan-api-token')
+    return dialog.scrollWidth <= dialog.clientWidth && dialog.clientHeight <= innerHeight && !document.querySelector('[aria-label="账号菜单"]') && !localStorage.getItem('zhiyuan-api-token')
   }), true)
   await fill('#reg-confirm', password)
   await page.press('#reg-confirm', 'Enter')
   await page.waitForSelector('#author-statement')
+  await visit('/community')
+  await button('创建书单')
+  await page.fill('input[placeholder="书单标题"]', '海风试读书单')
+  await page.fill('[data-slot="command-input"]', '青崖')
+  await wait(() => [...document.querySelectorAll('[cmdk-item]')].some((item) => item.textContent.includes('青崖白鹿')))
+  await click('[cmdk-item]:has-text("青崖白鹿")')
+  await page.fill('[aria-label="青崖白鹿 推荐语"]', '海边阅读的温柔仙侠故事。')
+  await click('button:text-is("创建（1 本）")')
+  await wait(() => new URLSearchParams(location.search).has('list') && location.hash.startsWith('#list-'))
+  await click('summary:text-is("逐本推荐与内容提醒")')
+  await text('海边阅读的温柔仙侠故事。')
+  await page.reload()
+  await ready()
+  if (await page.evaluate(() => !document.querySelector('main details[open]'))) await click('summary:text-is("逐本推荐与内容提醒")')
+  await text('海边阅读的温柔仙侠故事。')
+  await page.press('[data-site-header] button[aria-label="账号菜单"]', 'Enter')
+  await click('.account-menu a[href^="/u/"]')
+  await wait(() => location.pathname.startsWith('/u/'))
+  await text('我的阅读足迹')
+  await wait(() => document.querySelector('[aria-label="每日阅读时长"]')?.childElementCount === 90)
+  await page.reload()
+  await ready()
+  await button('更换横幅')
+  await click('loc=role:button[name="盛夏微风"]')
+  await wait(() => document.querySelector('[alt="盛夏微风"]')?.getAttribute('src') === '/breeze/summer.webp' && !document.querySelector('[role="dialog"]'))
+  await page.reload()
+  await ready()
+  await wait(() => document.querySelector('[alt="盛夏微风"]')?.getAttribute('src') === '/breeze/summer.webp')
+  console.log('逐本推荐书单持久化、个人阅读足迹和横幅持久化通过')
+  await desktop()
+  await button('编辑资料')
+  await wait(() => {
+    const body = document.querySelector('.settings-dialog .settings-body')
+    return body?.querySelector('#s-name') && body.scrollHeight > body.clientHeight && !body.closest('[role="dialog"]').getAnimations().length
+  })
+  assert.ok(await page.evaluate(() => {
+    const navigation = document.querySelector('.settings-dialog .settings-sections')
+    const body = document.querySelector('.settings-dialog .settings-body')
+    const top = navigation.getBoundingClientRect().top
+    body.scrollTop = body.scrollHeight
+    return navigation.querySelectorAll('[role="tab"]').length === 4 && body.scrollTop > 0 && navigation.getBoundingClientRect().top === top
+  }))
+  await click('loc=role:tab[name="通知"]')
+  await text('通知类型')
+  assert.equal(await page.evaluate(() => document.querySelector('.settings-dialog .settings-body').scrollTop), 0)
+  await click('[aria-label="关闭设置"]')
+  await wait(() => !document.querySelector('[role="dialog"]'))
+  await mobile()
   await visit('/settings')
   await text('@' + handle)
   await button('修改密码')
@@ -184,9 +629,9 @@ export async function smoke(base) {
   await button('确认修改密码')
   await text('密码已更新')
   await fill('#tieba-name', '书友' + handle)
-  await fill('#tieba-bars', '有男不玩ML吧')
+  await page.setInputFiles('form:has(#tieba-name) input[type="file"]', [fileURLToPath(new URL('../public/tieba/tieba_yum.png', import.meta.url))])
   assert.ok(await page.evaluate(() => {
-    const submit = document.querySelector('#tieba-bars').form.querySelector('button[type="submit"]')
+    const submit = document.querySelector('#tieba-name').form.querySelector('button[type="submit"]')
     submit.scrollIntoView({ block: 'end', behavior: 'instant' })
     const rect = submit.getBoundingClientRect()
     return submit.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
@@ -203,13 +648,18 @@ export async function smoke(base) {
   await text('吧友审核')
   await click('loc=role:tab[name="吧友审核"]')
   await text('贴吧昵称：书友' + handle)
-  await text('关注的贴吧：有男不玩ML吧')
+  await button('查看审核截图')
+  await wait(() => document.querySelector('img[alt="待审贴吧截图"]')?.naturalWidth > 0)
   await button('通过审核')
   await text('贴吧资料审核已通过')
   await text('作者审核')
   await click('loc=role:tab[name="作者审核"]')
   await text(username)
-  await click(`xpath=//article[.//h3[contains(.,'${username}')]]//button[normalize-space(.)='通过认证']`)
+  const approval = await page.evaluate(name => [...document.querySelectorAll('article button')]
+    .filter(item => item.textContent === '通过认证')
+    .findIndex(item => item.closest('article').querySelector('h3')?.textContent.includes(name)), username)
+  assert.ok(approval >= 0, '未找到本次提交的作者申请')
+  await click(`article button:text-is("通过认证") >> nth=${approval}`)
   await text('已通过作者认证')
   await logout()
   await login(handle, newPassword)
@@ -245,6 +695,19 @@ export async function smoke(base) {
   await fill('textarea[placeholder^="在这里写作"]', '海风掀起了书页。\n她将信封放在窗前。')
   await button('保存草稿')
   await text('草稿已保存')
+  await text('已与云端同步')
+  await button('阅读预览')
+  await wait(() => document.querySelector('[role="dialog"] article')?.textContent.includes('她将信封放在窗前。'))
+  await page.keyboard.press('Escape')
+  await wait(() => !document.querySelector('[role="dialog"]'))
+  await fill('textarea[placeholder^="在这里写作"]', '海风掀起了书页。\n她将信封放在窗前。\n远处传来潮声。')
+  await text('已与云端同步')
+  await button('历史版本')
+  await wait(() => !!document.querySelector('[role="dialog"] time'))
+  await click('[role="dialog"] button:has(time)')
+  await wait(() => document.querySelector('[role="dialog"] article')?.textContent.includes('她将信封放在窗前。'))
+  await page.keyboard.press('Escape')
+  await wait(() => !document.querySelector('[role="dialog"]'))
   await button('发布章节')
   await text('章节已发布')
   await click('a:text-is("查看书页") >> nth=0')
@@ -271,18 +734,26 @@ export async function smoke(base) {
   await button('重试')
   await text('已在书架')
   console.log('收藏乐观更新、失败回滚与重试通过')
+  await media('no-preference')
   await visit('/shelf')
   await text(username)
+  await coverReturn()
+  await page.cdp('Emulation.setEmulatedMedia', { features: [] })
   await click('a:text-is("开始") >> nth=0')
   await text('她将信封放在窗前。')
   await wait(() => performance.getEntriesByType('resource').some((item) => item.name.endsWith('/view')))
   await visit('/shelf')
   await text('继续')
+  await wait(() => document.querySelector('[data-cover-area="resume"]'))
+  await click('loc=role:tab[name="历史"]')
+  await button('清空阅读历史')
+  await button('取消')
+  await wait(() => !document.querySelector('[role="dialog"]') && document.querySelector('[data-cover-area="resume"]'))
   const unreadBefore = await page.evaluate(() => document.querySelector('[aria-label^="通知"]')?.getAttribute('aria-label'))
   const realtimeTitle = 'SSE 实时通知验证 ' + Date.now()
   assert.equal(await page.evaluate(async (title) => {
     const response = await fetch('/api/v1/notifications/test', {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + localStorage.getItem('zhiyuan-api-token') },
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-session-mode': 'cookie', 'x-session-id': localStorage.getItem('zhiyuan-session-id') },
       body: JSON.stringify({ title, content: '浏览器验证通知流' }),
     })
     return response.status
@@ -294,7 +765,7 @@ export async function smoke(base) {
   console.log('SSE 自动更新未读角标与通知列表通过')
   await logout()
   await visit('/shelf')
-  await text('登录后查看你的书架')
+  await text('把喜欢的故事放进书架')
   assert.ok(!(await page.evaluate(() => document.body.innerText)).includes(username))
   console.log('注册、认证、通知、投稿、收藏与退出隔离通过')
   console.log('Browser smoke passed')

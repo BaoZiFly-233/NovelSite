@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
+import { Link, useLocation, useNavigate } from 'react-router'
 
-import { AccountField, EmailFields, NewPasswordFields, accountError, useMailEnabled, validateNewPassword } from './AccountFields'
+import { AccountField, EmailFields, NewPasswordFields, accountError, useMailOptions, validateNewPassword } from './AccountFields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { emailError, handleError, handleHint, nameError, normalizeHandle } from '@/lib/account-rules'
-import { ApiError, apiLogin, apiRegister, authPost, publicRequest } from '@/lib/api'
+import { ApiError, apiLogin, apiRegister, authPost, publicRequest, restoreApiSession } from '@/lib/api'
 import { useUserService } from '@/services/user.service'
 import { useUIStore } from '@/services/ui.service'
 
@@ -38,7 +39,7 @@ function RegistrationIdentity({ problem }: { problem?: { id: string; message: st
   const hint = invalid ? handleHint : status === 'checking' ? '正在检查账号…' : status === 'offline' ? '将在提交时检查账号' : `@${normalized} 可以使用`
   return (
     <>
-      <AccountField id="reg-name" label="昵称" placeholder="2–24 个字符，以后可以修改" autoComplete="nickname" required
+      <AccountField id="reg-name" label="昵称" placeholder="2–40 个字符，可重名，以后可以修改" autoComplete="nickname" required
         value={name} onChange={(event) => setName(event.target.value)} onBlur={() => setTouched(true)}
         error={problem?.id === 'reg-name' ? problem.message : touched ? nameError(name) : undefined} />
       <AccountField id="reg-handle" label="登录账号（公开，注册后不可修改）" placeholder="例如 seaside_07" required
@@ -54,12 +55,29 @@ export function AuthDialog() {
   const setOpen = useUIStore((state) => state.setAuthOpen)
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState('login')
+  const { pathname, hash } = useLocation()
+  const navigate = useNavigate()
+  const [resetLink, setResetLink] = useState<URLSearchParams>()
+  const [sent, setSent] = useState(false)
+  useEffect(() => {
+    if (!open || pathname !== '/forgot-password') return
+    setTab('reset')
+    const values = new URLSearchParams(hash.slice(1))
+    if (values.has('email') && values.has('code')) {
+      setResetLink(values)
+      void navigate(pathname, { replace: true })
+    }
+  }, [open, pathname, hash, navigate])
   const [problem, setProblem] = useState<{ id: string; message: string }>()
-  const mail = useMailEnabled(open)
+  const options = useMailOptions(open)
+  const mail = options?.mailEnabled
+  const unavailable = !options || (options.emailRequired && !mail)
   const reset = tab === 'reset'
   const register = tab === 'register'
   const changeTab = (next: string) => {
     setTab(next)
+    setSent(false)
+    setResetLink(undefined)
     setProblem(undefined)
   }
   const report = (id: string, message: string) => {
@@ -68,14 +86,14 @@ export function AuthDialog() {
   }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (loading) return
+    if (loading || (register && unavailable)) return
     const form = new FormData(event.currentTarget)
     const read = (key: string) => String(form.get(key) ?? '')
     const name = read(register ? 'reg-name' : 'login-name').trim()
     const handle = read('reg-handle')
     const password = read(register ? 'reg-password' : reset ? 'reset-password' : 'login-password')
-    const email = read('email').trim()
-    const code = read('code').trim()
+    const email = reset && resetLink ? resetLink.get('email')! : read('email').trim()
+    const code = reset && resetLink ? resetLink.get('code')! : read('code').trim()
     if (register) {
       const invalidName = nameError(name)
       if (invalidName) return report('reg-name', invalidName)
@@ -83,12 +101,12 @@ export function AuthDialog() {
       if (invalidHandle) return report('reg-handle', invalidHandle)
     }
     if (register || reset) {
-      const invalid = validateNewPassword(form, register ? 'reg' : 'reset')
+      const invalid = (register || resetLink) && validateNewPassword(form, register ? 'reg' : 'reset')
       if (invalid) return report(invalid.id, invalid.message)
-      if (reset || email) {
+      if (reset || mail || email) {
         const message = emailError(email)
         if (message) return report(`${tab}-email`, message)
-        if (!/^\d{6}$/.test(code)) return report(`${tab}-code`, '请输入 6 位邮箱验证码')
+        if (register && !/^\d{6}$/.test(code)) return report(`${tab}-code`, '请输入 6 位邮箱验证码')
       }
     } else {
       if (!name) return report('login-name', '请输入登录账号、昵称或邮箱')
@@ -98,16 +116,24 @@ export function AuthDialog() {
     setLoading(true)
     try {
       if (reset) {
+        if (!resetLink) {
+          await authPost('email-code', { purpose: 'reset', email })
+          setSent(true)
+          return
+        }
         const result = await authPost<{ changed: boolean }>('reset-password', { email, code, newPassword: password })
         if (!result?.changed) throw new Error('未收到密码重置确认')
         changeTab('login')
+        if (useUserService.getState().currentUserId) await restoreApiSession().catch(() => toast.error('登录状态未确认，请刷新页面'))
+        void navigate('/login', { replace: true })
         toast.success('密码已重置，请用新密码登录')
         return
       }
-      const result = register ? await apiRegister({ name, handle, password, ...(email ? { email, code } : {}) }) : await apiLogin(name, password)
+      const result = register ? await apiRegister({ name, handle, password, invitation: read('invitation').trim(), ...(email ? { email, code } : {}) }) : await apiLogin(name, password)
       useUserService.getState().upsertApiUser(result.user)
       setOpen(false)
       changeTab('login')
+      if (pathname === '/forgot-password') void navigate('/shelf', { replace: true })
       toast.success(register ? `注册成功，欢迎加入海风团，${result.user.name}` : `欢迎回来，${result.user.name}`)
     } catch (error) {
       const code = error instanceof ApiError ? error.code : ''
@@ -143,11 +169,18 @@ export function AuthDialog() {
                     <RegistrationIdentity problem={problem} />
                     <NewPasswordFields prefix="reg" />
                     {mail && <EmailFields purpose="register" />}
+                    {options && unavailable && <p role="status" className="text-sm text-muted-foreground">暂时无法验证邮箱，注册暂停。已有账号可照常登录。</p>}
+                    <details className="text-sm">
+                      <summary className="cursor-pointer text-primary">使用邀请码（选填）</summary>
+                      <AccountField id="invitation" label="邀请码" autoComplete="off" hint="由已验证邮箱的书友提供，7 天内有效，仅可注册一次。作者资格需另行申请。" />
+                    </details>
                   </>
                 ) : reset ? (
                   <>
-                    <EmailFields purpose="reset" />
-                    <NewPasswordFields prefix="reset" />
+                    {resetLink ? <NewPasswordFields prefix="reset" /> : <>
+                      <AccountField id="reset-email" name="email" type="email" label="注册邮箱" autoComplete="email" required onChange={() => setSent(false)} />
+                      <p role="status" className="text-sm text-muted-foreground">{sent ? '如邮箱已验证，请查收重置邮件，链接 30 分钟内有效。' : options && !mail ? '邮件服务暂不可用，请通过账号申诉与帮助联系我们。' : '密码重置链接将在 30 分钟后失效。'}</p>
+                    </>}
                   </>
                 ) : (
                   <>
@@ -156,8 +189,9 @@ export function AuthDialog() {
                   </>
                 )}
                 {problem && !['reg-name', 'reg-handle'].includes(problem.id) && <p role="alert" className="text-sm text-destructive">{problem.message}</p>}
-                <Button type="submit" className="h-10 w-full" disabled={loading}>{loading ? '正在提交…' : register ? '注册并登录' : reset ? '重置密码' : '登录'}</Button>
+                <Button type="submit" className="h-10 w-full" disabled={loading || (register && unavailable) || (reset && !resetLink && (!mail || sent))}>{loading ? '正在提交…' : register ? '注册并登录' : reset ? resetLink ? '重置密码' : '发送重置邮件' : '登录'}</Button>
                 {!register && (mail || reset) && <button type="button" className="block w-full text-center text-sm text-primary hover:underline" onClick={() => changeTab(reset ? 'login' : 'reset')}>{reset ? '返回登录' : '忘记密码？'}</button>}
+                <Link className="block text-center text-sm text-muted-foreground hover:underline" to="/support" onClick={() => { setOpen(false); changeTab('login') }}>账号申诉与帮助</Link>
               </fieldset>
             </form>
           </TabsContent>

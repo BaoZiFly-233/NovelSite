@@ -30,11 +30,11 @@ interface EmptyStateProps {
 export function EmptyState({ icon = 'inbox', title, description, action, className }: EmptyStateProps) {
   const Icon = ICONS[icon]
   return (
-    <Empty className={cn('gap-3 rounded-lg border border-dashed border-border py-10', className)}>
-      <EmptyMedia variant="icon" className="mb-0">
-        <Icon className="size-4" />
+    <Empty className={cn('gap-3 rounded-2xl bg-muted/40 px-4 py-10 md:py-14', className)}>
+      <EmptyMedia className="mb-1 size-12 rounded-[18px] bg-primary/10 text-primary">
+        <Icon className="size-6" strokeWidth={1.65} aria-hidden />
       </EmptyMedia>
-      <EmptyHeader>
+      <EmptyHeader className="gap-1.5">
         <EmptyTitle className="text-base">{title}</EmptyTitle>
         {description && <EmptyDescription>{description}</EmptyDescription>}
       </EmptyHeader>

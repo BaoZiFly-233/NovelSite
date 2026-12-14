@@ -16,14 +16,17 @@ function enqueue(token: string, action: () => Promise<unknown>) {
   })
 }
 
-function percentScrolled() {
-  const max = document.documentElement.scrollHeight - window.innerHeight
-  return max > 0 ? Math.min(100, Math.max(0, window.scrollY / max * 100)) : 0
+function readingRange(paragraphs: HTMLElement[]) {
+  const body = paragraphs[0]?.closest<HTMLElement>('[data-reading-body]')
+  return body ? Math.max(0, window.scrollY + body.getBoundingClientRect().bottom - window.innerHeight + 32) : 0
 }
 
 function position(chapter: Chapter, paragraphs: HTMLElement[]): ReadProgress {
+  const range = readingRange(paragraphs)
   const result: ReadProgress = {
-    chapterId: chapter.id, chapterIndex: chapter.index, percent: percentScrolled(), at: new Date().toISOString(),
+    chapterId: chapter.id, chapterIndex: chapter.index,
+    percent: range ? Math.min(100, Math.max(0, window.scrollY / range * 100)) : paragraphs.length ? 100 : 0,
+    at: new Date().toISOString(),
   }
   if (!window.scrollY || !paragraphs.length) return result
   let low = 0
@@ -41,12 +44,19 @@ function position(chapter: Chapter, paragraphs: HTMLElement[]): ReadProgress {
   return result
 }
 
-export function useReadingPosition(chapter: Chapter | undefined, target: string | null) {
+export function useReadingPosition(chapter: Chapter | undefined, target: string | null, comicMode?: 'strip' | 'single') {
   const userId = useUserService((state) => state.currentUserId)
   const ready = useBookService((state) => state.status === 'ready')
   const [percent, setPercent] = useState(0)
   const [barVisible, setBarVisible] = useState(true)
   const lastVisit = useRef('')
+  const lastTarget = useRef('')
+  const [comicPage, setComicPage] = useState<{ chapterId: string; index: number }>()
+  const lastPage = Math.max(0, (chapter?.illustrations?.length ?? 0) - 1)
+  const page = comicPage && comicPage.chapterId === chapter?.id
+    ? Math.min(comicPage.index, lastPage)
+    : target === 'end' ? lastPage : 0
+  const seek = useRef<(index: number) => void>(() => {})
 
   useEffect(() => {
     if (!chapter || !ready) return
@@ -55,9 +65,12 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     const { bookId, id } = chapter
     const paragraphs = Array.from(document.querySelectorAll<HTMLElement>('article [data-para]'))
     const progress = useReaderService.getState().progress[bookId]
-    const saved = progress?.chapterId === id || (!progress?.chapterId && progress?.chapterIndex === chapter.index) ? progress : undefined
-    const linked = target === null ? undefined : paragraphs[Number(target)]
+    const targetKey = `${userId}:${id}:${target}`
+    const resume = target !== 'start' || lastTarget.current === targetKey
+    const saved = resume && (progress?.chapterId === id || (!progress?.chapterId && progress?.chapterIndex === chapter.index)) ? progress : undefined
+    const linked = comicMode && lastTarget.current === targetKey ? undefined : target === 'end' ? paragraphs.at(-1) : target !== null && /^\d+$/.test(target) ? paragraphs[Number(target)] : undefined
     const anchor = saved?.paraIndex == null ? undefined : paragraphs[saved.paraIndex]
+    let currentPage = Math.max(0, paragraphs.indexOf(linked ?? anchor ?? paragraphs[0]!))
     const visit = `${userId}:${id}`
     if (lastVisit.current !== visit) {
       lastVisit.current = visit
@@ -65,6 +78,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       if (token) {
         enqueue(token, async () => {
           await apiRequest(path, 'POST')
+          if (token !== getApiToken() || userId !== useUserService.getState().currentUserId) return
           const item = { bookId, chapterId: id, chapterIndex: chapter.index, chapterTitle: chapter.title, at: new Date().toISOString() }
           useBookService.setState((state) => ({ history: [item, ...state.history.filter((entry) => entry.bookId !== bookId)].slice(0, 60) }))
         })
@@ -85,22 +99,60 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
         try { localStorage.setItem('zhiyuan-guest-progress', JSON.stringify(progress)) } catch { toast.error('无法保存本机阅读位置', { id: 'guest-progress' }) }
       }
     }
+    let snappedAt = -1
     const scroll = () => {
       const current = window.scrollY
-      if (current > previous + 12 && current > 140) setBarVisible(false)
-      else if (current < previous - 12) setBarVisible(true)
-      previous = current
-      pending = position(chapter, paragraphs)
+      if (current < 64 || current < previous - 12) setBarVisible(true)
+      else if (current > previous + 12 && current > 140) setBarVisible(false)
+      if (Math.abs(current - previous) > 12) previous = current
+      if (comicMode) {
+        if (comicMode === 'strip') {
+          const center = window.innerHeight * 0.4
+          let low = 0
+          let high = paragraphs.length - 1
+          while (low < high) {
+            const middle = Math.floor((low + high) / 2)
+            if (paragraphs[middle]!.getBoundingClientRect().bottom <= center) low = middle + 1
+            else high = middle
+          }
+          if (current !== snappedAt) {
+            snappedAt = -1
+            currentPage = current < 4 ? 0 : low
+          }
+        }
+        const index = currentPage
+        setComicPage(previousPage => previousPage?.chapterId === id && previousPage.index === index
+          ? previousPage : { chapterId: id, index })
+        pending = { chapterId: id, chapterIndex: chapter.index, paraIndex: currentPage, paraOffset: 0,
+          percent: (currentPage + 1) * 100 / paragraphs.length, at: new Date().toISOString() }
+      } else pending = position(chapter, paragraphs)
       setPercent(pending.percent)
       window.clearTimeout(timer)
       timer = window.setTimeout(flush, 650)
     }
+    function seekPage(index: number, initial = false) {
+      const item = paragraphs[index]
+      if (!item) return
+      currentPage = index
+      if (comicMode === 'single') {
+        if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' })
+        item.querySelector('.comic-image')?.scrollTo({ left: 0, top: 0, behavior: 'instant' })
+      } else {
+        const top = initial && index === 0 && !linked ? 0 : window.scrollY + item.getBoundingClientRect().top - 70
+        window.scrollTo({ top, behavior: 'instant' })
+      }
+      snappedAt = window.scrollY
+      scroll()
+    }
+    seek.current = seekPage
     const frame = window.requestAnimationFrame(() => {
-      if (linked) linked.scrollIntoView({ block: 'center', behavior: 'instant' })
+      lastTarget.current = targetKey
+      if (comicMode) seekPage(currentPage, true)
+      else if (linked) linked.scrollIntoView({ block: 'center', behavior: 'instant' })
       else {
         const rect = anchor?.getBoundingClientRect()
         const top = rect ? window.scrollY + rect.top + (saved?.paraOffset ?? 0) * rect.height - 64
-          : (saved?.percent ?? 0) / 100 * (document.documentElement.scrollHeight - window.innerHeight)
+          : (saved?.percent ?? 0) / 100 * readingRange(paragraphs)
         window.scrollTo({ top, behavior: 'instant' })
       }
       previous = window.scrollY
@@ -112,12 +164,13 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     document.addEventListener('visibilitychange', hide)
     window.addEventListener('pagehide', flush)
     return () => {
+      seek.current = () => {}
       window.cancelAnimationFrame(frame)
       window.removeEventListener('scroll', scroll)
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', hide)
       flush()
     }
-  }, [chapter, target, ready, userId])
-  return { percent, barVisible }
+  }, [chapter, target, ready, userId, comicMode])
+  return { percent, barVisible, page, seek }
 }

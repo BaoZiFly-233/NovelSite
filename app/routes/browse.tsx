@@ -24,7 +24,7 @@ export default function BrowseRoute() {
 
 export function meta() {
   return seoMeta({
-    title: `作品展览 · ${SITE_NAME}`,
+    title: `分类书库 · ${SITE_NAME}`,
     description: '浏览全部原创作品：分类、状态、字数、标签筛选，找到下一本想读的书。',
     path: '/browse',
   })

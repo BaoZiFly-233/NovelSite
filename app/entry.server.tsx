@@ -8,7 +8,7 @@ import { securityHeaders } from './lib/security.server'
 export const streamTimeout = 5000
 
 export function handleDataRequest(response: Response): Response {
-  if (response.status >= 400) response.headers.set('Cache-Control', 'no-store')
+  response.headers.set('Cache-Control', 'private, no-store')
   return response
 }
 
@@ -21,6 +21,8 @@ export default function handleRequest(
 ): Promise<Response> | Response {
   const nonce = (routerContext.staticHandlerContext.loaderData.root as { nonce?: string } | undefined)?.nonce
   securityHeaders(responseHeaders, request, nonce)
+  if (request.headers.get('cookie')?.includes('novelsite-session=') || /^\/(?:shelf|creator|settings|notifications|admin)(?:\/|\.|$)/.test(new URL(request.url).pathname)) responseHeaders.set('Cache-Control', 'private, no-store')
+  responseHeaders.append('Vary', 'Cookie')
   if (responseStatusCode >= 400) responseHeaders.set('Cache-Control', 'no-store')
   if (request.method === 'HEAD') return new Response(null, { status: responseStatusCode, headers: responseHeaders })
 

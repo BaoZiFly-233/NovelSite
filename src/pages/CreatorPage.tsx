@@ -1,5 +1,8 @@
 import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine, Save, Send } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
+import { PageHeading } from '@/components/common/PageHeading'
+import { MaterialButton } from '@/components/ui/material-button'
+import { useConfirmation } from '@/components/ui/use-confirmation'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
@@ -17,10 +20,15 @@ import { Textarea } from '@/components/ui/textarea'
 import { CATEGORIES } from '@/config/site'
 import { countWords, formatCount } from '@/lib/utils'
 import { AuthorApplication, ReviewQueue } from './AuthorApplications'
+import { GuideEditor, GuideQueue } from './GuideSubmissions'
 import { readDraft, useBookService, type Draft } from '@/services/book.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
-import { apiCreateBook, apiPublishChapter, apiRequest } from '@/lib/api'
+import { ApiError, apiCreateBook, apiPublishChapter, apiRequest, getApiToken } from '@/lib/api'
+import { DraftTools } from './DraftTools'
+import { ManuscriptBox } from './ManuscriptBox'
+import { ChapterHistory } from './ChapterHistory'
+import { ComicEditor } from './ComicEditor'
 import { toast } from 'sonner'
 import { bookTitleError, chapterContentError, synopsisError } from '@/lib/content-rules'
 import type { Book, CategoryId, Chapter } from '@/types'
@@ -31,12 +39,21 @@ export default function CreatorPage() {
   if (me?.role === 'reader') return <AuthorApplication key={me.id} />
   if (!me) {
     return (
-      <div className="mx-auto max-w-md px-4 py-24 text-center">
-        <p className="text-xl">作者登录</p>
-        <p className="mt-2 text-sm text-muted-foreground">投稿需通过作者身份审核</p>
-        <Button className="mt-4" onClick={() => setAuthOpen(true)}>
-          登录 / 注册
-        </Button>
+      <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
+        <PageHeading artwork="creator" title="创作中心" description="登录后可申请作者认证。通过审核后，就能在这里发布小说与漫画。">
+          <MaterialButton className="breeze-m3" onClick={() => setAuthOpen(true)}>登录 / 注册</MaterialButton>
+          <Button variant="outline" asChild><Link to="/standards">收录公约</Link></Button>
+        </PageHeading>
+        <ol className="mt-5 grid gap-3 sm:grid-cols-3">
+          {[
+            ['申请作者认证', '提交创作计划或原创试读片段，审核结果会发到通知中心。'],
+            ['创建作品', '填写书名、简介和分类，保存草稿，预览章节。'],
+            ['完善阅读导引', '补充作品路线与人物初登场章节，导引核查通过后公开。'],
+          ].map(([title, text], index) => <li key={title} className="rounded-2xl bg-muted/60 p-5">
+            <h2 className="font-semibold"><span className="me-3 text-sm text-primary">0{index + 1}</span>{title}</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">{text}</p>
+          </li>)}
+        </ol>
       </div>
     )
   }
@@ -56,7 +73,6 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
 
   useEffect(() => {
     let active = true
-    setLoadState('loading')
     apiRequest<Book[]>('creator/books').then((books) => {
       if (!active) return
       setMyBooks(books)
@@ -65,31 +81,28 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
     return () => { active = false }
   }, [revision])
 
-  function onPublished(chapter: Chapter) {
-    setMyBooks((books) => books.map((b) => b.id !== chapter.bookId ? b : {
-      ...b, chapters: b.chapters + 1, updatedAt: chapter.publishedAt,
-    }))
+  function onPublished(_chapter: Chapter) {
+    const session = getApiToken()
+    void apiRequest<Book[]>('creator/books').then(books => {
+      if (session === getApiToken()) setMyBooks(books)
+    }).catch(() => toast.warning('章节已发布，作品数据请稍后刷新'))
   }
 
   if (loadState !== 'ready') return (
     <div className="py-16 text-center" role="status">
-      {loadState === 'loading' ? '正在加载作品…' : <Button variant="outline" onClick={() => setRevision((r) => r + 1)}>作品加载失败，重试</Button>}
+      {loadState === 'loading' ? '正在加载作品…' : <Button variant="outline" onClick={() => { setLoadState('loading'); setRevision((r) => r + 1) }}>作品加载失败，重试</Button>}
     </div>
   )
   return (
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold sm:text-3xl">创作中心</h1>
-          <p className="mt-1 text-sm text-muted-foreground">用爱发电：创建作品、发布章节、申请站内推广</p>
-        </div>
+      <PageHeading title="创作中心" artwork="creator" description={`我的作品 ${myBooks.length} 部 · 管理章节、草稿与收录资料`}>
         <Button onClick={() => setCreateOpen(true)}>
           <BookPlus className="size-4" />
           创建新作品
         </Button>
-      </header>
+      </PageHeading>
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs className="mt-5" value={tab} onValueChange={setTab}>
         <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
           <TabsTrigger value="works" className="gap-1.5">
             <FileText className="size-3.5" />
@@ -97,7 +110,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
           </TabsTrigger>
           <TabsTrigger value="write" className="gap-1.5">
             <PenLine className="size-3.5" />
-            写章节
+            {activeBook?.format === 'comic' ? '上传漫画' : '写章节'}
           </TabsTrigger>
           <TabsTrigger value="stats" className="gap-1.5">
             <BarChart3 className="size-3.5" />
@@ -108,9 +121,11 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
             推广位申请
           </TabsTrigger>
           {admin && <TabsTrigger value="applications">作者审核</TabsTrigger>}
+          {admin && <TabsTrigger value="guides">收录核查</TabsTrigger>}
           {admin && <TabsTrigger value="tieba">吧友审核</TabsTrigger>}
         </TabsList>
         {admin && <TabsContent value="applications" className="mt-4"><ReviewQueue kind="author" /></TabsContent>}
+        {admin && <TabsContent value="guides" className="mt-4"><GuideQueue /></TabsContent>}
         {admin && <TabsContent value="tieba" className="mt-4"><ReviewQueue kind="tieba" /></TabsContent>}
 
         {/* 作品 */}
@@ -141,11 +156,12 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
                     </div>
                     <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{b.synopsis}</p>
                     <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
-                      <span>{b.chapters} 章</span>
+                      <span>{b.format === 'comic' ? `漫画 · ${b.chapters} 话 · ${b.pageCount ?? 0} 页` : `${b.chapters} 章`}</span>
                       <span>{formatCount(b.views)} 阅读</span>
                       <span>更新于 <TimeAgo date={b.updatedAt} /></span>
                     </div>
-                    <div className="mt-3 flex gap-2">
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <GuideEditor book={b} />
                       <Button
                         size="xs"
                         onClick={() => {
@@ -154,7 +170,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
                         }}
                       >
                         <PenLine className="size-3" />
-                        写章节
+                        {b.format === 'comic' ? '上传漫画' : '写章节'}
                       </Button>
                       <Button asChild size="xs" variant="outline">
                         <Link to={`/book/${b.id}`}>查看书页</Link>
@@ -171,9 +187,11 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
         <TabsContent value="write" className="mt-4">
           {!activeBook ? (
             <EmptyState icon="book" title="先创建一部作品，再来写章节" />
+          ) : activeBook.format === 'comic' ? (
+            <ComicEditor key={draftKey} draftKey={`${draftKey}:comic`} book={activeBook} books={myBooks} onBookChange={setBookId} onPublished={onPublished} />
           ) : (
-            <ChapterEditor key={draftKey} draftKey={draftKey} book={activeBook} onBookChange={setBookId}
-              books={myBooks} onPublished={onPublished} />
+            <div className="space-y-6"><ChapterEditor key={draftKey} draftKey={draftKey} book={activeBook} onBookChange={setBookId}
+              books={myBooks} onPublished={onPublished} /><ChapterHistory key={activeBook.id} bookId={activeBook.id} /></div>
           )}
         </TabsContent>
 
@@ -211,8 +229,18 @@ function ChapterEditor({
   onBookChange: (id: string) => void
 }) {
   const bookId = book.id
+  const { ask, confirmation } = useConfirmation()
   const [draft] = useState(() => readDraft(draftKey))
   const pending = useRef<Draft | undefined>(draft)
+  const [publicationPending, setPublicationPending] = useState(!!draft?.requestId)
+  const [session] = useState(getApiToken)
+  const path = 'creator/drafts/' + encodeURIComponent(bookId)
+  const [sync, setSync] = useState<'loading' | 'offline' | 'dirty' | 'saving' | 'saved' | 'conflict'>('loading')
+  const [remote, setRemote] = useState<Draft | null>(null)
+  const version = useRef(draft?.baseVersion ?? null)
+  const busy = useRef(false)
+  const edited = useRef(false)
+  const alive = useRef(true)
   const [publishing, setPublishing] = useState(false)
   const [title, setTitle] = useState(draft?.title ?? '')
   const [content, setContent] = useState(draft?.content ?? '')
@@ -220,12 +248,12 @@ function ChapterEditor({
   const words = countWords(content)
   const paragraphs = content.split(/\n\s*\n|\n/).filter((p) => p.trim()).length
 
-  function save() {
+  function save(synced = false) {
     const updatedAt = new Date().toISOString()
     try {
       const previous = pending.current
       const requestId = previous?.title === title && previous.content === content ? previous.requestId : undefined
-      pending.current = { title, content, updatedAt, requestId }
+      pending.current = { title, content, updatedAt, requestId, baseVersion: version.current, synced }
       useBookService.getState().saveDraft(draftKey, pending.current)
       setSavedAt(updatedAt)
     } catch {
@@ -233,6 +261,94 @@ function ChapterEditor({
       toast.error('未能保存本机草稿，请先备份正文')
     }
   }
+
+  function change(nextTitle: string, nextContent: string) {
+    if (pending.current?.requestId) return
+    edited.current = true
+    setTitle(nextTitle)
+    setContent(nextContent)
+    setSavedAt(null)
+    setSync(previous => previous === 'saved' ? 'dirty' : previous)
+  }
+
+  function adopt(value: Draft | null) {
+    setPublicationPending(false)
+    version.current = value?.updatedAt ?? null
+    edited.current = false
+    setTitle(value?.title ?? '')
+    setContent(value?.content ?? '')
+    setSavedAt(value?.updatedAt ?? null)
+    pending.current = value ? { ...value, baseVersion: value.updatedAt, synced: true } : undefined
+    try {
+      if (pending.current) useBookService.getState().saveDraft(draftKey, pending.current)
+      else useBookService.getState().clearDraft(draftKey)
+    } catch { toast.warning('本机副本更新失败') }
+    setSync('saved')
+  }
+
+  const reconcile = useEffectEvent((value: Draft | null) => {
+    const prior = pending.current
+    if (!edited.current && !prior?.requestId && (!prior || prior.synced)) return adopt(value)
+    if (prior?.requestId) {
+      setRemote(value)
+      setSync('conflict')
+    } else if (value && value.title === title && value.content === content) {
+      version.current = value.updatedAt
+      save(true)
+      setSync('saved')
+    } else if ((value?.updatedAt ?? null) !== version.current || prior?.requestId) {
+      setRemote(value)
+      setSync('conflict')
+    } else setSync('dirty')
+  })
+
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    alive.current = true
+    const controller = new AbortController()
+    if (session === getApiToken()) {
+      void apiRequest<Draft | null>(path, 'GET', undefined, controller.signal).then(value => {
+        if (!controller.signal.aborted) reconcile(value)
+      }).catch(() => { if (!controller.signal.aborted) setSync('offline') })
+    }
+    return () => { controller.abort(); alive.current = false }
+  }, [path, refresh, session])
+
+  function retry() {
+    setSync('loading')
+    setRefresh(previous => previous + 1)
+  }
+
+  useEffect(() => {
+    if (sync !== 'offline') return
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [sync])
+
+  const acknowledge = useEffectEvent((result: Draft) => {
+    version.current = result.updatedAt
+    const matches = result.title === title && result.content === content
+    edited.current = !matches
+    save(matches)
+    setSync(matches ? 'saved' : 'dirty')
+  })
+
+  useEffect(() => {
+    if (sync !== 'dirty' || publishing || pending.current?.requestId) return
+    const timer = window.setTimeout(() => {
+      if (busy.current || session !== getApiToken()) return
+      busy.current = true
+      setSync('saving')
+      void apiRequest<Draft>(path, 'PUT', { title, content, baseVersion: version.current }).then(value => {
+        if (alive.current && session === getApiToken()) acknowledge(value)
+      }).catch(error => {
+        if (!alive.current || session !== getApiToken()) return
+        if (error instanceof ApiError && error.code === 'DRAFT_CONFLICT') retry()
+        else setSync('offline')
+      }).finally(() => { busy.current = false })
+    }, 1600)
+    return () => window.clearTimeout(timer)
+  }, [sync, title, content, path, publishing, session])
 
   const flush = useEffectEvent(() => {
     if (publishing || (!title && !content && !pending.current)) return
@@ -252,41 +368,58 @@ function ChapterEditor({
   }, [title, content])
 
   async function publish() {
-    if (publishing || !title.trim() || !content.trim()) return
+    if (publishing || busy.current || sync === 'loading' || (sync === 'conflict' && !pending.current?.requestId) || session !== getApiToken() || !title.trim() || !content.trim()) return
     const message = chapterContentError(content)
     if (message) return toast.error(message)
     const previous = pending.current
     const existingId = previous?.title === title && previous.content === content ? previous.requestId : undefined
     const requestId = existingId ?? crypto.randomUUID()
-    pending.current = { title, content, requestId, updatedAt: new Date().toISOString() }
+    busy.current = true
     save()
     setPublishing(true)
     try {
+      if (!existingId) {
+        const result = await apiRequest<Draft>(path, 'PUT', { title: title.trim(), content, baseVersion: version.current })
+        version.current = result.updatedAt
+      }
+      if (!alive.current || session !== getApiToken()) throw new Error('登录账号或作品已更改')
+      pending.current = { title, content, requestId, updatedAt: new Date().toISOString(), baseVersion: version.current }
+      setPublicationPending(true)
+      useBookService.getState().saveDraft(draftKey, pending.current)
       const chapter = await apiPublishChapter(bookId, title.trim(), content, requestId)
-      onPublished(chapter)
       const store = useBookService.getState()
       try {
         if (readDraft(draftKey)?.requestId === requestId) store.clearDraft(draftKey)
       } catch { toast.warning('章节已发布，本机草稿未能清除') }
+      if (!alive.current || session !== getApiToken()) return
+      onPublished(chapter)
       pending.current = undefined
+      setPublicationPending(false)
+      version.current = null
+      edited.current = false
+      setSync('saved')
       setTitle('')
       setContent('')
       setSavedAt(null)
       toast.success('章节已发布', { description: chapter.title })
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'DRAFT_CONFLICT') retry()
+      else setSync('offline')
       toast.error('未确认发布，请先核对目录', { description: err instanceof Error ? err.message : '请稍后重试' })
     } finally {
+      busy.current = false
       setPublishing(false)
     }
   }
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
+      {confirmation}
       <div className="rounded-lg border border-border/70 bg-card p-5">
         <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
           <div className="space-y-1.5">
             <Label>作品</Label>
-            <Select value={bookId} disabled={publishing} onValueChange={(id) => { if (title || content) save(); onBookChange(id) }}>
+            <Select value={bookId} disabled={publishing} onValueChange={onBookChange}>
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -301,18 +434,36 @@ function ChapterEditor({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ch-title">章节标题</Label>
-            <Input disabled={publishing} id="ch-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="如：第一章 山中一日" maxLength={40} />
+            <Input disabled={publishing || publicationPending} id="ch-title" value={title} onChange={(event) => change(event.target.value, content)} placeholder="如：第一章 山中一日" maxLength={80} />
           </div>
         </div>
 
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <div role="status" className="text-xs text-muted-foreground">
+            {{ loading: '核对云端草稿中…', saving: '同步中…', dirty: '待同步', conflict: '版本冲突', saved: '已与云端同步', offline: '云端同步中断' }[sync]}
+            {sync === 'offline' && <Button variant="link" size="xs" onClick={retry} disabled={publishing}>重新同步</Button>}
+          </div>
+          <DraftTools path={path} title={title} content={content} disabled={publishing || sync === 'loading' || sync === 'conflict'} onRestore={change} />
+        </div>
+        {sync === 'conflict' && <div className="mt-3 rounded-lg border p-4 text-sm" role="alert">
+          <strong>本机和云端的草稿不同，请先核对版本和已发布目录。</strong>
+          <p className="mt-2">{remote ? `云端 · ${remote.title || '无标题'}` : '云端没有这份草稿，可能已发布或删除。'}</p>
+          <pre className="my-2 max-h-48 overflow-auto font-sans whitespace-pre-wrap">{remote?.content}</pre>
+          <div className="flex flex-wrap gap-2">
+            {publicationPending ? <Button size="sm" disabled={publishing} onClick={publish}>核对原发布请求</Button> :
+              <Button size="sm" onClick={() => { version.current = remote?.updatedAt ?? null; save(); setSync('dirty') }}>保留本机并同步</Button>}
+            <Button size="sm" variant="outline" disabled={publishing || publicationPending} onClick={() => ask({ title: '放弃本机修改？', description: '将以云端草稿为准，未同步的修改将丢失。', action: '放弃修改', destructive: true }, () => adopt(remote))}>放弃本机修改</Button>
+          </div>
+        </div>}
         <Textarea
-          disabled={publishing}
+          disabled={publishing || publicationPending}
           value={content}
-          onChange={(e) => setContent(e.target.value)}
+          onChange={(event) => change(title, event.target.value)}
           placeholder="在这里写作。每行一段，发布时会自动按段落切分。"
           rows={18}
           className="mt-4 resize-y text-base leading-relaxed"
         />
+        {publicationPending && <p className="mt-2 text-sm text-muted-foreground" role="status">上次发布尚未确认，正文已暂时锁定。点击核对并重试，将沿用原请求避免重复发布。</p>}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
@@ -320,25 +471,26 @@ function ChapterEditor({
             {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
           </p>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={save} disabled={publishing}>
+            <Button variant="outline" size="sm" onClick={() => save(sync === 'saved')} disabled={publishing}>
               <Save className="size-3.5" />
               保存草稿
             </Button>
-            <Button size="sm" disabled={publishing || !title.trim() || !content.trim()} onClick={publish}>
+            <Button size="sm" disabled={publishing || ['loading', 'saving', 'conflict'].includes(sync) || !title.trim() || !content.trim()} onClick={publish}>
               <Send className="size-3.5" />
-              {publishing ? '发布中…' : '发布章节'}
+              {publishing ? '发布中…' : publicationPending ? '核对并重试原请求' : '发布章节'}
             </Button>
           </div>
         </div>
       </div>
 
       <aside className="space-y-4">
+        <ManuscriptBox bookId={bookId} title={title} content={content} disabled={publishing || publicationPending || ['loading', 'conflict'].includes(sync)} onRestore={change} onPublished={onPublished} />
         <div className="rounded-lg border border-border/70 bg-card p-4">
           <h3 className="text-base font-bold">发布提示</h3>
           <ul className="mt-3 space-y-2 text-xs leading-relaxed text-muted-foreground">
             <li>· 每行会成为一个段落，阅读页支持点击段落发段评。</li>
             <li>· 发布后可以在书页与阅读页立即看到。</li>
-            <li>· 草稿只保存在本机浏览器里。</li>
+            <li>· 云端保留最近 20 次修订。</li>
           </ul>
         </div>
         {book && (
@@ -397,7 +549,9 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
 function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (book: Book) => void }) {
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<CategoryId>('玄幻')
+  const [format, setFormat] = useState<'novel' | 'comic'>('novel')
   const [tags, setTags] = useState('')
+  const [contentHints, setContentHints] = useState('')
   const [synopsis, setSynopsis] = useState('')
   const [tagline, setTagline] = useState('')
   const [coverUrl, setCoverUrl] = useState('')
@@ -410,16 +564,20 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
     setBusy(true)
     const input = {
       title,
+      format,
       category,
-      tags: tags.split(/[,，\s]+/).filter(Boolean).slice(0, 5),
+      tags: [...new Set([...tags.split(/[,，\s]+/).filter(Boolean).map(tag => tag.slice(0, 20)),
+        ...contentHints.split(/[,，\s]+/).filter(Boolean).map(hint => `提示·${hint}`.slice(0, 20))])].slice(0, 7),
       synopsis: synopsis.trim(),
       tagline,
       coverUrl: coverUrl || undefined,
     }
     try {
       const book = await apiCreateBook(input)
+      setFormat('novel')
       setTitle('')
       setTags('')
+      setContentHints('')
       setSynopsis('')
       setTagline('')
       setCoverUrl('')
@@ -445,6 +603,10 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
             <ImageUpload value={coverUrl} onChange={setCoverUrl} label="封面" hint="2:3，≤ 4MB" />
           </div>
           <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="作品形式">
+              {(['novel', 'comic'] as const).map(kind => <Button key={kind} disabled={busy} aria-pressed={format === kind}
+                variant={format === kind ? 'default' : 'secondary'} onClick={() => setFormat(kind)}>{kind === 'comic' ? '漫画' : '小说'}</Button>)}
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor="book-title">书名</Label>
               <Input id="book-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="给你的故事起个名字" maxLength={20} />
@@ -469,6 +631,11 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
                 <Label htmlFor="book-tags">标签</Label>
                 <Input id="book-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="空格分隔，如：群像 慢热" />
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="book-content-hints">内容提示（可选）</Label>
+              <Input id="book-content-hints" value={contentHints} onChange={event => setContentHints(event.target.value)} placeholder="如：暴力描写 悲伤情节，空格分隔" />
+              <p className="text-xs text-muted-foreground">提示、标签与分类合计最多 8 个，每个最多 20 字。</p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="book-tagline">一句话推荐语</Label>

@@ -2,6 +2,7 @@ import { BellRing, CheckCheck, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { EmptyState } from '@/components/common/EmptyState'
+import { PageHeading } from '@/components/common/PageHeading'
 import { NotificationItem } from '@/components/notification/NotificationItem'
 import { NotificationPrefsPanel } from '@/components/notification/NotificationPrefsPanel'
 import { Button } from '@/components/ui/button'
@@ -34,26 +35,18 @@ export default function NotificationsPage() {
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold sm:text-3xl">通知中心</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            最近 {items.length} 条通知{unread > 0 && ` · ${unread} 条未读`}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeading title="通知中心" artwork="notifications" description={`最近 ${items.length} 条通知 · ${unread} 条未读`}>
           <Button variant="outline" size="sm" disabled={unread === 0} onClick={() => markAllRead(type)}>
             <CheckCheck className="size-3.5" />
             {type === 'all' ? '全部已读' : `${NOTIFICATION_META[type].label}已读`}
           </Button>
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={clearRead}>
+          <Button variant="ghost" size="sm" disabled={items.length === unread} onClick={clearRead}>
             <Trash2 className="size-3.5" />
             清除已读
           </Button>
-        </div>
-      </header>
+      </PageHeading>
 
-      <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
+      <div className="mt-5 grid gap-8 lg:grid-cols-[1fr_320px]">
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <Tabs value={type} onValueChange={(v) => setType(v as typeof type)} className="min-w-full flex-1 sm:min-w-0">

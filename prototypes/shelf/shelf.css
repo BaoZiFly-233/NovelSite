@@ -1,0 +1,67 @@
+@import 'm3-expressive-react/tokens.css';
+
+.jacket-preview { background: #edf7fa; color: #113f61; display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: center; gap: 32px; min-height: 100svh; font-family: system-ui, sans-serif; }
+.jacket-preview > div { width: min(320px, 60vw); box-shadow: 0 15px 38px #10355033; border-radius: 12px; overflow: hidden; }
+.jacket-preview section { width: min(320px, 85vw); }
+.jacket-preview h1 { font-size: 22px; }
+.jacket-preview input { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: 10px; border: 1px solid #bcd6df; border-radius: 10px; margin: 6px 0 16px; }
+.jacket-preview button { font: inherit; background: #00677e; color: white; padding: 10px 16px; border-radius: 22px; border: 0; margin-right: 8px; cursor: pointer; }
+
+.preview {
+  --ui-font: 'Source Han Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --md-sys-typescale-label-large-font: var(--ui-font);
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100svh;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--ui-font);
+  transition: background-color 280ms, color 220ms;
+}
+
+.preview header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 auto;
+  width: min(1080px, calc(100% - 40px));
+  padding-block: 20px;
+}
+
+.preview strong { margin-right: auto; font-size: 21px; font-weight: 600; }
+.preview button { font-family: var(--ui-font); cursor: pointer; }
+.preview button svg.lucide { width: 22px; height: 22px; fill: none; }
+.preview main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 24px 16px clamp(36px, 11svh, 140px);
+}
+
+.shelf-art { width: min(280px, 64vw, 40svh); overflow: visible; }
+.shelf-art g, .shelf-art path { transform-origin: center; transition: fill 230ms; }
+.shelf-art .book { transform-origin: 0 0; }
+.shelf-art .glints { animation: shine 640ms cubic-bezier(.2, 1.45, .35, 1) both; }
+.shelf-art .bloom { transition: rotate 650ms cubic-bezier(.2, 1.35, .35, 1); }
+.preview main:has(button:is(:hover, :focus-visible)) .bloom { rotate: 15deg; }
+@keyframes shine { from { scale: .72; opacity: 0; } }
+
+.preview h1 { margin: 28px 0 0; font-size: clamp(24px, 5.9vw, 36px); line-height: 1.35; font-weight: 650; text-wrap: balance; }
+.preview p { max-width: 28em; margin: 12px 0 30px; font-size: 16px; line-height: 1.7; text-wrap: balance; color: var(--md-sys-color-on-surface-variant); }
+.preview small { display: flex; align-items: center; gap: 6px; margin-top: 24px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; }
+.preview :focus-visible { outline: 3px solid var(--md-sys-color-primary); outline-offset: 4px; }
+@media (max-width: 520px) {
+  .preview header { padding-block: 14px; width: calc(100% - 28px); gap: 9px; }
+  .preview strong { font-size: 19px; }
+  .preview p { font-size: 15px; max-width: 18em; }
+  .preview main button { padding-inline: 19px; font-size: 16px; }
+}
+@media (max-width: 355px) {
+  .preview main button { padding-inline: 12px; }
+}
+[data-motion='off'] .preview, [data-motion='off'] .preview *, [data-motion='off'] .preview *::before, [data-motion='off'] .preview *::after {
+  transition: none !important;
+  animation: none !important;
+}
