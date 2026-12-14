@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { PageHeading } from '@/components/common/PageHeading'
 import { Button } from '@/components/ui/button'
+import { MaterialButton, MaterialButtonGroup } from '@/components/ui/material-button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { authorStatementError } from '@/lib/content-rules'
@@ -31,27 +32,28 @@ export function AuthorApplication() {
 
 function AuthorApplicationForm() {
   const [application, setApplication] = useState<Application | null>()
-  const [statement, setStatement] = useState('')
+  const [draft, setDraft] = useState<string>()
+  const statement = draft ?? (application?.status === 'rejected' ? application.statement : '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [revision, setRevision] = useState(0)
 
   useEffect(() => {
-    let active = true
+    const controller = new AbortController()
     const session = getApiToken()
-    apiRequest<Application | null>(mine).then(async (result) => {
-      if (!active || session !== getApiToken()) return
+    const current = () => !controller.signal.aborted && session === getApiToken()
+    apiRequest<Application | null>(mine, 'GET', undefined, controller.signal).then(async (result) => {
+      if (!current()) return
       if (result?.status === 'approved' || revision > 0) {
         const user = await apiMe()
-        if (!active || session !== getApiToken()) return
+        if (!current()) return
         useUserService.getState().upsertApiUser(user)
       }
       setApplication(result)
-      if (result?.status === 'rejected') setStatement(result.statement)
     }).catch(() => {
-      if (active && session === getApiToken()) setError('暂时无法获取审核状态')
-    }).finally(() => { if (active && session === getApiToken()) setBusy(false) })
-    return () => { active = false }
+      if (current()) setError('暂时无法获取审核状态')
+    }).finally(() => { if (current()) setBusy(false) })
+    return () => controller.abort()
   }, [revision])
 
   async function submit() {
@@ -64,6 +66,7 @@ function AuthorApplicationForm() {
       if (session !== getApiToken()) return
       if (result?.status !== 'pending') throw new Error('请刷新确认申请状态')
       setApplication(result)
+      setDraft(undefined)
       toast.success('申请已提交')
     } catch (err) {
       if (session !== getApiToken()) return
@@ -75,28 +78,33 @@ function AuthorApplicationForm() {
 
   const pending = application?.status === 'pending'
   return (
-    <section className="mx-auto max-w-3xl space-y-5 px-4 pt-6 sm:px-6">
-      <PageHeading title="作者认证" artwork="creator" description={<>欢迎原创与授权转载。请先阅读<a className="text-primary underline" href="/standards" target="_blank" rel="noreferrer">《收录公约》</a>，认证通过后即可提交作品资料。</>} />
+    <section className="mx-auto max-w-5xl space-y-5 px-4 pt-6 sm:px-6">
+      <PageHeading title="申请成为作者" artwork="creator" description="注册后可直接阅读，无需邀请码。提交创作计划，由网站管理员审核作者资格。">
+        <Button variant="outline" asChild><a href="/standards" target="_blank" rel="noreferrer">收录公约<ExternalLink /></a></Button>
+      </PageHeading>
+      <form className="breeze-m3 space-y-4 rounded-3xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void submit() }}>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {application === undefined && !error && <p role="status">正在获取申请状态…</p>}
-      {pending && <div className="space-y-2">
-        <p role="status" className="font-medium text-primary">已提交，等待管理员审核</p>
-        <p className="whitespace-pre-wrap break-words text-sm leading-7">{application.statement}</p>
+      {pending && <div className="space-y-3">
+        <p role="status" className="font-medium text-primary">已提交，等待管理员审核 · <TimeAgo date={application.createdAt} /></p>
+        <p className="whitespace-pre-wrap rounded-2xl bg-muted p-4 text-sm leading-7 [overflow-wrap:anywhere]">{application.statement}</p>
       </div>}
       {application !== undefined && !pending && (
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+        <div className="space-y-3">
           {application?.status === 'rejected' && <p className="break-words text-sm text-muted-foreground">上次申请已退回：{application.note}</p>}
-          <Label htmlFor="author-statement">创作计划或原创试读片段</Label>
-          <Textarea id="author-statement" value={statement} onChange={(e) => setStatement(e.target.value)}
-            disabled={busy} required minLength={20} maxLength={2000} rows={9} className="min-h-52 leading-7"
-            placeholder="想写什么样的故事？可以附上笔名、作品介绍或一小段正文。" />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-muted-foreground">至少 20 字 · {statement.trim().length} / 2000</span>
-            <Button disabled={busy || !!authorStatementError(statement)} type="submit"><Send />{application ? '重新申请' : '提交申请'}</Button>
+          <div className="flex items-center justify-between gap-2"><Label htmlFor="author-statement">申请说明</Label>
+            <span id="statement-limit" className="text-xs text-muted-foreground tabular-nums">至少 20 字 · {statement.trim().length} / 2000</span>
           </div>
-        </form>
+          <Textarea id="author-statement" aria-describedby="statement-limit" value={statement} onChange={event => setDraft(event.target.value)}
+            disabled={busy} required minLength={20} maxLength={2000} rows={5} className="rounded-2xl [&>textarea]:min-h-36 [&>textarea]:leading-7"
+            placeholder="介绍你的创作计划" />
+        </div>
       )}
-      {(pending || error) && <Button variant="outline" disabled={busy} onClick={() => { setError(''); setBusy(true); setRevision((n) => n + 1) }}><RefreshCw />刷新状态</Button>}
+      <MaterialButtonGroup variant="connected" size="sm" aria-label="作者申请操作" className="flex-wrap gap-y-2 [&_svg]:fill-none">
+        {application !== undefined && !pending && <MaterialButton size="sm" startIcon={<Send />} disabled={busy || !!authorStatementError(statement)} type="submit">{application?.status === 'rejected' ? '重新提交申请' : '提交作者申请'}</MaterialButton>}
+        <MaterialButton type="button" size="sm" variant="tonal" startIcon={<RefreshCw className={busy ? 'animate-spin' : undefined} />} disabled={busy} onClick={() => { setError(''); setBusy(true); setRevision(value => value + 1) }}>刷新申请结果</MaterialButton>
+      </MaterialButtonGroup>
+      </form>
     </section>
   )
 }

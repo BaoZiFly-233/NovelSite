@@ -40,7 +40,7 @@ export default function CreatorPage() {
   if (!me) {
     return (
       <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
-        <PageHeading artwork="creator" title="创作中心" description="登录后可申请作者认证。通过审核后，就能在这里发布小说与漫画。">
+        <PageHeading artwork="creator" title="创作中心" description="注册后可直接阅读，无需邀请码。登录后提交创作计划，由网站管理员审核作者资格。">
           <MaterialButton className="breeze-m3" onClick={() => setAuthOpen(true)}>登录 / 注册</MaterialButton>
           <Button variant="outline" asChild><Link to="/standards">收录公约</Link></Button>
         </PageHeading>
