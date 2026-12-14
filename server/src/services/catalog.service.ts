@@ -5,6 +5,7 @@ import { accountRole, type AuthUser, type BookRow, type ChapterRow } from '../ty
 import { levelOf, rewardDaily, voteQuota } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
 import { recordChapterView } from '../lib/chapter-views.ts'
+import { siteDisplay } from './site-display.service.ts'
 import { fantasyCategories, type CategoryCount, type GuideCharacter, type ReadingGuide } from '../../../shared/contracts/guide.ts'
 
 export interface BookDto {
@@ -864,6 +865,7 @@ export function homeFeed(viewer?: AuthUser | null) {
     bookTitle: c.book_title,
   }))
   return {
+    display: siteDisplay(),
     hero,
     heroBooks,
     promos,

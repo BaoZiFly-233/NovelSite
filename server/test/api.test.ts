@@ -19,6 +19,7 @@ const env = {
   NODE_ENV: 'test',
   PORT: String(port),
   HOST: '127.0.0.1',
+  RATE_LIMIT_MAX: '1000',
   DB_FILE: dbFile,
   UPLOAD_DIR: uploadDir,
   AUTO_SEED: 'false',
@@ -184,6 +185,24 @@ test('HttpOnly Cookie 会话、来源验证、旧 Bearer 迁移、账号切换�
   const migratedCookie = migrated.headers.get('set-cookie')!.split(';')[0]
   assert.equal((await api('/api/v1/auth/me', { headers: { cookie: migratedCookie } })).status, 200)
   assert.equal((await api('/api/v1/auth/session')).body.data.user, null)
+})
+
+test('站点展示仅管理员可发布，首页即时更新并拒绝过期覆盖', async () => {
+  const path = '/api/v1/admin/display'
+  const save = (body: Record<string, unknown>, actor = adminToken) => api(path, { method: 'PATCH', token: actor, body })
+  assert.equal((await api(path)).status, 401)
+  assert.equal((await api(path, { token })).status, 403)
+  const initial = (await api(path, { token: adminToken })).body.data
+  assert.deepEqual((await api('/api/v1/home')).body.data.display, initial)
+  assert.equal((await save(initial, token)).status, 403)
+  assert.equal((await save({ ...initial, theme: 'unknown' })).status, 400)
+  assert.equal((await save({ ...initial, title: ' ' })).status, 400)
+  const changed = { ...initial, theme: 'winter', title: '冬日初雪', autoplay: false, showAnnouncements: false }
+  const updated = await save(changed)
+  assert.equal(updated.status, 200)
+  assert.deepEqual((await api('/api/v1/home')).body.data.display, { ...changed, revision: initial.revision + 1 })
+  assert.equal((await save(initial)).status, 409)
+  assert.equal((await save({ ...initial, revision: updated.body.data.revision })).status, 200)
 })
 
 test('首页 / 书库 / 排行 / 分类', async () => {
@@ -1306,6 +1325,7 @@ test('SEO：动态 meta、完整 HTML、OG 图', async () => {
   assert.match(String(missing.body), /页面不存在/)
 
   const privateMeta = await api('/seo/meta?path=/shelf')
+  assert.equal(privateMeta.status, 200)
   assert.match(privateMeta.body.robots, /noindex/)
 
   const og = await api('/og/book/b1.svg')

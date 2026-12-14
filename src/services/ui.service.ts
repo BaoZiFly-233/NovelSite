@@ -7,7 +7,7 @@ import { defaultColorTheme, isColorTheme, type ColorTheme } from '@/lib/color-th
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type MotionPreference = 'full' | 'off'
 export type CommentTreeMode = 'keep' | 'compact' | 'indent'
-export type SettingsTab = 'profile' | 'appearance' | 'reading' | 'notify'
+export type SettingsTab = 'profile' | 'appearance' | 'reading' | 'notify' | 'display'
 
 interface UIState {
   browseView: 'grid' | 'list'

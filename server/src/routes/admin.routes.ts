@@ -33,10 +33,13 @@ import { pendingApplications, reviewApplication } from '../services/author-appli
 import { pendingGuides, reviewGuide } from '../services/guide.service.ts'
 import { pendingTieba, reviewTieba, tiebaProof } from '../services/tieba.service.ts'
 import { importNovel, importTargets, previewNovel } from '../services/novel-import.service.ts'
+import { saveSiteDisplay, siteDisplay } from '../services/site-display.service.ts'
 
 const ADMIN = { auth: true, admin: true } as const
 
 export function registerAdminRoutes(router: Router): void {
+  router.get('/api/v1/admin/display', siteDisplay, { ...ADMIN, summary: '站点展示设置', tags: ['admin'] })
+  router.patch('/api/v1/admin/display', ctx => saveSiteDisplay(user(ctx), body(ctx), ctx.ip), { ...ADMIN, summary: '保存站点展示设置', tags: ['admin'] })
   router.get('/api/v1/admin/guides', pendingGuides, { ...ADMIN, summary: '收录资料核查队列', tags: ['admin'] })
   router.patch('/api/v1/admin/guides/:id', ctx => reviewGuide(param(ctx, 'id'), user(ctx), body(ctx), ctx.ip), { ...ADMIN, summary: '核查收录资料', tags: ['admin'] })
   router.get('/api/v1/admin/novel-import/books', ctx => importTargets(query(ctx, 'q')), { ...ADMIN, summary: '搜索导入目标作品' })

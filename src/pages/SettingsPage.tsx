@@ -1,4 +1,5 @@
-import { Bell, BookOpen, Monitor, Moon, Palette, Sun, User } from 'lucide-react'
+import { Bell, BookOpen, Monitor, Moon, Palette, PanelsTopLeft, Sun, User } from 'lucide-react'
+import { SiteDisplayPanel } from './SiteDisplayPanel'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -40,6 +41,7 @@ const sections = [
   { value: 'reading', label: '阅读', title: '阅读偏好', icon: BookOpen },
   { value: 'profile', label: '资料', title: '个人资料与账号', icon: User },
   { value: 'notify', label: '通知', title: '通知偏好', icon: Bell },
+  { value: 'display', label: '站点展示', title: '站点展示', icon: PanelsTopLeft },
 ] as const
 
 export default function SettingsPage({ initialTab }: { initialTab?: SettingsTab }) {
@@ -67,8 +69,8 @@ function SettingsPanel({ initialTab, me }: { initialTab?: SettingsTab; me: Accou
   }, [previewBackdrop])
   const setBackdrop = useUIStore(state => state.setBackdrop)
   const preferredTab = initialTab ? selectedTab : requestedTab ?? selectedTab
-  const activeTab = preferredTab === 'reading' || preferredTab === 'appearance'
-    ? preferredTab : me ? preferredTab ?? 'profile' : 'appearance'
+  const available = sections.filter(({ value }) => value === 'display' ? me?.role === 'admin' : me || value === 'appearance' || value === 'reading')
+  const activeTab = available.find(section => section.value === preferredTab)?.value ?? (me ? 'profile' : 'appearance')
   const theme = useUIStore((s) => s.theme)
   const setTheme = useUIStore((s) => s.setTheme)
   const colorTheme = useUIStore(state => state.colorTheme)
@@ -125,7 +127,7 @@ function SettingsPanel({ initialTab, me }: { initialTab?: SettingsTab; me: Accou
         <div className="settings-sidebar">
           {initialTab ? <h2>设置</h2> : <h1 id="settings-heading" tabIndex={-1}>设置</h1>}
           <TabsList aria-label="设置分类" className="settings-sections" activateOnFocus>
-            {sections.map(({ value, label, icon: Icon }) => (me || value === 'appearance' || value === 'reading') && (
+            {available.map(({ value, label, icon: Icon }) => (
               <TabsTrigger key={value} value={value}><Icon aria-hidden />{label}</TabsTrigger>
             ))}
           </TabsList>
@@ -163,6 +165,7 @@ function SettingsPanel({ initialTab, me }: { initialTab?: SettingsTab; me: Accou
           <NotificationPrefsPanel />
         </TabsContent>}
 
+        {activeTab === 'display' && me?.role === 'admin' && <TabsContent value="display"><SiteDisplayPanel /></TabsContent>}
         <TabsContent value="reading">
           <div className="space-y-5">
             <p className="paper-sample rounded-2xl px-5 py-4 leading-relaxed" style={{ fontFamily: findFont(settings.fontId).family, fontSize: previewSize ?? settings.fontSize }}>

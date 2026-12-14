@@ -2,6 +2,7 @@ import type { Book, BookList, Comment, Promo, Review, User } from '@/types'
 import type { ChapterMeta } from '@/services/book.service'
 import type { ContentSnapshot } from '@/lib/content-context'
 import type { ChapterResponse } from '../../shared/contracts/reader'
+import { defaultDisplay, type SiteDisplay } from '../../shared/contracts/site'
 
 import { apiGet, apiGetPaged } from './api.server'
 
@@ -32,6 +33,7 @@ function contentUsers(books: ApiBook[], comments: ApiComment[] = [], reviews: Ap
 
 export async function loadHome(): Promise<ContentSnapshot> {
   const home = await apiGet<{
+    display?: SiteDisplay
     hero: Promo[]
     heroBooks?: ApiBook[]
     categories: ContentSnapshot['categories']
@@ -44,8 +46,11 @@ export async function loadHome(): Promise<ContentSnapshot> {
     announcements: NonNullable<ContentSnapshot['announcements']>
   }>('/api/v1/home')
   const books = uniqueBooks([...home.featured, ...home.fresh, ...home.updated, ...home.done, ...Object.values(home.rankings).flat(), ...(home.heroBooks ?? [])])
-  const hero: Promo[] = home.hero.length ? home.hero : [
-    { id: 'library-intro', kind: 'notice', badge: '海风团 · 中文小说', title: '海风吹来，故事靠岸。', subtitle: '翻开一本新书，或从上次停下的那一页继续。', cta: '按喜好找书', href: '/browse?filters=1', icon: 'BookOpen' },
+  const display = home.display ?? defaultDisplay
+  const intro: Promo = { id: 'library-intro', kind: 'notice', badge: '海风团 · 中文小说', title: display.title, subtitle: display.subtitle, cta: '按喜好找书', href: '/browse?filters=1', icon: 'BookOpen' }
+  const customIntro = display.title !== defaultDisplay.title || display.subtitle !== defaultDisplay.subtitle || display.theme !== 'coast'
+  const hero: Promo[] = home.hero.length ? (customIntro ? [intro, ...home.hero] : home.hero) : [
+    intro,
     ...books.filter(book => book.chapters > 0).slice(0, 3).map((book): Promo => ({
       id: `library-${book.id}`, kind: 'book', bookId: book.id, href: `/book/${book.id}`, icon: 'BookOpen',
       title: book.title, badge: book.format === 'comic' ? '漫画推荐' : book.status === 'done' ? '完本佳作' : '人气连载',
@@ -59,7 +64,7 @@ export async function loadHome(): Promise<ContentSnapshot> {
       featured: home.featured.slice(0, 12), fresh: home.fresh.slice(0, 12), done: home.done.slice(0, 12),
       updated: home.updated.slice(0, 7), rankings: { hot: home.rankings.hot.slice(0, 7) },
     },
-    categories: home.categories, hero, promos: home.promos, announcements: home.announcements,
+    categories: home.categories, hero, display, promos: home.promos, announcements: home.announcements,
   }
 }
 

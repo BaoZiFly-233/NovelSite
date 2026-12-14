@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from 'react'
 import type { Book, BookList, Chapter, Comment, Post, Promo, Review, Topic, User } from '@/types'
 import type { ChapterMeta } from '@/services/book.service'
 import type { ParaStat } from '@/services/social.service'
+import type { SiteDisplay } from '../../shared/contracts/site'
 
 /**
  * 服务端 loader 注入的内容快照。
@@ -32,6 +33,7 @@ export interface ContentSnapshot {
   chapterCommentCount?: number
   promos?: Promo[]
   hero?: Promo[]
+  display?: SiteDisplay
   topics?: Topic[]
   announcements?: Array<{ id: string; tag: string; text: string; href: string }>
   credits?: Array<{ name: string; role: string; note: string }>
