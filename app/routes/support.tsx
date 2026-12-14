@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { FeedbackForm } from '@/components/common/FeedbackForm'
+import { PageHeading } from '@/components/common/PageHeading'
+import { ImageZoom } from '@/components/common/ImageZoom'
+import { MaterialButton } from '@/components/ui/material-button'
 import { toast } from 'sonner'
 import { feedbackPath, siteCategories, ticketCategories, ticketStates, type Ticket, type TicketThread } from '../../shared/contracts/support'
 import { apiRequest } from '@/lib/api'
@@ -42,7 +45,7 @@ function Thread({ ticket, refresh }: { ticket: Ticket; refresh: () => void }) {
       <strong>{item.name}</strong> · <TimeAgo date={item.createdAt} />
       <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.content}</p>
     </div>)}
-    {thread.image && [thread.image, ...thread.additionalImages ?? []].map((src, index) => <img key={index} src={src} alt={`反馈截图 ${index + 1}`} className="max-h-[60vh] rounded-xl object-contain" />)}
+    {thread.image && <div className="flex flex-wrap gap-3">{[thread.image, ...thread.additionalImages ?? []].map((src, index) => <ImageZoom key={index} label={`缩放反馈截图 ${index + 1}`}><img src={src} alt={`反馈截图 ${index + 1}`} className="size-28 rounded-xl bg-muted object-contain" /></ImageZoom>)}</div>}
     <Textarea required name="content" aria-label="回复反馈" placeholder="补充说明或回复…" maxLength={2000} />
     <div className="flex gap-3">
       {ticket.canManage && <select className="rounded-lg border bg-card px-2" name="status" aria-label="处理状态" defaultValue={ticket.status === 'open' ? 'processing' : ticket.status}>
@@ -119,14 +122,9 @@ export default function Support() {
   }
   return <div className="support-page space-y-6">
     <title>帮助与反馈 · 海风团</title>
-    <header>
-      <p className="mb-4 text-sm font-semibold tracking-wide text-primary">我们一起让海风团更好用</p>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold sm:text-[32px]">帮助与反馈</h1>
-        <button onClick={showMine} className="min-h-10 cursor-pointer text-sm text-primary underline underline-offset-4">查看我的反馈</button>
-      </div>
-      <p className="mt-1 text-sm leading-6 sm:text-base">反馈界面、加载和阅读问题，跟进处理结果。</p>
-    </header>
+    <PageHeading artwork="support" title="帮助与反馈" description="反馈界面、加载和阅读问题，跟进处理结果。">
+      <MaterialButton className="breeze-m3" onClick={showMine}>查看我的反馈</MaterialButton>
+    </PageHeading>
     <FeedbackForm key={`${session.version}:${initialCategory}:${origin}`} initialCategory={initialCategory} origin={origin} signedIn={!!user} onSubmitted={id => {
       const next = new URLSearchParams(params)
       next.set('ticket', id)
