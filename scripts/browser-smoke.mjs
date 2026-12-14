@@ -83,7 +83,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
     }
     await page.click(selector)
   }
-  const button = (text) => click(`button:text-is("${text}") >> nth=0`)
+  const button = (text) => click(`loc=role:button[name="${text}"] >> nth=0`)
   const text = (value) => wait((marker) => document.body?.innerText.includes(marker), value)
   const motion = (mode) => wait((value) => document.documentElement.dataset.motion === value, mode)
   const media = (value) => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
@@ -357,7 +357,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await media('reduce')
   await settings('开启', 'full', true)
   await visit('/browse')
-  await button('筛选')
+  await click('button[aria-label="筛选"]')
   await click('loc=role:button[name="连载中"]')
   await wait(() => [...document.querySelectorAll('.filter-choice button[aria-pressed="true"]')].some(button => button.textContent === '连载中'))
   assert.equal(await page.evaluate(() => location.search), '')
@@ -416,7 +416,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await journey('off')
   await desktop()
   await media('reduce')
-  await settings('完整', 'full', true)
+  await settings('开启', 'full', true)
   await visit('/read/b1/b1-c1')
   await page.evaluate(async () => {
     await document.fonts.ready
@@ -456,7 +456,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   assert.deepEqual(await page.evaluate(() => window.readerGeometry()), geometry)
   console.log('桌面段评连续切段、正文位置和虚线一致性通过')
   await visit('/browse')
-  await button('筛选')
+  await click('button[aria-label="筛选"]')
   await page.evaluate(() => {
     window.chipTransitions = []
     document.addEventListener('transitionrun', event => {
@@ -470,6 +470,15 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await journey('full')
   await visit('/browse')
   await click('[aria-label="网格视图"]')
+  await click('main [data-book-card] button[aria-haspopup="dialog"] >> nth=0')
+  await wait(() => document.querySelector('.pswp--open .pswp__button--zoom'))
+  await click('.pswp__button--zoom')
+  await wait(() => document.querySelector('.pswp--zoomed-in'))
+  await click('.pswp__button--zoom')
+  await wait(() => !document.querySelector('.pswp--zoomed-in'))
+  await page.keyboard.press('Escape')
+  await wait(() => !document.querySelector('.pswp'))
+  assert.equal(new URL(await page.url()).pathname, '/browse')
   await click('[aria-label="列表视图"]')
   await coverReturn()
   assert.equal(await page.evaluate(() => document.querySelector('[aria-label="列表视图"]').getAttribute('aria-pressed')), 'true')
@@ -534,7 +543,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   }
   const login = async (account, secret) => {
     await visit('/creator')
-    await button('登录 / 注册')
+    await click('loc=role:button[name="登录 / 注册"]')
     await fill('#login-name', account)
     await fill('#login-password', secret)
     await page.press('#login-password', 'Enter')
@@ -546,7 +555,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
     if (await page.evaluate(() => !!document.querySelector('[aria-label="账号菜单"]'))) await logout()
     await visit('/creator')
   }
-  await button('登录 / 注册')
+  await click('loc=role:button[name="登录 / 注册"]')
   await mobile()
   await fill('#login-password', 'do-not-carry-over')
   await click('loc=role:tab[name="注册"]')
@@ -641,9 +650,9 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await desktop()
   await visit('/creator')
   await fill('#author-statement', '我准备创作一本关于海边书店与夏日相遇的原创长篇小说，计划每周更新两章。')
-  await button('刷新申请结果')
+  await click('loc=role:button[name="刷新申请结果"]')
   await wait(() => !document.querySelector('#author-statement')?.disabled && document.querySelector('#author-statement')?.value.includes('海边书店'))
-  await button('提交作者申请')
+  await click('loc=role:button[name="提交作者申请"]')
   await text('等待管理员审核')
   await logout()
   await login('admin', 'demo1234')
