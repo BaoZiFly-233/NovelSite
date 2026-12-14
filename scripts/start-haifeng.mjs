@@ -9,7 +9,7 @@ const port = 6034
 const url = `http://${host}:${port}`
 
 function openPreview() {
-  console.log(`海风文库已启动  ${url}`)
+  console.log(`海风团已启动  ${url}`)
   if (process.platform === 'win32' && process.env.NO_OPEN !== '1') {
     const browser = spawn('explorer.exe', [url], { windowsHide: true, stdio: 'ignore' })
     browser.on('error', () => console.log(`请在浏览器中打开 ${url}`))
@@ -19,6 +19,7 @@ function openPreview() {
 
 function findLibrary() {
   if (process.env.HAIFENG_LIBRARY) return path.resolve(process.env.HAIFENG_LIBRARY)
+  if (!process.env.LOCALAPPDATA) return
   const root = path.join(process.env.LOCALAPPDATA, 'NovelSite', 'Haifeng')
   if (!existsSync(root)) return
   return readdirSync(root).map(name => path.join(root, name))
@@ -33,7 +34,7 @@ function changed(file, since) {
 
 async function start() {
   const running = await fetch(`${url}/__isolated_preview`, { signal: AbortSignal.timeout(1500) }).then(response => response.json()).catch(() => null)
-  if (running?.isolated && running.api === port + 1 && running.web === port + 2) return openPreview()
+  if (running?.isolated && running.library === 'migrated' && running.api === port + 1 && running.web === port + 2) return openPreview()
   const library = findLibrary()
   if (!library || !existsSync(path.join(library, 'library.db')) || !existsSync(path.join(library, 'uploads'))) {
     throw new Error('未找到本地海风文库，请将 HAIFENG_LIBRARY 指向包含 library.db 和 uploads 的文件夹。')

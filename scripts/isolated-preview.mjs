@@ -58,7 +58,7 @@ process.on('SIGTERM', () => process.exit(0))
 const proxy = createServer((incoming, outgoing) => {
   if (incoming.url === '/__isolated_preview') {
     outgoing.setHeader('content-type', 'application/json')
-    outgoing.end(JSON.stringify({ isolated: true, api, web }))
+    outgoing.end(JSON.stringify({ isolated: true, library: library ? 'migrated' : 'fixtures', api, web }))
     return
   }
   const target = /^\/(api|uploads|og|seo)\//.test(incoming.url) || /^\/(sitemap(?:-index|-[0-9]+)?\.xml|robots\.txt|rss\.xml|feed\.json)(?:\?|$)/.test(incoming.url) ? api : web

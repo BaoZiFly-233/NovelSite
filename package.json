@@ -10,7 +10,7 @@
     "test:contrast": "node scripts/contrast-audit.mjs",
     "test:budget": "node scripts/bundle-budget.mjs",
     "test:performance": "node scripts/benchmark-ci.mjs",
-    "preview": "react-router-serve ./build/server/index.js",
+    "preview": "node scripts/start-haifeng.mjs",
     "preview:isolated": "node scripts/isolated-preview.mjs",
     "server": "node --import ./server/seed-loader.mjs ./server/src/index.ts",
     "server:dev": "node --watch --import ./server/seed-loader.mjs ./server/src/index.ts",
