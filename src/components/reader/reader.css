@@ -44,7 +44,7 @@
   .comic-pages[data-mode=single] figcaption { padding-inline: var(--gutter); }
   .reader-layout[data-single] .reader-tools > button, .reader-layout[data-single] .reader-tools > a { width: 32px; }
 }
-.reader-illustration[aria-busy=true], .reader-gallery-link[aria-busy=true] { cursor: progress; }
+.reader-illustration[aria-busy=true] { cursor: progress; }
 .chapter-comments { container-type: inline-size; }
 .chapter-comment-heading, .chapter-feedback {
   display: flex;

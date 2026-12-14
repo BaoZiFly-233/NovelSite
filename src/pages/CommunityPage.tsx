@@ -113,7 +113,10 @@ function BookListCard({ list }: { list: BookList }) {
 
       <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1">
         {items.map((b) => (
-          <BookCover key={b.id} book={b} size="sm" link />
+          <div key={b.id} data-book-card="" className="w-14 shrink-0">
+            <BookCover book={b} size="sm" zoom />
+            <Link to={`/book/${b.id}`} className="mt-1 block truncate text-xs hover:text-primary" title={b.title}>{b.title}</Link>
+          </div>
         ))}
       </div>
 

@@ -109,18 +109,21 @@ function HeroSlide({ promo, first, book }: { promo: Promo; first: boolean; book?
     </Link>
   )
   return (
-    <Link to={promo.href} data-promo-id={promo.id} aria-label={`${promo.title} · ${promo.subtitle} · ${promo.cta}`}
+    <div data-book-card=""
       data-hero-layout={showPoster ? 'poster' : book ? 'cover' : 'text'}
       className={cn('group relative isolate flex items-center justify-center overflow-hidden text-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
         promo.kind === 'recruit' ? 'bg-[#843953]' : promo.kind === 'book' ? 'bg-[#094a50]' : 'bg-[#342962]')}>
       {showPoster ? (
-        <img src={assetUrl(poster)} alt={promo.title} draggable={false} fetchPriority={first ? 'high' : 'low'}
-          className="size-full object-cover" onError={() => setFailedPoster(poster)} />
+        <Link to={promo.href} data-promo-id={promo.id} className="size-full" aria-label={`${promo.title} · ${promo.subtitle} · ${promo.cta}`}>
+          <img src={assetUrl(poster)} alt={promo.title} draggable={false} fetchPriority={first ? 'high' : 'low'}
+            className="size-full object-cover" onError={() => setFailedPoster(poster)} />
+        </Link>
       ) : (
         <>
           <img src={cover ?? '/hero/shore.jpg'} alt="" draggable={false} loading={first ? 'eager' : 'lazy'} decoding="async" className="absolute inset-0 -z-10 size-full object-cover object-[center_45%] opacity-70 [mask-image:linear-gradient(100deg,transparent_8%,#0002_32%,black_86%)]" />
           <div className="hero-feature flex w-full items-center justify-between gap-3 px-4 pb-8 sm:px-[7%]">
-            <div className="hero-copy min-w-0 max-w-2xl [overflow-wrap:anywhere]">
+            <Link to={promo.href} data-promo-id={promo.id} aria-label={`${promo.title} · ${promo.subtitle} · ${promo.cta}`}
+              className="hero-copy min-w-0 max-w-2xl [overflow-wrap:anywhere] after:absolute after:inset-0">
               <div className="flex items-center gap-2 text-xs">
                 <Badge variant="outline" className="max-w-32 truncate border-white/40 bg-black/15 text-white">{promo.badge}</Badge>
                 {book && <span className="truncate">{book.author}</span>}
@@ -134,13 +137,13 @@ function HeroSlide({ promo, first, book }: { promo: Promo; first: boolean; book?
                   {book.rating > 0 && <><Star className="ml-2 size-4 fill-amber-300 text-amber-300" />{book.rating.toFixed(1)}</>}
                 </span>}
               </div>
-            </div>
-            {book && <div className="w-[26%] max-w-[5.8rem] shrink-0 sm:mr-[4%] sm:max-w-[8rem] xl:max-w-[9.5rem]">
-              <BookCover book={book} fluid priority={first} onImageError={() => setFailedCover(book.coverUrl)} className="shadow-xl" />
+            </Link>
+            {book && <div className="relative w-[26%] max-w-[5.8rem] shrink-0 sm:mr-[4%] sm:max-w-[8rem] xl:max-w-[9.5rem]">
+              <BookCover book={book} fluid zoom priority={first} onImageError={() => setFailedCover(book.coverUrl)} className="shadow-xl" />
             </div>}
           </div>
         </>
       )}
-    </Link>
+    </div>
   )
 }

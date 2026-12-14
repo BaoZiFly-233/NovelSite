@@ -19,25 +19,11 @@ export function CommentImages({ items, commentId, canSave }: { items: CommentMed
     setLoading(true)
     try {
       const thumbnails = [...container.current.querySelectorAll('img')]
-      const [{ default: PhotoSwipe }] = await Promise.all([import('photoswipe'), import('photoswipe/style.css'), ...thumbnails.map(image => image.decode().catch(() => undefined))])
+      const [{ createViewer }] = await Promise.all([import('@/lib/photo-viewer'), ...thumbnails.map(image => image.decode().catch(() => undefined))])
       if (!container.current) return
-      const animate = document.documentElement.dataset.motion !== 'off'
-      const gallery = new PhotoSwipe({
-        index, dataSource: thumbnails.map((image, position) => ({ ...slides[position], element: image.parentElement!, msrc: image.src, width: image.naturalWidth || 320, height: image.naturalHeight || 320 })),
-        loop: false, wheelToZoom: true, showHideAnimationType: animate ? 'zoom' : 'none',
-        showAnimationDuration: animate ? 300 : 0, hideAnimationDuration: animate ? 240 : 0, zoomAnimationDuration: animate ? 250 : 0,
-        initialZoomLevel: 'fit', secondaryZoomLevel: zoom => zoom.fit * 2, maxZoomLevel: zoom => zoom.fit * 4,
-        easing: 'cubic-bezier(.2,.8,.2,1)', bgOpacity: .92, closeTitle: '关闭大图', arrowPrevTitle: '上一张', arrowNextTitle: '下一张', zoomTitle: '切换缩放', errorMsg: '图片加载失败',
-      })
+      const gallery = createViewer(thumbnails.map((image, position) => ({ ...slides[position], element: image.parentElement!, msrc: image.src, width: image.naturalWidth || 320, height: image.naturalHeight || 320 })), index)
       viewer.current = gallery
       gallery.on('destroy', () => { viewer.current = null })
-      gallery.on('afterInit', () => {
-        if (gallery.element) {
-          gallery.element.style.pointerEvents = 'auto'
-          gallery.element.dataset.readerPanel = ''
-          gallery.element.dataset.vaulNoDrag = ''
-        }
-      })
       if (canSave) gallery.on('uiRegister', () => gallery.ui?.registerElement({
         name: 'save-face', order: 8, isButton: true, title: '收藏表情', html: '收藏表情', onClick: () => save(gallery.currIndex),
         onInit: element => {

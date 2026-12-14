@@ -99,7 +99,7 @@ export default function ReaderPage() {
   const navigate = useRouteNavigate()
   const motion = useMotionMode()
   const navigation = useContentSnapshot()?.navigation
-  const { gallery, openGallery, closeGallery } = useChapterGallery(chapterId, !!chapter?.illustrations?.length)
+  const openGallery = useChapterGallery(chapterId, !!chapter?.illustrations?.length)
   const artwork = useMemo(() => {
     const groups = new Map<string, React.ReactNode[]>()
     if (comic) return groups
@@ -327,7 +327,6 @@ export default function ReaderPage() {
 
   return (
     <div className="reader-root relative min-h-svh" data-theme={paper} data-quiet={quiet || undefined}>
-      {gallery && <gallery.Viewer trigger={gallery.trigger} onDismiss={closeGallery} onRead={comic ? index => { if (index !== page) seekPage(index) } : undefined} />}
       {/* 阅读进度 */}
       <div className="fixed inset-x-0 top-0 z-50 h-0.5" role="progressbar" aria-label={comic ? '本话阅读进度' : '本章阅读进度'} aria-valuenow={Math.round(percent)}>
         <div className="h-full origin-left bg-primary transition-transform duration-150" style={{ transform: `scaleX(${percent / 100})` }} />
@@ -462,8 +461,6 @@ export default function ReaderPage() {
             <p className="mt-4 flex flex-wrap justify-center gap-x-3 gap-y-1 font-sans text-xs leading-5 text-muted-foreground">
               <span>{book.author}</span>
               <span>{comic ? `共 ${pageCount} 页` : `${chapter.wordCount.toLocaleString('zh-CN')} 字`}</span>
-              {!!chapter.illustrations?.length && <button type="button" className="reader-gallery-link text-primary hover:underline" aria-haspopup="dialog"
-                onClick={event => void openGallery(comic ? contentRef.current?.querySelectorAll<HTMLButtonElement>('.reader-illustration')[page] ?? event.currentTarget : event.currentTarget)}>{comic ? '查看大图' : `查看大图 · ${chapter.illustrations.length} 张`}</button>}
               {chapter.wordCount >= 500 && <span>约 {Math.ceil(chapter.wordCount / 500)} 分钟</span>}
             </p>
             {chapter.isDemo && (
@@ -475,7 +472,7 @@ export default function ReaderPage() {
           </header>}
 
           {comic ? <ComicPages key={`${chapter.id}:${settings.comicMode}`} chapter={chapter} page={page} seek={seekPage} stats={stats} active={activePara}
-            quiet={quiet} onSelect={selectParagraph} openGallery={openGallery} /> : <div data-reading-body
+            quiet={quiet} onSelect={selectParagraph} openGallery={trigger => void openGallery(trigger, index => { if (index !== page) seekPage(index) })} /> : <div data-reading-body
               style={{ touchAction: paged ? 'pan-y pinch-zoom' : undefined }}
               onTouchStart={event => {
                 const touch = event.touches[0]

@@ -67,11 +67,11 @@ interface BookRowProps {
 /** 密集列表行：榜单 / 最近更新 / 侧栏推荐 */
 export function BookRow({ book, meta, className }: BookRowProps) {
   return (
-    <Item asChild size="sm" className={cn('hover:bg-muted/60', className)}>
-      <Link to={`/book/${book.id}`}>
-        <ItemMedia>
-          <BookCover book={book} size="xs" />
-        </ItemMedia>
+    <Item data-book-card="" size="sm" className={cn('hover:bg-muted/60', className)}>
+      <ItemMedia>
+        <BookCover book={book} size="xs" zoom />
+      </ItemMedia>
+      <Link to={`/book/${book.id}`} className="flex min-w-0 flex-1 items-center gap-3">
         <ItemContent>
           <ItemTitle className="text-[13px] group-hover/item:text-primary">{book.title}</ItemTitle>
           <ItemDescription className="truncate text-[11px]">
@@ -105,17 +105,15 @@ export function BookRankItem({ book, rank, metric = 'hot', showCover = true, cla
             : null
 
   return (
-    <Item asChild size="xs" className={cn('hover:bg-muted/60', className)}>
-      <Link to={`/book/${book.id}`}>
-        <span
-          className={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded text-[11px] font-semibold tabular-nums',
-            rank <= 3 ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
-          )}
-        >
-          {rank}
-        </span>
-        {showCover && <BookCover book={book} size="xs" />}
+    <Item data-book-card="" size="xs" className={cn('hover:bg-muted/60', className)}>
+      <span className={cn(
+        'flex size-5 shrink-0 items-center justify-center rounded text-[11px] font-semibold tabular-nums',
+        rank <= 3 ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+      )}>
+        {rank}
+      </span>
+      {showCover && <BookCover book={book} size="xs" zoom />}
+      <Link to={`/book/${book.id}`} className="flex min-w-0 flex-1 items-center gap-2">
         <ItemContent>
           <ItemTitle className="text-[13px] group-hover/item:text-primary">{book.title}</ItemTitle>
           <ItemDescription className="truncate text-[11px]">{book.author}</ItemDescription>

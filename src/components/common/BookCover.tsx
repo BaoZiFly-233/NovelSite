@@ -60,17 +60,17 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
       className={cn(frame, 'object-cover')}
     />
   ) : (
-    <div
+    <span
       data-book-id={book.id}
       data-detail-cover={shared ? '' : undefined}
       style={style}
-      className={frame}
+      className={cn('block', frame)}
     >
       <DefaultCover title={book.title} author={book.author} priority={priority} />
-    </div>
+    </span>
   )
 
-  if (zoom) return <ImageZoom label={`缩放《${book.title}》封面`} className={fluid ? 'w-full' : 'self-start'}>{cover}</ImageZoom>
+  if (zoom) return <ImageZoom label={`缩放${book.title}封面`} className={fluid ? 'w-full' : 'self-start'}>{cover}</ImageZoom>
   if (!link) return cover
   return (
     <Link to={`/book/${book.id}`} className="group/cover inline-block shrink-0" aria-label={book.title}>

@@ -10,16 +10,9 @@ export function ImageZoom({ label, children, className }: { label: string; child
     if (!image || viewer.current || trigger.hasAttribute('aria-busy')) return
     trigger.setAttribute('aria-busy', 'true')
     try {
-      const [{ default: PhotoSwipe }] = await Promise.all([import('photoswipe'), import('photoswipe/style.css'), image.decode()])
+      const [{ createViewer }] = await Promise.all([import('@/lib/photo-viewer'), image.decode()])
       if (!image.isConnected) return
-      const motion = document.documentElement.dataset.motion !== 'off'
-      const gallery = new PhotoSwipe({
-        dataSource: [{ element: trigger, src: image.currentSrc || image.src, alt: label, width: image.naturalWidth, height: image.naturalHeight }],
-        wheelToZoom: true, loop: false, bgOpacity: .92, showHideAnimationType: motion ? 'zoom' : 'none',
-        showAnimationDuration: motion ? 300 : 0, hideAnimationDuration: motion ? 240 : 0, zoomAnimationDuration: motion ? 250 : 0,
-        initialZoomLevel: 'fit', secondaryZoomLevel: zoom => zoom.fit * 2, maxZoomLevel: zoom => zoom.fit * 4,
-        easing: 'cubic-bezier(.2,.8,.2,1)', closeTitle: '关闭大图', zoomTitle: '切换缩放', errorMsg: '图片加载失败',
-      })
+      const gallery = createViewer([{ element: trigger, src: image.currentSrc || image.src, alt: label, width: image.naturalWidth, height: image.naturalHeight }], 0)
       viewer.current = gallery
       gallery.on('destroy', () => { viewer.current = null })
       gallery.init()

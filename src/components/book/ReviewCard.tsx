@@ -65,10 +65,10 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
       </header>
 
       {book && (
-        <Link to={`/book/${book.id}`} className="mt-3 flex items-center gap-2.5 rounded-lg bg-muted/40 p-2 transition-colors hover:bg-muted">
-          <BookCover book={book} size="xs" />
-          <span className="truncate text-sm font-bold">{book.title}</span>
-        </Link>
+        <div data-book-card="" className="mt-3 flex items-center gap-2.5 rounded-lg bg-muted/40 p-2 transition-colors hover:bg-muted">
+          <BookCover book={book} size="xs" zoom />
+          <Link to={`/book/${book.id}`} className="flex-1 truncate py-3 text-sm font-bold">{book.title}</Link>
+        </div>
       )}
 
       <h3 className="mt-3 text-base font-bold">{review.title}</h3>

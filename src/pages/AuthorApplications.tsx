@@ -3,6 +3,7 @@ import { Check, ExternalLink, RefreshCw, Send, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { TimeAgo } from '@/components/common/TimeAgo'
+import { ImageZoom } from '@/components/common/ImageZoom'
 import { PageHeading } from '@/components/common/PageHeading'
 import { Button } from '@/components/ui/button'
 import { MaterialButton, MaterialButtonGroup } from '@/components/ui/material-button'
@@ -162,7 +163,7 @@ function ReviewProof({ id }: { id: string }) {
   }
   return <div className="space-y-2">
     <Button variant="outline" size="sm" disabled={loading} aria-expanded={!!image} onClick={() => void toggle()}>{image ? '收起截图' : loading ? '读取中…' : '查看审核截图'}</Button>
-    {image && <div className="max-h-[60dvh] overflow-auto"><img src={image} alt="待审贴吧截图" className="max-w-full" /></div>}
+    {image && <ImageZoom label="缩放待审贴吧截图"><img src={image} alt="待审贴吧截图" className="max-h-[60dvh] max-w-full object-contain" /></ImageZoom>}
   </div>
 }
 

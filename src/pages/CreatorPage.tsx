@@ -145,8 +145,8 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {myBooks.map((b) => (
-                <div key={b.id} className="flex gap-3.5 rounded-lg border border-border/70 bg-card p-4">
-                  <BookCover book={b} size="sm" />
+                <div key={b.id} data-book-card="" className="flex gap-3.5 rounded-lg border border-border/70 bg-card p-4">
+                  <BookCover book={b} size="sm" zoom />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <Link to={`/book/${b.id}`} className="truncate text-base font-bold hover:text-primary">
@@ -497,7 +497,7 @@ function ChapterEditor({
           <div className="rounded-lg border border-border/70 bg-card p-4">
             <h3 className="text-base font-bold">当前作品</h3>
             <div className="mt-3 flex gap-3">
-              <BookCover book={book} size="xs" />
+              <BookCover book={book} size="xs" zoom />
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{book.title}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">{book.chapters} 章 · {book.status === 'done' ? '完结' : '连载'}</p>
