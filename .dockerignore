@@ -6,6 +6,13 @@ build
 .github
 .vscode
 .idea
+.codex
+.claude
+.pi
+docs
+**/*.db*
+**/*.sqlite*
+**/.env*
 *.log
 .env
 .env.*

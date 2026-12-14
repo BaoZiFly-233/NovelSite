@@ -30,7 +30,14 @@ server/data/backups/
 
 # Local secrets
 .env
-server/.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+.codex/
+.claude/
+.pi/
 
 # React Router build output
 build
