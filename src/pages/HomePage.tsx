@@ -61,7 +61,7 @@ function Discovery() {
         </div>
       </div>
       <div key={`${collection}-${category}-${start}`} className="breeze-books" aria-busy={loading}>
-        {books.slice(start, start + 6).map(book => <BookCard key={book.id} book={book} />)}
+        {books.slice(start, start + 6).map(book => <BookCard key={book.id} book={book} openDetail />)}
         {loading && Array.from({ length: 6 }, (_, index) => <div className="aspect-[2/3] animate-pulse rounded-xl bg-muted" key={index} />)}
       </div>
       {!loading && !books.length && <Link to="/browse" className="py-6 text-sm">{error ?? '暂无作品，去书库看看'}</Link>}
@@ -80,7 +80,7 @@ function ReadingLists() {
         </div>
         {sections?.updated.slice(0, 7).map(book => (
           <div key={book.id} data-book-card="" className="breeze-row">
-            <BookCover book={book} size="xs" zoom />
+            <BookCover book={book} size="xs" link />
             <Link to={`/book/${book.id}`} className="min-w-0"><strong className="block truncate">{book.title}</strong><span className="block truncate text-xs">{book.author}</span></Link>
             <small className="hidden sm:block">{book.format === 'comic' ? '漫画' : String(book.category) === '未分类' ? '小说' : book.category}</small>
             <span className="hidden sm:block">{formatLength(book)}</span><TimeAgo date={book.updatedAt} />
@@ -94,7 +94,7 @@ function ReadingLists() {
         </div>
         {sections?.rankings.hot?.slice(0, 7).map((book, index) => (
           <div key={book.id} data-book-card="" className="breeze-row breeze-rank">
-            <b>{String(index + 1).padStart(2, '0')}</b><BookCover book={book} size="xs" zoom />
+            <b>{String(index + 1).padStart(2, '0')}</b><BookCover book={book} size="xs" link />
             <Link to={`/book/${book.id}`} className="min-w-0"><strong className="block truncate">{book.title}</strong><span className="block truncate text-xs">{book.author}</span></Link>
             <span>{formatCount(book.views)} 阅读</span>
           </div>
@@ -107,10 +107,11 @@ function ReadingLists() {
 export default function HomePage() {
   const snapshot = useContentSnapshot()
   return (
-    <div className="breeze-width breeze-content">
+    <div className="breeze-width breeze-content" data-season={snapshot?.display?.theme ?? 'coast'}>
       <h1 className="sr-only">{SITE.name} · {SITE.tagline}</h1>
+      {snapshot?.display?.showAnnouncements !== false && <AnnouncementBar />}
       <section className="breeze-columns breeze-lead" aria-label="本期推荐">
-        <div className="breeze-hero"><HeroCarousel hero={snapshot?.hero ?? []} /></div>
+        <div className="breeze-hero"><HeroCarousel hero={snapshot?.hero ?? []} autoplay={snapshot?.display?.autoplay} /></div>
         <aside aria-label="精选专题">
           <Link to="/community">
             <img src="/breeze/books.webp" alt="" />
@@ -148,7 +149,6 @@ export default function HomePage() {
           <Link className="inline-block text-sm text-primary" to="/creator">进入创作中心 →</Link>
         </div>
       </section>
-      <AnnouncementBar />
     </div>
   )
 }

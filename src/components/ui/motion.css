@@ -122,18 +122,6 @@
     transform: translateY(4px);
   }
 }
-:root[data-motion="full"] [data-hero-enter] .hero-copy {
-  animation: hero-copy-in 320ms var(--motion-enter) 45ms backwards;
-}
-@keyframes hero-copy-in {
-  from { opacity: .45; transform: translateY(9px); }
-}
-:root[data-motion="full"] [data-hero-enter] [data-hero-layout="cover"] > img {
-  animation: hero-art-in 620ms var(--motion-enter);
-}
-@keyframes hero-art-in {
-  from { transform: scale(1.05); }
-}
 @media (hover: hover) and (pointer: fine) {
   :root[data-motion="full"] a:hover [data-book-id] {
     translate: 0 -3px;
