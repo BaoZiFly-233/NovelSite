@@ -1,9 +1,8 @@
-import { Bookmark, ListPlus, Plus, ThumbsUp, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Bookmark, ListPlus, ThumbsUp } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { useOpened } from '@/hooks/use-opened'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
-import { toast } from 'sonner'
 
-import { BookCover } from '@/components/common/BookCover'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeading } from '@/components/common/PageHeading'
 import { MaterialButton } from '@/components/ui/material-button'
@@ -13,25 +12,23 @@ import { useUIStore } from '@/services/ui.service'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { Button } from '@/components/ui/button'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { useContentSnapshot } from '@/lib/content-context'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { cn, formatCount } from '@/lib/utils'
 import { useBooks } from '@/services/book.service'
-import { useSocialService } from '@/services/social.service'
+import { BookCover } from '@/components/common/BookCover'
+import { loadInteractions, useSocialService } from '@/services/social.service'
 import { useUser } from '@/services/user.service'
 import type { BookList } from '@/types'
-import { usePublicBooks } from '@/hooks/use-public-books'
 
+const EMPTY_BOOKLISTS: BookList[] = []
+const CreateListDialog = lazy(() => import('@/components/community/CreateListDialog').then(module => ({ default: module.CreateListDialog })))
 const orders = { hot: '热门', new: '最新', saves: '收藏最多' }
 const listUrl = (id: string) => `/community?list=${encodeURIComponent(id)}#list-${id}`
 
 export default function CommunityPage() {
   const snapshot = useContentSnapshot()
-  const booklists = snapshot?.booklists ?? []
+  const booklists = snapshot?.booklists ?? EMPTY_BOOKLISTS
   const pagination = snapshot?.listPage
   const [params] = useSearchParams()
   const sort = Object.hasOwn(orders, params.get('sort') ?? '') ? params.get('sort') : 'hot'
@@ -43,7 +40,12 @@ export default function CommunityPage() {
     if (missingId) navigate(listUrl(missingId), { replace: true })
   }, [missingId, navigate])
   const [listOpen, setListOpen] = useState(false)
+  const listMounted = useOpened(listOpen)
   const user = useCurrentUser()
+  useEffect(() => {
+    if (!user) return
+    void loadInteractions({ listIds: booklists.map(list => list.id) })
+  }, [user?.id, booklists])
 
   return (
     <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
@@ -69,7 +71,7 @@ export default function CommunityPage() {
           {pagination.hasMore && <Link to={`?sort=${sort}&page=${pagination.page + 1}`}>下一页</Link>}
         </nav>
       )}
-      <CreateListDialog open={listOpen} onOpenChange={setListOpen} />
+      {listMounted && <Suspense fallback={null}><CreateListDialog open={listOpen} onOpenChange={setListOpen} /></Suspense>}
     </div>
   )
 }
@@ -147,110 +149,5 @@ function BookListCard({ list }: { list: BookList }) {
         </span>
       </div>
     </div>
-  )
-}
-
-function CreateListDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const initialBooks = useBooks()
-  const [query, setQuery] = useState('')
-  const result = usePublicBooks(open ? `books?pageSize=24&q=${encodeURIComponent(query)}` : null, initialBooks)
-  const books = [...new Map([...initialBooks, ...result.books].map((book) => [book.id, book])).values()]
-  const [title, setTitle] = useState('')
-  const [desc, setDesc] = useState('')
-  const [tags, setTags] = useState('')
-  const [picked, setPicked] = useState<string[]>([])
-  const [pickedBooks, setPickedBooks] = useState<typeof books>([])
-  const [notes, setNotes] = useState<Record<string, string>>({})
-  const [saving, setSaving] = useState(false)
-  const navigate = useNavigate()
-
-  const toggle = (id: string) => setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-
-  const submit = async () => {
-    if (saving) return
-    if (title.trim().length < 2) {
-      toast.error('书单标题至少 2 个字')
-      return
-    }
-    if (picked.length === 0) {
-      toast.error('至少选一本书')
-      return
-    }
-    setSaving(true)
-    const created = await useSocialService.getState().createBookList({
-      title,
-      description: desc,
-      bookIds: picked,
-      recommendations: Object.fromEntries(picked.map(id => [id, notes[id] ?? ''])),
-      tags: tags
-        .split(/[,，\s]+/)
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .slice(0, 4),
-    }).finally(() => setSaving(false))
-    if (created) {
-      setNotes({})
-      setQuery('')
-      setTitle('')
-      setDesc('')
-      setTags('')
-      setPicked([])
-      setPickedBooks([])
-      onOpenChange(false)
-      navigate(listUrl(created.id))
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={next => { if (!saving) onOpenChange(next) }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[560px]">
-        <DialogHeader>
-          <DialogTitle className="">创建书单</DialogTitle>
-          <DialogDescription>把几本书组织成一个主题，推荐给同好</DialogDescription>
-        </DialogHeader>
-        <fieldset disabled={saving} className="min-w-0 space-y-3">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="书单标题" maxLength={30} />
-          <Textarea value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="一句话介绍这份书单" rows={2} maxLength={120} />
-          <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="标签，用空格分隔（如：治愈 慢节奏）" />
-          <div className="rounded-lg border border-border">
-            <Command className="h-56" shouldFilter={false}>
-              <CommandInput value={query} onValueChange={setQuery} placeholder="搜索并添加作品…" />
-              <CommandList>
-                <CommandEmpty>没有找到作品</CommandEmpty>
-                <CommandGroup>
-                  {result.books.map((b) => (
-                    <CommandItem key={b.id} value={`${b.title} ${b.author}`} onSelect={() => { setPickedBooks((items) => [...new Map([...items, b].map((item) => [item.id, item])).values()]); toggle(b.id) }} className="gap-2">
-                      <BookCover book={b} size="xs" />
-                      <span className="truncate text-sm">{b.title}</span>
-                      <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{b.author}</span>
-                      {picked.includes(b.id) && <Plus className="size-3.5 rotate-45 text-primary" />}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </CommandList>
-            </Command>
-          </div>
-          <div className="space-y-3">
-            {picked.map((id) => {
-              const b = pickedBooks.find((item) => item.id === id) ?? books.find((x) => x.id === id)
-              if (!b) return null
-              return (
-                <div key={id}>
-                  <div className="mb-1 flex items-center justify-between text-sm">
-                    {b.title}
-                    <button onClick={() => toggle(id)} aria-label={`移除 ${b.title}`} className="p-1"><X className="size-4" /></button>
-                  </div>
-                  <Input aria-label={`${b.title} 推荐语`} placeholder="推荐语或内容提醒（选填，最多 200 字）" value={notes[id] ?? ''} maxLength={200}
-                    onChange={event => setNotes({ ...notes, [id]: event.target.value })} />
-                </div>
-              )
-            })}
-          </div>
-          <Button className="w-full" onClick={submit} disabled={saving}>
-            {saving ? '正在创建…' : `创建（${picked.length} 本）`}
-          </Button>
-        </fieldset>
-      </DialogContent>
-    </Dialog>
   )
 }
