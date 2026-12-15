@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import sharp from 'sharp'
 
 const origin = 'https://haifengtuan.com'
+const httpTimeoutMs = Math.max(1000, Number(process.env.HF_HTTP_TIMEOUT_MS) || 45000)
 const directory = process.argv[2] ? path.resolve(process.argv[2]) : await mkdtemp(path.join(tmpdir(), 'haifeng-public-'))
 console.log(directory)
 const cache = path.join(directory, 'pages')
@@ -18,7 +19,7 @@ const uuid = value => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(value)
 async function download(route) {
   const destination = path.join(cache, hash(route))
   try { return await readFile(destination) } catch (error) { if (error.code !== 'ENOENT') throw error }
-  const response = await fetch(new URL(route, origin), { redirect: 'error', signal: AbortSignal.timeout(45000) })
+  const response = await fetch(new URL(route, origin), { redirect: 'error', signal: AbortSignal.timeout(httpTimeoutMs) })
   assert.equal(response.status, 200, `${route}: ${response.status}`)
   const bytes = Buffer.from(await response.arrayBuffer())
   await writeFile(destination, bytes)

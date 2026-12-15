@@ -6,11 +6,17 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { SCHEMA } from '../server/src/db/schema.ts'
 
-const source = path.resolve(process.argv[2])
+const args = process.argv.slice(2)
+const sourceArg = args.find((value, index) => !value.startsWith('--') && args[index - 1] !== '--out')
+const outIndex = args.indexOf('--out')
+const outDir = outIndex >= 0 ? args[outIndex + 1] : undefined
+if (!sourceArg) throw new Error('缺少快照目录参数')
+const source = path.resolve(sourceArg)
 const { origin, books } = JSON.parse(readFileSync(path.join(source, 'catalog.json'), 'utf8'))
 assert.equal(origin, 'https://haifengtuan.com')
 assert.ok(books.length)
-const directory = mkdtempSync(path.join(tmpdir(), 'haifeng-library-'))
+const directory = outDir ? path.resolve(outDir) : mkdtempSync(path.join(tmpdir(), 'haifeng-library-'))
+if (outDir) mkdirSync(directory, { recursive: true })
 const db = new DatabaseSync(path.join(directory, 'library.db'))
 db.exec(SCHEMA)
 const authors = new Map()
