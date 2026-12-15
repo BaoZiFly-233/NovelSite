@@ -800,6 +800,26 @@ CREATE INDEX IF NOT EXISTS idx_comments_hot_paragraphs ON comments(target_type, 
 CREATE INDEX IF NOT EXISTS idx_notifications_user_unread_type ON notifications(user_id, is_read, type);
 CREATE INDEX IF NOT EXISTS idx_search_logs_created_query ON search_logs(created_at DESC, query);
 
+-- 段评精选按作品 + 热度排序
+CREATE INDEX IF NOT EXISTS idx_comments_hot_by_book
+  ON comments(book_id, likes DESC, created_at DESC, id DESC)
+  WHERE target_type = 'paragraph' AND status = 'visible' AND reply_to_id IS NULL;
+-- 书单热门列表（先过滤状态，再按喜欢/收藏/ID 稳定排序）
+CREATE INDEX IF NOT EXISTS idx_booklists_hot
+  ON booklists(status, likes DESC, saves DESC, id);
+-- 未读通知按时间分页
+CREATE INDEX IF NOT EXISTS idx_notifications_unread_recent
+  ON notifications(user_id, is_read, created_at DESC, id);
+-- 首页连载热门榜
+CREATE INDEX IF NOT EXISTS idx_books_public_serial_hot
+  ON books(visibility, status, hot DESC);
+-- 书库默认人气排序（visibility='public' ORDER BY hot, views, id）
+CREATE INDEX IF NOT EXISTS idx_books_public_hot_views
+  ON books(visibility, hot DESC, views DESC, id);
+-- 按作品反查收藏（收藏数、更新通知）
+CREATE INDEX IF NOT EXISTS idx_shelf_items_book
+  ON shelf_items(book_id, user_id);
+
 CREATE TABLE IF NOT EXISTS upload_assets (
   hash TEXT PRIMARY KEY,
   storage_key TEXT NOT NULL UNIQUE,
