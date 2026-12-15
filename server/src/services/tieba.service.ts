@@ -5,7 +5,9 @@ import { HttpError } from '../lib/http.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
 import { pushNotification } from './notification.service.ts'
-import { tiebaFieldError } from '../../../src/lib/content-rules.ts'
+import { tiebaFieldError } from '../../../shared/contracts/content-rules.ts'
+import { readPrivateImage, storePrivateImage } from '../lib/private-media.ts'
+import { storage } from '../lib/storage.ts'
 
 interface Application {
   id: string
@@ -108,13 +110,14 @@ export async function submitTieba(userId: string, input: Record<string, unknown>
     try { visibility = JSON.parse(visibility) } catch { throw new HttpError(400, '请确认各项公开设置', 'INVALID_VISIBILITY') }
   }
   const proof = await screenshot(input.proof)
+  const proofKey = await storePrivateImage(proof, 'tieba')
   return transaction(() => {
     const previous = myTieba(userId)
     if (previous && previous.status !== 'rejected') throw new HttpError(409, '已提交资料，请刷新查看审核状态', 'ALREADY_SUBMITTED')
     const id = uid('tb')
     run(`INSERT INTO tieba_reviews(id, user_id, nickname, followed_bars, profile_url, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
       id, userId, nickname, '', profile, nowIso())
-    run('INSERT INTO tieba_review_proofs(review_id, image) VALUES(?, ?)', id, proof)
+    run('INSERT INTO tieba_review_proofs(review_id, image, image_key) VALUES(?, ?, ?)', id, null, proofKey)
     saveVisibility(id, visibility === undefined ? previous?.visibility ?? defaults : visibility)
     return myTieba(userId)!
   })
@@ -126,11 +129,13 @@ export function pendingTieba() {
     FROM tieba_reviews a JOIN users u ON u.id = a.user_id WHERE a.status = 'pending' ORDER BY a.created_at, a.rowid LIMIT 50`)
 }
 
-export function tiebaProof(id: string) {
-  const proof = get<{ image: Uint8Array }>(`SELECT image FROM tieba_review_proofs p JOIN tieba_reviews r ON r.id = p.review_id
+export async function tiebaProof(id: string) {
+  const proof = get<{ image: Uint8Array | null; image_key: string }>(`SELECT p.image, p.image_key FROM tieba_review_proofs p JOIN tieba_reviews r ON r.id = p.review_id
     WHERE p.review_id = ? AND r.status = 'pending'`, id)
   if (!proof) throw new HttpError(404, '没有待审截图', 'PROOF_NOT_FOUND')
-  return { image: `data:image/webp;base64,${Buffer.from(proof.image).toString('base64')}` }
+  const image = await readPrivateImage(proof.image_key, proof.image)
+  if (!image) throw new HttpError(404, '没有待审截图', 'PROOF_NOT_FOUND')
+  return { image: `data:image/webp;base64,${image.toString('base64')}` }
 }
 
 export function reviewTieba(actor: AuthUser, id: string, input: Record<string, unknown>, ip: string) {
@@ -139,7 +144,8 @@ export function reviewTieba(actor: AuthUser, id: string, input: Record<string, u
   if (action !== 'approve' && action !== 'reject') throw new HttpError(400, '请选择审核结果', 'INVALID_ACTION')
   const approved = action === 'approve'
   if ((!approved && !note) || note.length > 500) throw new HttpError(400, '退回须写明原因，最多 500 字', 'INVALID_NOTE')
-  return transaction(() => {
+  const proofKey = get<{ image_key: string }>('SELECT image_key FROM tieba_review_proofs WHERE review_id = ?', id)?.image_key
+  const result = transaction(() => {
     const row = get<{ userId: string; status: string; active: number }>(
       `SELECT a.user_id AS userId, a.status, u.status = 'active' AS active
        FROM tieba_reviews a JOIN users u ON u.id = a.user_id WHERE a.id = ?`, id)
@@ -155,4 +161,6 @@ export function reviewTieba(actor: AuthUser, id: string, input: Record<string, u
       content: '请前往设置查看审核结果。' })
     return { id, status }
   })
+  if (proofKey) void storage.remove(proofKey).catch(() => {})
+  return result
 }

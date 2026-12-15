@@ -37,6 +37,9 @@ ensureColumn('books', 'format', "TEXT NOT NULL DEFAULT 'novel'")
 ensureColumn('books', 'page_count', 'INTEGER NOT NULL DEFAULT 0')
 ensureColumn('chapters', 'page_count', 'INTEGER NOT NULL DEFAULT 0')
 ensureColumn('booklist_items', 'recommendation', "TEXT NOT NULL DEFAULT ''")
+ensureColumn('support_tickets', 'screenshot_key', 'TEXT')
+ensureColumn('support_extra_images', 'image_key', "TEXT NOT NULL DEFAULT ''")
+ensureColumn('tieba_review_proofs', 'image_key', "TEXT NOT NULL DEFAULT ''")
 
 if (!db.prepare("SELECT 1 FROM meta WHERE key = 'books_fts_version'").get()) {
   db.exec(`

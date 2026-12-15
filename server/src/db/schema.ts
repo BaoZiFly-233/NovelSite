@@ -72,7 +72,8 @@ CREATE INDEX IF NOT EXISTS tieba_review_history ON tieba_reviews(user_id, create
 
 CREATE TABLE IF NOT EXISTS tieba_review_proofs (
   review_id TEXT PRIMARY KEY REFERENCES tieba_reviews(id) ON DELETE CASCADE,
-  image BLOB NOT NULL
+  image BLOB,
+  image_key TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS tieba_visibility (
@@ -223,6 +224,7 @@ CREATE TABLE IF NOT EXISTS support_tickets (
   chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'open',
   screenshot BLOB,
+  screenshot_key TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -238,7 +240,8 @@ CREATE TABLE IF NOT EXISTS support_details (
 CREATE TABLE IF NOT EXISTS support_extra_images (
   ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
   position INTEGER NOT NULL,
-  image BLOB NOT NULL,
+  image BLOB,
+  image_key TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(ticket_id,position)
 );
 CREATE TABLE IF NOT EXISTS support_messages (

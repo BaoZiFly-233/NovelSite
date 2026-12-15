@@ -5,6 +5,7 @@ import type { AuthUser } from '../types.ts'
 import { feedbackPath, screenshotCount, screenshotLimit, subjectLimit, ticketCategories, ticketStates, type Ticket, type TicketThread } from '../../../shared/contracts/support.ts'
 import { screenshot } from './tieba.service.ts'
 import { pushNotification } from './notification.service.ts'
+import { readPrivateImage, storePrivateImage } from '../lib/private-media.ts'
 
 function message(value: unknown) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 2000) throw new HttpError(400, '请填写 1 至 2000 字的说明', 'INVALID_MESSAGE')
@@ -40,6 +41,8 @@ export async function createTicket(user: AuthUser, input: Record<string, unknown
     throw new HttpError(400, '设备信息格式不正确', 'INVALID_DEVICE')
   }
   const [image, ...extras] = await ticketImages(input.image)
+  const imageKey = image ? await storePrivateImage(image, 'support') : null
+  const extraKeys = await Promise.all(extras.map(extra => storePrivateImage(extra, 'support')))
   const chapterId = path.match(/^\/read\/(?:[\w-]+\/)?([\w-]+)$/)?.[1]
   const bookId = path.match(/^\/(?:book|works)\/([\w-]+)$/)?.[1]
   const chapter = category === 'chapter' && chapterId ? get<{bookId: string; authorId: string}>(`SELECT b.id AS bookId,b.author_id AS authorId FROM chapters c JOIN books b ON b.id=c.book_id
@@ -49,10 +52,10 @@ export async function createTicket(user: AuthUser, input: Record<string, unknown
   const id = uid('ticket')
   const now = nowIso()
   return transaction(() => {
-    run(`INSERT INTO support_tickets(id,user_id,category,origin,book_id,chapter_id,screenshot,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-      id, user.id, category, path, chapter?.bookId ?? (book ? book.id : null), chapter ? chapterId : null, image ?? null, now, now)
+    run(`INSERT INTO support_tickets(id,user_id,category,origin,book_id,chapter_id,screenshot,screenshot_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      id, user.id, category, path, chapter?.bookId ?? (book ? book.id : null), chapter ? chapterId : null, null, imageKey, now, now)
     if (subject || browser) run('INSERT INTO support_details(ticket_id,subject,browser,screen) VALUES(?,?,?,?)', id, subject || null, browser || null, screen || null)
-    extras.forEach((extra, position) => run('INSERT INTO support_extra_images(ticket_id,position,image) VALUES(?,?,?)', id, position, extra))
+    extraKeys.forEach((key, position) => run('INSERT INTO support_extra_images(ticket_id,position,image,image_key) VALUES(?,?,?,?)', id, position, null, key))
     run('INSERT INTO support_messages(ticket_id,sender_id,content,created_at) VALUES(?,?,?,?)', id, user.id, content, now)
     if (chapter && chapter.authorId !== user.id) pushNotification({userId: chapter.authorId, type: 'system', title: '收到章节问题', content: '请查看读者反馈。', link: `/support?ticket=${id}`})
     return { id }
@@ -65,7 +68,7 @@ const permission = `(t.category='chapter' AND b.author_id=?)`
 export function tickets(user: AuthUser, offset: number, size: number, ticketId = '', mine = false) {
   const manager = user.role === 'admin' ? '1' : user.role === 'author' ? permission : '0'
   const params = user.role === 'author' ? [user.id] : []
-  return all<Ticket>(`SELECT t.id,t.status,t.category,t.origin,t.updated_at AS updatedAt,t.screenshot IS NOT NULL AS hasScreenshot,
+  return all<Ticket>(`SELECT t.id,t.status,t.category,t.origin,t.updated_at AS updatedAt,(t.screenshot IS NOT NULL OR t.screenshot_key IS NOT NULL) AS hasScreenshot,
     b.title,c.title AS chapterTitle, d.subject, ${manager} AS canManage,
     (SELECT substr(content,1,120) FROM support_messages WHERE ticket_id=t.id ORDER BY id LIMIT 1) AS summary
     ${joins} LEFT JOIN support_details d ON d.ticket_id=t.id
@@ -81,20 +84,23 @@ function ticketAccess(user: AuthUser, id: string) {
   return { ...row, manage }
 }
 
-function imageUrl(image: Uint8Array) {
-  return `data:image/webp;base64,${Buffer.from(image).toString('base64')}`
+function imageUrl(image: Buffer) {
+  return `data:image/webp;base64,${image.toString('base64')}`
 }
 
-export function ticketThread(user: AuthUser, id: string): TicketThread {
+export async function ticketThread(user: AuthUser, id: string): Promise<TicketThread> {
   ticketAccess(user, id)
   const messages = all<TicketThread['messages'][number]>(`SELECT m.id,u.name,m.content,m.created_at AS createdAt FROM support_messages m JOIN users u ON u.id=m.sender_id WHERE ticket_id=? ORDER BY m.id`, id)
-  const details = get<{screenshot: Uint8Array | null; browser: string | null; screen: string | null}>(`SELECT t.screenshot,d.browser,d.screen
+  const details = get<{screenshot: Uint8Array | null; screenshot_key: string | null; browser: string | null; screen: string | null}>(`SELECT t.screenshot,t.screenshot_key,d.browser,d.screen
     FROM support_tickets t LEFT JOIN support_details d ON d.ticket_id=t.id WHERE t.id=?`, id)
   const thread: TicketThread = { messages }
   if (details?.browser && details.screen) thread.device = { browser: details.browser, screen: details.screen }
-  if (details?.screenshot) {
-    thread.image = imageUrl(details.screenshot)
-    thread.additionalImages = all<{image: Uint8Array}>('SELECT image FROM support_extra_images WHERE ticket_id=? ORDER BY position', id).map(row => imageUrl(row.image))
+  const image = await readPrivateImage(details?.screenshot_key, details?.screenshot)
+  if (image) {
+    thread.image = imageUrl(image)
+    const extras = all<{image: Uint8Array | null; image_key: string}>(`SELECT image, image_key FROM support_extra_images WHERE ticket_id=? ORDER BY position`, id)
+    const images = await Promise.all(extras.map(row => readPrivateImage(row.image_key, row.image)))
+    thread.additionalImages = images.filter((value): value is Buffer => !!value).map(imageUrl)
   }
   return thread
 }
