@@ -30,7 +30,7 @@ import { ManuscriptBox } from './ManuscriptBox'
 import { ChapterHistory } from './ChapterHistory'
 import { ComicEditor } from './ComicEditor'
 import { toast } from 'sonner'
-import { bookTitleError, chapterContentError, synopsisError } from '@/lib/content-rules'
+import { bookTitleError, chapterContentError, synopsisError } from '../../shared/contracts/content-rules.ts'
 import type { Book, CategoryId, Chapter } from '@/types'
 
 export default function CreatorPage() {
@@ -215,6 +215,13 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   )
 }
 
+function measureManuscript(content: string) {
+  return {
+    words: countWords(content),
+    paragraphs: content.split(/\n\s*\n|\n/).filter((part) => part.trim()).length,
+  }
+}
+
 function ChapterEditor({
   draftKey,
   book,
@@ -245,10 +252,18 @@ function ChapterEditor({
   const [title, setTitle] = useState(draft?.title ?? '')
   const [content, setContent] = useState(draft?.content ?? '')
   const [savedAt, setSavedAt] = useState<string | null>(draft?.updatedAt ?? null)
-  const words = countWords(content)
-  const paragraphs = content.split(/\n\s*\n|\n/).filter((p) => p.trim()).length
+  const measuredContent = useRef(draft?.content ?? '')
+  const [stats, setStats] = useState(() => measureManuscript(measuredContent.current))
+
+  function refreshStats(nextContent: string) {
+    if (nextContent === measuredContent.current) return
+    measuredContent.current = nextContent
+    const measured = measureManuscript(nextContent)
+    setStats(previous => previous.words === measured.words && previous.paragraphs === measured.paragraphs ? previous : measured)
+  }
 
   function save(synced = false) {
+    refreshStats(content)
     const updatedAt = new Date().toISOString()
     try {
       const previous = pending.current
@@ -278,6 +293,7 @@ function ChapterEditor({
     setTitle(value?.title ?? '')
     setContent(value?.content ?? '')
     setSavedAt(value?.updatedAt ?? null)
+    refreshStats(value?.content ?? '')
     pending.current = value ? { ...value, baseVersion: value.updatedAt, synced: true } : undefined
     try {
       if (pending.current) useBookService.getState().saveDraft(draftKey, pending.current)
@@ -400,6 +416,7 @@ function ChapterEditor({
       setSync('saved')
       setTitle('')
       setContent('')
+      refreshStats('')
       setSavedAt(null)
       toast.success('章节已发布', { description: chapter.title })
     } catch (err) {
@@ -467,7 +484,7 @@ function ChapterEditor({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            {words} 字 · {paragraphs} 段
+            {stats.words} 字 · {stats.paragraphs} 段
             {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
           </p>
           <div className="flex gap-2">
