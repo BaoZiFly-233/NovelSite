@@ -13,23 +13,20 @@ import {
   Star,
   ThumbsUp,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { BookReadingGuide } from '@/components/book/BookReadingGuide'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { useLocation, useParams, useSearchParams } from 'react-router'
-import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/common/EmptyState'
 import { SectionErrorBoundary } from '@/components/common/SectionErrorBoundary'
 import { useContentSnapshot } from '@/lib/content-context'
 import { useChapterPage } from '@/hooks/use-chapter-page'
 import { revealChapter } from '@/lib/chapter-volume'
-import { ImageUpload } from '@/components/common/ImageUpload'
-import { apiPatchBook, assetUrl } from '@/lib/api'
+import { assetUrl } from '@/lib/api'
 import { coverArtwork } from '@/components/common/DefaultCover'
 import { BookRankItem } from '@/components/book/BookCard'
-import { ReviewCard, Stars } from '@/components/book/ReviewCard'
-import { ShareDialog } from '@/components/book/ShareDialog'
+import { ReviewCard } from '@/components/book/ReviewCard'
 import { BookCover } from '@/components/common/BookCover'
 import { ChapterDirectory } from '@/components/book/ChapterDirectory'
 import { LevelBadge } from '@/components/common/LevelBadge'
@@ -38,20 +35,25 @@ import { UserAvatar } from '@/components/common/UserAvatar'
 import { FollowButton } from '@/components/social/FollowButton'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { PROMOS } from '@/data/promo'
+import { PROMOS } from '../../shared/data/promo'
 import { cn, formatCount, formatLength } from '@/lib/utils'
 import { loadLibrary, relatedBooks, useBook, useBookService, useBooks, useChapter, useChapters } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
-import { useReaderService } from '@/services/reader.service'
+import { loadBookProgress, useReaderService } from '@/services/reader.service'
 import { useContentPromos, useContentReviews } from '@/lib/content-hooks'
-import { useHotParaComments, useSocialService } from '@/services/social.service'
+import { loadInteractions, useHotParaComments } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
 import type { Comment } from '@/types'
+import type { ChapterMeta } from '@/services/book.service'
+import { useOpened } from '@/hooks/use-opened'
+
+const EMPTY_CHAPTERS: ChapterMeta[] = []
+const ShareDialog = lazy(() => import('@/components/book/ShareDialog').then(module => ({ default: module.ShareDialog })))
+const ReviewDialog = lazy(() => import('@/components/book/ReviewDialog').then(module => ({ default: module.ReviewDialog })))
+const CoverDialog = lazy(() => import('@/components/book/CoverDialog').then(module => ({ default: module.CoverDialog })))
 
 export default function BookDetailPage() {
   const snapshot = useContentSnapshot()
@@ -91,20 +93,34 @@ export default function BookDetailPage() {
   const [showAll, setShowAll] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
-  const [rating, setRating] = useState(5)
-  const [rvTitle, setRvTitle] = useState('')
-  const [rvContent, setRvContent] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [coverOpen, setCoverOpen] = useState(false)
   const revealed = useRef('')
-  const [coverBusy, setCoverBusy] = useState(false)
   const initialPage = useMemo(() => {
     const meta = snapshot?.chapterPages?.[id ?? '']
     return meta ? { data: initialChapters, meta } : undefined
   }, [snapshot, id, initialChapters])
   const chapterResult = useChapterPage(id ?? '', pageRequest, reverse, chapterQuery.trim(), tab === 'chapters', initialPage)
   const chapterPage = chapterResult.value?.meta.page ?? 1
-  const chapters = chapterResult.value?.data ?? []
+  const chapters = chapterResult.value?.data ?? EMPTY_CHAPTERS
+  const related = useMemo(() => book ? relatedBooks(book, books, 6) : [], [book, books])
+  const shareMounted = useOpened(shareOpen)
+  const reviewMounted = useOpened(reviewOpen)
+  const coverMounted = useOpened(coverOpen)
+  const reviewIdKey = useMemo(() => reviews.filter(review => review.bookId === id).map(review => review.id).join(','), [reviews, id])
+  const hotParaIdKey = useMemo(() => hotPara.map(comment => comment.id).join(','), [hotPara])
+  useEffect(() => {
+    if (!me || !id) return
+    void loadBookProgress(id)
+  }, [me?.id, id])
+  useEffect(() => {
+    if (!me) return
+    void loadInteractions({
+      reviewIds: reviewIdKey ? reviewIdKey.split(',') : [],
+      commentIds: hotParaIdKey ? hotParaIdKey.split(',') : [],
+      userIds: book?.authorId ? [book.authorId] : [],
+    })
+  }, [me?.id, reviewIdKey, hotParaIdKey, book?.authorId])
   useEffect(() => {
     if (!anchor || !chapters.length || revealed.current === key) return
     if (chapters.findIndex(item => item.id === anchor) >= 48 && !showAll) { setShowAll(true); return }
@@ -136,38 +152,8 @@ export default function BookDetailPage() {
   const prog = progress[book.id]
   const resume = prog && (prog.chapterId ? { id: prog.chapterId, index: prog.chapterIndex } : initialChapters.find((item) => item.index === prog.chapterIndex))
   const bookReviews = reviews.filter((r) => r.bookId === book.id)
-  const related = relatedBooks(book, books, 6)
   const shown = showAll ? chapters : chapters.slice(0, 48)
   const canEditCover = me?.role === 'admin' || (me?.role === 'author' && me.id === book.authorId)
-
-  const saveCover = async (url: string) => {
-    if (coverBusy) return
-    setCoverBusy(true)
-    try {
-      const updated = await apiPatchBook(book.id, { coverUrl: url || null })
-      useBookService.getState().patchBook(book.id, { coverUrl: updated.coverUrl ?? (url || null) })
-      toast.success(url ? '封面已更新' : '封面已移除')
-      setCoverOpen(false)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '保存失败')
-    } finally {
-      setCoverBusy(false)
-    }
-  }
-
-  const submitReview = async () => {
-    if (!rvContent.trim()) {
-      toast.error('写点内容吧')
-      return
-    }
-    const ok = await useSocialService.getState().addReview({ bookId: book.id, title: rvTitle, content: rvContent, rating })
-    if (ok) {
-      setReviewOpen(false)
-      setRvTitle('')
-      setRvContent('')
-      setTab('reviews')
-    }
-  }
 
   return (
     <div className="mx-auto px-3 pt-3 sm:px-6 sm:pt-6">
@@ -407,47 +393,9 @@ export default function BookDetailPage() {
         </aside>
       </div>
 
-      {/* 写书评 */}
-      <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
-        <DialogContent className="sm:max-w-[520px]">
-          <DialogHeader>
-            <DialogTitle className="">写书评 · 《{book.title}》</DialogTitle>
-            <DialogDescription>书评会显示在作品页</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">评分</span>
-              <div className="flex gap-0.5">
-                {[1, 2, 3, 4, 5].map((i) => (
-                  <button key={i} onClick={() => setRating(i)} className="p-0.5" aria-label={`${i} 星`}>
-                    <Star className={cn('size-5 transition-colors', i <= rating ? 'fill-primary text-primary' : 'text-muted-foreground/30')} />
-                  </button>
-                ))}
-              </div>
-              <Stars value={rating} className="ml-auto" />
-            </div>
-            <Input value={rvTitle} onChange={(e) => setRvTitle(e.target.value)} placeholder="标题（选填）" maxLength={40} />
-            <Textarea value={rvContent} onChange={(e) => setRvContent(e.target.value)} placeholder="聊聊这本书打动你的地方…" rows={6} maxLength={2000} />
-            <Button className="w-full" onClick={submitReview}>
-              发布书评
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <ShareDialog book={book} open={shareOpen} onOpenChange={setShareOpen} />
-
-      <Dialog open={coverOpen} onOpenChange={setCoverOpen}>
-        <DialogContent className="sm:max-w-[380px]">
-          <DialogHeader>
-            <DialogTitle>更换封面</DialogTitle>
-            <DialogDescription>所有封面统一为 2:3，建议 600×900，≤ 4MB</DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-center">
-            <ImageUpload value={book.coverUrl ?? ''} onChange={(url) => void saveCover(url)} label="" hint="PNG / JPEG / WebP，≤ 4MB" disabled={coverBusy} />
-          </div>
-        </DialogContent>
-      </Dialog>
+      {reviewMounted && <Suspense fallback={null}><ReviewDialog book={book} open={reviewOpen} onOpenChange={setReviewOpen} onDone={() => setTab('reviews')} /></Suspense>}
+      {shareMounted && <Suspense fallback={null}><ShareDialog book={book} open={shareOpen} onOpenChange={setShareOpen} /></Suspense>}
+      {coverMounted && <Suspense fallback={null}><CoverDialog bookId={book.id} coverUrl={book.coverUrl ?? null} open={coverOpen} onOpenChange={setCoverOpen} /></Suspense>}
     </div>
   )
 }

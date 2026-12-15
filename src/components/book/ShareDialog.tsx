@@ -1,6 +1,5 @@
 import { Copy, Share2 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import QRCode from 'qrcode'
 import { toast } from 'sonner'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -29,9 +28,12 @@ export function ShareDialog({ book, open, onOpenChange }: ShareDialogProps) {
 
   useEffect(() => {
     if (!open || !origin) return
-    QRCode.toDataURL(link, { width: 168, margin: 1, color: { dark: '#18181b', light: '#ffffff' } })
-      .then(setQr)
-      .catch(() => setQr(''))
+    let cancelled = false
+    void import('qrcode')
+      .then(({ default: QRCode }) => QRCode.toDataURL(link, { width: 168, margin: 1, color: { dark: '#18181b', light: '#ffffff' } }))
+      .then((value) => { if (!cancelled) setQr(value) })
+      .catch(() => { if (!cancelled) setQr('') })
+    return () => { cancelled = true }
   }, [open, link, origin])
 
   const copy = async (recommend = false) => {
