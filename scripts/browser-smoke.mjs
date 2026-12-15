@@ -52,7 +52,7 @@ export async function openSettings(page) {
   console.log('设置单次入场通过', result)
 }
 
-export async function smoke(base, name = 'NovelSite 阅读转场检查') {
+export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSite 阅读转场检查') {
   assert.equal((await (await fetch(base + '/__isolated_preview')).json()).isolated, true)
   const space = (await listTaskSpaces()).find((entry) => entry.name === name)
   const task = space ? await globalThis.useTaskSpace(name) : await createTaskSpace(name)
@@ -242,6 +242,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
     await click('[data-cover-area="hero-h3"] a')
     await wait(() => location.pathname === '/book/b2' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
     await page.evaluate(() => history.back())
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
     await wait(() => location.pathname === '/' && document.querySelector('[aria-label="继续轮播"]') && !document.activeViewTransition)
     await wait(() => {
       const cover = document.querySelector('[data-cover-area="hero-h3"][data-active="true"] [data-book-id]')
@@ -265,7 +266,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
       document.querySelector('[data-cover-area="featured"]').scrollIntoView({ block: 'start', behavior: 'instant' })
       window.featuredScroll = scrollY
     })
-    await click('[data-cover-area="featured"] a[href="/book/b2"]')
+    await click('[data-cover-area="featured"] a[href="/book/b2"] >> nth=0')
     await wait(() => location.pathname === '/book/b2' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
     await page.evaluate(() => history.back())
     await wait(() => location.pathname === '/' && document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.activeViewTransition && !document.querySelector('[data-cover-return], [data-cover-transition], [data-cover-flight]'))
@@ -282,7 +283,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
         })
         observer.observe(document.body, { childList: true })
       })
-      await click('[data-cover-area="featured"] a[href="/book/b2"]')
+      await click('[data-cover-area="featured"] a[href="/book/b2"] >> nth=0')
       await wait(() => window.interrupted && location.pathname === '/' && document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.querySelector('[data-cover-flight], [data-cover-transition], [data-cover-return]'))
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-cover-area="featured"] [data-book-id="b2"]')).visibility), 'visible')
     }
@@ -392,6 +393,7 @@ export async function smoke(base, name = 'NovelSite 阅读转场检查') {
   await page.evaluate(() => document.querySelector('.detail-directory .chapter-list a').scrollIntoView({ block: 'center', behavior: 'instant' }))
   await click('.detail-directory .chapter-list a[href="/read/b1/b1-c1"]')
   await wait(() => document.querySelector('article[data-chapter-index="0"]'))
+  await wait(() => !document.activeViewTransition)
   await click('[aria-label="纯净阅读 (F)"]')
   await wait(() => document.querySelector('[data-quiet]') && !document.querySelector('.danmaku-layer, [data-comments]'))
   await click('nav[aria-label="章节导航"] a[rel="next"]')

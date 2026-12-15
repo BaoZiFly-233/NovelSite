@@ -11,7 +11,7 @@ if (typeof globalThis.useTaskSpace !== 'function') {
 
 export async function smoke(base) {
   assert.equal((await (await fetch(base + '/__isolated_preview')).json()).isolated, true)
-  const name = 'NovelSite 阅读转场检查'
+  const name = process.env.SMOKE_TASK_NAME ?? 'NovelSite 阅读转场检查'
   const entry = (await listTaskSpaces()).find((space) => space.name === name)
   const task = entry ? await globalThis.useTaskSpace(name) : await createTaskSpace(name)
   const page = task.page('p1')
@@ -79,7 +79,7 @@ export async function smoke(base) {
   await wait(() => !!document.querySelector('article [data-para]'))
   await page.evaluate(() => scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.8))
   await wait(() => performance.getEntriesByType('resource').some((entry) => entry.name.includes('/api/v1/chapters/b1-c2?track=false')))
-  await button('下一章')
+  await click('a:text-is("下一章") >> nth=0')
   await wait(() => location.pathname === '/read/b1/b1-c2' && !!document.querySelector('article [data-para]'))
   await wait(() => performance.getEntriesByType('resource').some((entry) => entry.name.endsWith('/chapters/b1-c2/view')))
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some((entry) => entry.name.includes('/read/b1/b1-c2.data'))), false)
