@@ -547,32 +547,83 @@ ${ld}
 
 /* ───────────────────────── sitemap / robots / feed ───────────────────────── */
 
-export function buildSitemap(part?: number): string {
-  return cache.getOrSet(`seo:sitemap:${part ?? 'root'}`, () => {
-    const urls: string[] = []
-    const add = (path: string, lastmod?: string, changefreq = 'weekly', priority = '0.6') => {
-      urls.push(
-        `<url><loc>${escapeXml(abs(path))}</loc>${lastmod ? `<lastmod>${lastmod.slice(0, 10)}</lastmod>` : ''}<changefreq>${changefreq}</changefreq><priority>${priority}</priority></url>`,
-      )
+const SITEMAP_PAGE_SIZE = 10_000
+
+function sitemapCounts() {
+  const books = count("SELECT COUNT(*) AS n FROM books WHERE visibility = 'public'")
+  const chapters = count(`SELECT COUNT(*) AS n FROM chapters c JOIN books b ON b.id = c.book_id
+    WHERE c.status = 'published' AND b.visibility = 'public'`)
+  const authors = count(`SELECT COUNT(*) AS n FROM (
+    SELECT u.id FROM users u JOIN books b ON b.author_id = u.id
+    WHERE b.visibility = 'public' AND u.status = 'active' GROUP BY u.id)`)
+  const staticCount = Object.keys(STATIC_PAGES).length
+  return { total: staticCount + books + chapters + authors, staticCount, books, chapters, authors }
+}
+
+function sitemapPart(part: number): string {
+  const counts = sitemapCounts()
+  const start = (part - 1) * SITEMAP_PAGE_SIZE
+  const end = start + SITEMAP_PAGE_SIZE
+  const urls: string[] = []
+  const add = (path: string, lastmod?: string, changefreq = 'weekly', priority = '0.6') => {
+    urls.push(
+      `<url><loc>${escapeXml(abs(path))}</loc>${lastmod ? `<lastmod>${lastmod.slice(0, 10)}</lastmod>` : ''}<changefreq>${changefreq}</changefreq><priority>${priority}</priority></url>`,
+    )
+  }
+  let cursor = 0
+  const take = (size: number) => {
+    const groupStart = cursor
+    cursor += size
+    if (end <= groupStart || start >= cursor) return null
+    const offset = Math.max(0, start - groupStart)
+    const limit = Math.min(size, end - groupStart) - offset
+    return { offset, limit }
+  }
+  const staticPages = Object.entries(STATIC_PAGES)
+  const staticSlice = take(staticPages.length)
+  if (staticSlice) {
+    for (const [path, meta] of staticPages.slice(staticSlice.offset, staticSlice.offset + staticSlice.limit)) {
+      add(path, undefined, meta.changefreq, meta.priority)
     }
-    for (const [path, meta] of Object.entries(STATIC_PAGES)) add(path, undefined, meta.changefreq, meta.priority)
-    const books = all<{ id: string; updated_at: string }>("SELECT id, updated_at FROM books WHERE visibility = 'public'")
-    for (const book of books) add(`/book/${book.id}`, book.updated_at, 'weekly', '0.9')
-    const chapters = all<{ id: string; book_id: string; updated_at: string }>(
+  }
+  const bookSlice = take(counts.books)
+  if (bookSlice) {
+    for (const book of all<{ id: string; updated_at: string }>(
+      "SELECT id, updated_at FROM books WHERE visibility = 'public' ORDER BY rowid LIMIT ? OFFSET ?",
+      bookSlice.limit, bookSlice.offset,
+    )) add(`/book/${book.id}`, book.updated_at, 'weekly', '0.9')
+  }
+  const chapterSlice = take(counts.chapters)
+  if (chapterSlice) {
+    for (const chapter of all<{ id: string; book_id: string; updated_at: string }>(
       `SELECT c.id, c.book_id, c.updated_at FROM chapters c JOIN books b ON b.id = c.book_id
-       WHERE c.status = 'published' AND b.visibility = 'public'`,
-    )
-    for (const chapter of chapters) add(`/read/${chapter.book_id}/${chapter.id}`, chapter.updated_at, 'monthly', '0.7')
-    const authors = all<{ id: string; updated_at: string }>(
+       WHERE c.status = 'published' AND b.visibility = 'public'
+       ORDER BY c.rowid LIMIT ? OFFSET ?`,
+      chapterSlice.limit, chapterSlice.offset,
+    )) add(`/read/${chapter.book_id}/${chapter.id}`, chapter.updated_at, 'monthly', '0.7')
+  }
+  const authorSlice = take(counts.authors)
+  if (authorSlice) {
+    for (const author of all<{ id: string; updated_at: string }>(
       `SELECT u.id, MAX(b.updated_at) AS updated_at FROM users u JOIN books b ON b.author_id = u.id
-       WHERE b.visibility = 'public' AND u.status = 'active' GROUP BY u.id`,
-    )
-    for (const author of authors) add(`/u/${author.id}`, author.updated_at, 'weekly', '0.5')
-    if (part === undefined && urls.length > 10_000) return sitemapIndex(Math.ceil(urls.length / 10_000))
-    if (part !== undefined && (part < 1 || part > Math.max(1, Math.ceil(urls.length / 10_000)))) return ''
-    const selected = part === undefined ? urls : urls.slice((part - 1) * 10_000, part * 10_000)
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${selected.join('\n')}\n</urlset>`
-  }, 10 * 60_000)
+       WHERE b.visibility = 'public' AND u.status = 'active' GROUP BY u.id
+       ORDER BY u.rowid LIMIT ? OFFSET ?`,
+      authorSlice.limit, authorSlice.offset,
+    )) add(`/u/${author.id}`, author.updated_at, 'weekly', '0.5')
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`
+}
+
+export function buildSitemap(part?: number): string {
+  if (part === undefined) {
+    const counts = cache.getOrSet('seo:sitemap:meta', () => sitemapCounts(), 10 * 60_000)
+    if (counts.total > SITEMAP_PAGE_SIZE) return sitemapIndex(Math.ceil(counts.total / SITEMAP_PAGE_SIZE))
+    return cache.getOrSet('seo:sitemap:1', () => sitemapPart(1), 10 * 60_000)
+  }
+  if (!Number.isSafeInteger(part) || part < 1) return ''
+  const counts = cache.getOrSet('seo:sitemap:meta', () => sitemapCounts(), 10 * 60_000)
+  if (part > Math.max(1, Math.ceil(counts.total / SITEMAP_PAGE_SIZE))) return ''
+  return cache.getOrSet(`seo:sitemap:${part}`, () => sitemapPart(part), 10 * 60_000)
 }
 
 function sitemapIndex(parts: number): string {
@@ -580,8 +631,10 @@ function sitemapIndex(parts: number): string {
 }
 
 export function buildSitemapIndex(): string {
-  const root = buildSitemap()
-  return root.includes('<sitemapindex') ? root : sitemapIndex(1)
+  return cache.getOrSet('seo:sitemap:index', () => {
+    const counts = sitemapCounts()
+    return sitemapIndex(Math.max(1, Math.ceil(counts.total / SITEMAP_PAGE_SIZE)))
+  }, 10 * 60_000)
 }
 
 export function buildRobots(): string {
