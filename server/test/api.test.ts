@@ -6,7 +6,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
-import { handleError, passwordError } from '../../src/lib/account-rules.ts'
+import { handleError, passwordError } from '../../shared/contracts/account-rules.ts'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const tmp = mkdtempSync(path.join(tmpdir(), 'ml-api-test-'))
@@ -1132,7 +1132,21 @@ test('上传拒绝 SVG、伪造 MIME 与非法 base64，合法图片可读取', 
   const image = await fetch(`${base}${accepted.body.data.url}`)
   assert.equal(image.headers.get('content-type'), 'image/webp')
   assert.equal(image.headers.get('x-content-type-options'), 'nosniff')
+  assert.match(image.headers.get('cache-control') ?? '', /public, max-age=31536000, immutable/)
+  const assetEtag = image.headers.get('etag')
+  const assetModified = image.headers.get('last-modified')
+  assert.ok(assetEtag)
+  assert.ok(assetModified)
   assert.equal((await sharp(Buffer.from(await image.arrayBuffer())).metadata()).format, 'webp')
+  const byEtag = await fetch(`${base}${accepted.body.data.url}`, { headers: { 'if-none-match': `W/${assetEtag}` } })
+  assert.equal(byEtag.status, 304)
+  assert.equal((await byEtag.arrayBuffer()).byteLength, 0)
+  const byDate = await fetch(`${base}${accepted.body.data.url}`, { headers: { 'if-modified-since': assetModified } })
+  assert.equal(byDate.status, 304)
+  const head = await fetch(`${base}${accepted.body.data.url}`, { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.ok(Number(head.headers.get('content-length')) > 0)
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
 })
 
 test('图片转码剥离元数据、封面双尺寸、头像规格与解码失败', async () => {
@@ -1189,6 +1203,10 @@ test('Prometheus 与 JSON 运维指标包含数据库、缓存、浏览量和 SS
   assert.equal(jsonMetrics.status, 200)
   assert.equal(typeof jsonMetrics.body.data.sqlite.walBytes, 'number')
   assert.equal(typeof jsonMetrics.body.data.cache.hitRate, 'number')
+  assert.equal(typeof jsonMetrics.body.data.cache.groups.home.hitRate, 'number')
+  assert.equal(typeof jsonMetrics.body.data.cache.groups.rankings.hitRate, 'number')
+  assert.equal(typeof jsonMetrics.body.data.cache.groups.chapter.hitRate, 'number')
+  assert.ok(Object.keys(jsonMetrics.body.data.cache.groups.home.invalidationReasons).length > 0)
   const response = await fetch(base + '/api/metrics?format=prom')
   assert.match(response.headers.get('content-type')!, /text\/plain/)
   assert.equal(response.headers.get('cache-control'), 'no-store')
