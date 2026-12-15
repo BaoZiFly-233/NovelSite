@@ -1,0 +1,907 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>海风团预览控制中心</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6f9;--panel:#fff;--ink:#14202b;--muted:#64748b;--line:#e2e8f0;--accent:#0f766e;--accent-2:#0d9488;--danger:#dc2626;--warn:#d97706;--ok:#16a34a;--sidebar:#0f1c26;--sidebar-ink:#dbe7ef;--radius:14px;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.5}
+button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}
+#app{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}
+.sidebar{background:linear-gradient(180deg,#0f1c26,#122b35);color:var(--sidebar-ink);padding:20px 14px;display:flex;flex-direction:column;gap:8px;position:sticky;top:0;height:100vh}
+.brand{font-size:16px;font-weight:700;letter-spacing:.02em;padding:4px 8px 18px;display:flex;align-items:center;gap:9px}
+.brand-mark{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#2dd4bf,#0f766e);display:grid;place-items:center;color:#042f2e;font-weight:800}
+.nav-item{display:flex;align-items:center;gap:9px;border:0;background:transparent;color:var(--sidebar-ink);padding:10px 12px;border-radius:9px;text-align:left;font-size:14px;opacity:.8}
+.nav-item:hover{background:rgba(255,255,255,.08);opacity:1}.nav-item.active{background:rgba(45,212,191,.16);color:#ccfbf1;opacity:1;font-weight:600}
+.sidebar-foot{margin-top:auto;font-size:11.5px;opacity:.65;padding:8px;line-height:1.65}
+.main{min-width:0;padding:22px 26px 40px;display:flex;flex-direction:column;gap:18px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.topbar h1{font-size:22px;margin:0;letter-spacing:-.01em}
+.badges{display:flex;gap:8px;flex-wrap:wrap}.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#e8eef4;color:#334155;font-size:12px;font-weight:600}
+.badge.green{background:#dcfce7;color:#166534}.badge.amber{background:#fef3c7;color:#92400e}.badge.red{background:#fee2e2;color:#991b1b}.badge.teal{background:#ccfbf1;color:#115e59}
+.page{display:none;flex-direction:column;gap:16px}.page.active{display:flex}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+.card h2,.card h3{margin:0 0 12px;font-size:15px}.card h2{font-size:16px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}.card-head h2,.card-head h3{margin:0}
+.grid{display:grid;gap:16px}.cols-2{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.muted{color:var(--muted)}.small{font-size:12px}.tiny{font-size:11px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:7px 12px;align-items:start}.kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-word}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:9px;font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:#f8fafc}.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{background:var(--accent-2)}
+.btn.danger{color:var(--danger);border-color:#fecaca;background:#fff5f5}.btn.ghost{border-color:transparent;background:transparent;color:var(--muted);padding-inline:6px}
+.btn.sm{padding:5px 9px;font-size:12px;border-radius:8px}.btn.warn{color:#92400e;border-color:#fde68a;background:#fffbeb}
+.notice{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:11px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:13px}
+.notice.warn{background:#fffbeb;border-color:#fde68a;color:#78350f}.notice.error{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}.notice.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
+.status-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#94a3b8;flex:none}.status-dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(22,163,74,.12)}.status-dot.warn{background:var(--warn)}.status-dot.err{background:var(--danger);box-shadow:0 0 0 3px rgba(220,38,38,.12)}
+.service-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.service-row:first-child{border-top:0;padding-top:0}
+.service-name{font-weight:700;min-width:74px}.service-meta{color:var(--muted);font-size:12px;line-height:1.65;min-width:0;flex:1}
+.service-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.service-card{border:1px solid var(--line);border-radius:12px;padding:16px;background:#fff;display:flex;flex-direction:column;gap:12px}
+.service-card .top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.preview-url{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 13px;border-radius:11px;background:#f8fafc;border:1px solid var(--line);font-weight:600}
+.preview-url a{color:var(--accent);text-decoration:none;word-break:break-all}
+.progress-stage{display:flex;align-items:center;gap:10px;padding:7px 0;font-size:13px;color:var(--muted)}.progress-stage .mark{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#e2e8f0;color:#475569;font-size:12px;flex:none}
+.progress-stage.done{color:#166534}.progress-stage.done .mark{background:#dcfce7;color:#166534}.progress-stage.active{color:#0f766e;font-weight:600}.progress-stage.active .mark{background:#ccfbf1;color:#0f766e}.progress-stage.failed{color:#991b1b}.progress-stage.failed .mark{background:#fee2e2;color:#991b1b}.progress-stage.skipped .mark{background:#f1f5f9;color:#94a3b8}
+.snapshot-item,.history-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}.snapshot-item:first-child,.history-item:first-child{border-top:0;padding-top:0}
+.snapshot-item .id{font-weight:700;word-break:break-all}.snapshot-item.current .id{color:#0f766e}.history-failed .id{color:var(--danger)}
+.diff-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.diff-box{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:11px 12px}.diff-box b{display:block;font-size:20px;line-height:1.2}.diff-box span{color:var(--muted);font-size:12px}
+.details-toggle{background:none;border:0;color:var(--accent);padding:0;font-weight:600;font-size:13px}
+.snapshot-detail{border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:14px}
+.book-block{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.book-block summary{cursor:pointer;font-weight:600;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.chapter-list{display:flex;flex-direction:column;gap:4px;margin-top:9px}.chapter-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:4px 0;border-top:1px dashed var(--line)}
+.log-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)}.field>span{font-weight:600;color:#475569}
+input[type=text],input[type=number],input[type=url],input[type=password],select,textarea{border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;background:#fff;color:var(--ink);min-width:0;width:100%}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+.log-panel{background:#0b141b;color:#dbe7ef;border-radius:12px;padding:12px 14px;max-height:520px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.65}
+.log-line{white-space:pre-wrap;word-break:break-word;padding:2px 0;border-bottom:1px solid rgba(255,255,255,.04)}.log-line .lv-error{color:#fca5a5}.log-line .lv-warn{color:#fcd34d}.log-line .lv-info{color:#93c5fd}.log-line .lv-debug{color:#94a3b8}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.form-grid .full{grid-column:1/-1}.field small{font-weight:400;color:var(--muted)}
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:16px}.tab{border:0;background:none;padding:8px 12px;color:var(--muted);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.active{color:var(--accent);border-color:var(--accent)}
+.output-box{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:360px;overflow:auto}
+.toast{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:99}.toast-item{background:#111827;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.18);max-width:420px;font-size:13px}.toast-item.err{background:#991b1b}.toast-item.ok{background:#166534}
+.hidden{display:none!important}
+.home-hero{border:1px solid #c7e8e3;background:linear-gradient(135deg,#ffffff 0%,#f2fbf9 100%);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:16px}
+.home-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:11px;letter-spacing:.16em;color:#0f766e;font-weight:700;margin-bottom:4px}
+.home-hero h2{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.02em}
+.home-status{font-size:15px;font-weight:600;margin-bottom:4px}
+.home-actions .btn{font-size:14px;padding:10px 16px}.home-actions .btn.primary{font-size:15px;padding:12px 22px}
+.cover-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
+.cover-card{display:flex;flex-direction:column;gap:7px;text-decoration:none;color:inherit;min-width:0}
+.cover-card .cover{aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:linear-gradient(135deg,#dbeffe,#eef2f6);border:1px solid var(--line);display:grid;place-items:center;color:#64748b;font-weight:700}
+.cover-card img{width:100%;height:100%;object-fit:cover;display:block}
+.cover-card b{font-size:12.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cover-card small{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1000px){#app{grid-template-columns:1fr}.sidebar{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:10px}.brand{padding:0 8px 0 0}.nav-item{padding:7px 9px}.sidebar-foot{display:none}.main{padding:16px}.cols-2,.cols-3{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.diff-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">海</span>海风团预览控制中心</div>
+    <button class="nav-item active" data-nav="overview">预览首页</button>
+    <button class="nav-item" data-nav="advanced">高级与诊断</button>
+    <div class="sidebar-foot" id="sidebar-foot">本地管理面 · 仅 127.0.0.1<br>控制中心与真实网站端口隔离</div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h1 id="page-title">海风团真实预览</h1>
+      <div class="badges">
+        <span class="badge teal" id="badge-source">真实数据</span>
+        <span class="badge" id="badge-mode">只读</span>
+        <span class="badge" id="badge-status">读取中…</span>
+      </div>
+    </header>
+    <div id="global-notice" class="notice hidden"></div>
+    <div id="adv-tabs" class="tabs hidden">
+      <button class="tab active" data-adv="snapshots">数据快照</button>
+      <button class="tab" data-adv="services">服务管理</button>
+      <button class="tab" data-adv="logs">日志与诊断</button>
+      <button class="tab" data-adv="config">配置方案</button>
+    </div>
+
+    <section id="page-overview" class="page active">
+      <div class="home-hero">
+        <div class="home-head">
+          <div>
+            <div class="eyebrow">真实公开数据预览</div>
+            <h2>海风团真实预览</h2>
+            <div id="home-status-line" class="home-status">正在读取状态…</div>
+            <div id="home-data-line" class="small muted"></div>
+          </div>
+          <span class="badge teal" id="home-mode-badge">真实只读</span>
+        </div>
+        <div class="actions home-actions">
+          <button class="btn primary" data-action="open-preview" id="home-open-btn">打开网站</button>
+          <button class="btn" data-action="refresh" id="home-refresh-btn">刷新真实数据</button>
+          <button class="btn" data-action="copy-text" id="home-copy-btn">复制预览地址</button>
+          <button class="btn" data-action="restart-all" id="home-restart-btn">重启预览</button>
+        </div>
+        <div class="preview-url" id="home-url"></div>
+        <div id="home-actions-note" class="tiny muted"></div>
+      </div>
+      <div id="home-notice"></div>
+      <div class="card">
+        <div class="card-head"><h2>最近更新作品</h2><span class="tiny muted" id="home-highlight-note">来自当前真实公开快照</span></div>
+        <div id="home-highlights" class="cover-grid"></div>
+      </div>
+      <div id="home-error"></div>
+      <div style="display:flex;justify-content:flex-end"><button class="btn sm ghost" data-action="open-advanced">高级与诊断 →</button></div>
+    </section>
+
+    <section id="page-snapshots" class="page">
+      <div class="card">
+        <div class="card-head"><h2>真实数据快照</h2><span class="tiny muted" id="snapshot-dir-label"></span></div>
+        <div id="snapshot-current"></div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn primary sm" data-action="refresh">同步最新真实数据</button>
+          <button class="btn sm" data-action="verify-current">重新验证</button>
+          <button class="btn sm" data-action="delete-run">删除临时运行副本</button>
+        </div>
+      </div>
+      <div class="card" id="sync-card">
+        <div class="card-head"><h2>同步任务</h2><span class="tiny muted">后台继续运行，离开此页面不会中断同步</span></div>
+        <div id="sync-progress"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>快照比较</h2><span class="tiny muted" id="diff-label"></span></div>
+        <div id="snapshot-diff" class="diff-grid"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>同步记录</h2></div>
+        <div id="snapshot-history"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>快照详情</h2><span class="tiny muted">作品、章节、图片引用与 manifest 检查</span></div>
+        <div class="actions" style="margin-bottom:12px">
+          <button class="btn sm" data-action="snapshot-detail" data-id="">展开当前快照详情</button>
+        </div>
+        <div id="snapshot-detail" class="snapshot-detail"></div>
+      </div>
+    </section>
+
+    <section id="page-services" class="page">
+      <div class="card">
+        <div class="card-head"><h2>预览服务</h2><div class="actions"><button class="btn sm" data-action="restart-all">全部重启</button><button class="btn sm warn" data-action="force-build">强制重新构建</button></div></div>
+        <div id="service-cards" class="grid cols-3"></div>
+      </div>
+      <div id="port-conflict" class="card hidden">
+        <h2>端口冲突</h2>
+        <div id="port-conflict-text"></div>
+        <div class="actions" style="margin-top:12px"><button class="btn primary sm" data-action="up-auto">改用 6100-6102</button><button class="btn sm" data-action="show-port-help">查看解决方案</button></div>
+        <div id="port-help" class="output-box hidden" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <section id="page-logs" class="page">
+      <div class="card">
+        <div class="card-head"><h2>日志</h2><div class="actions"><button class="btn sm" id="btn-copy-logs" data-action="copy-logs">复制当前筛选日志</button><button class="btn sm" id="btn-download-logs" data-action="download-logs">下载完整日志包</button></div></div>
+        <div class="log-filters" style="margin-bottom:12px">
+          <label class="field"><span>服务</span><select id="log-service" data-log-filter><option value="">全部</option><option value="api">API</option><option value="ssr">SSR</option><option value="gateway">网关</option><option value="sync">同步任务</option><option value="control">控制中心</option></select></label>
+          <label class="field"><span>级别</span><select id="log-level" data-log-filter><option value="">全部</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option></select></label>
+          <label class="field"><span>requestId 搜索</span><input id="log-request" type="text" placeholder="req_xxx" data-log-filter></label>
+          <label class="field" style="justify-content:flex-end"><span>&nbsp;</span><label class="small muted" style="display:flex;align-items:center;gap:6px"><input id="log-pause" type="checkbox"> 暂停自动刷新</label></label>
+          <div class="actions" style="align-self:flex-end"><button class="btn sm" data-action="load-logs">刷新</button><button class="btn sm warn" data-action="latest-error">定位最近错误</button><button class="btn sm" data-action="doctor">一键诊断</button></div>
+        </div>
+        <div id="log-list" class="log-panel">暂无日志</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>诊断结果</h2><div class="actions"><button class="btn sm" data-action="copy-doctor">复制诊断摘要</button></div></div>
+        <div id="doctor-output" class="output-box">点击“一键诊断”检查环境、快照、端口与真实 HTTP 响应。</div>
+      </div>
+    </section>
+
+    <section id="page-config" class="page">
+      <div class="card">
+        <div class="card-head"><h2>配置方案</h2><div class="actions">
+          <select id="config-profile-select" style="width:auto;min-width:170px"></select>
+          <button class="btn sm" data-action="config-switch">设为当前 profile</button>
+          <button class="btn sm" data-action="config-reset">重置当前 profile</button>
+        </div></div>
+        <div class="tabs"><button class="tab active" data-config-tab="basic">基本</button><button class="tab" data-config-tab="advanced">高级</button></div>
+        <div id="config-errors"></div>
+        <form id="config-form" autocomplete="off"></form>
+        <div class="actions" style="margin-top:16px">
+          <button class="btn primary sm" data-action="config-save">保存配置</button>
+          <button class="btn sm" data-action="config-create">复制为新 profile</button>
+          <span class="tiny muted">保存后会立即校验端口、路径、磁盘与高级环境变量</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>导入 / 导出 profile</h2><span class="tiny muted">导出默认排除密钥、token 等敏感字段</span></div>
+        <div class="actions" style="margin-bottom:10px">
+          <button class="btn sm" data-action="config-export">导出当前 profile</button>
+          <button class="btn sm" data-action="config-export-secrets">导出（含敏感字段）</button>
+          <button class="btn sm" data-action="config-import">导入 JSON</button>
+          <button class="btn sm" data-action="config-copy">复制 JSON</button>
+        </div>
+        <textarea id="config-json" rows="8" placeholder="在这里粘贴或编辑 profile JSON"></textarea>
+        <div class="actions" style="margin-top:10px"><input id="new-profile-name" type="text" placeholder="新 profile 名称（可选）" style="max-width:220px"><span class="tiny muted">导入或复制为新 profile 时使用</span></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+(() => {
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+  const labels = { gateway: '网关', api: 'API', ssr: 'SSR', sync: '同步任务', control: '控制中心' };
+  const state = { page: 'overview', lastAdvanced: 'snapshots', status: null, config: null, logs: [], doctor: null, detail: null, detailId: null, lastError: null, logTimer: null, configTab: 'basic', selectedProfile: null };
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+  function fmtTime(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+  function fmtAgo(value) {
+    if (!value) return '—';
+    const ms = Date.now() - new Date(value).getTime();
+    if (!Number.isFinite(ms) || ms < 0) return fmtTime(value);
+    if (ms < 60000) return '刚刚';
+    if (ms < 3600000) return `${Math.floor(ms / 60000)} 分钟前`;
+    if (ms < 86400000) return `${Math.floor(ms / 3600000)} 小时前`;
+    return `${Math.floor(ms / 86400000)} 天前`;
+  }
+  function fmtUptime(seconds) {
+    if (seconds == null) return '—';
+    if (seconds < 60) return `${Math.max(0, Math.floor(seconds))} 秒`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
+    const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
+    return `${h} 小时 ${m} 分钟`;
+  }
+  function fmtBytes(bytes) {
+    if (bytes == null) return '—';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+  function showToast(message, type = 'ok') {
+    const box = $('#toast');
+    const item = document.createElement('div');
+    item.className = `toast-item ${type === 'err' ? 'err' : type === 'ok' ? 'ok' : ''}`;
+    item.textContent = message;
+    box.appendChild(item);
+    setTimeout(() => item.remove(), 4200);
+  }
+  async function api(pathname, options = {}) {
+    const headers = { accept: 'application/json' };
+    const init = { method: options.method || 'GET', headers, cache: 'no-store' };
+    if (init.method !== 'GET') {
+      headers['content-type'] = 'application/json';
+      headers['x-hf-token'] = token;
+      init.body = JSON.stringify(options.body ?? {});
+    }
+    const response = await fetch(pathname, init);
+    let payload = null;
+    try { payload = await response.json() } catch {}
+    if (!response.ok) {
+      const error = new Error(payload?.message || `请求失败（HTTP ${response.status}）`);
+      error.code = payload?.code || `HTTP_${response.status}`;
+      error.recovery = payload?.recovery;
+      error.details = payload?.details;
+      error.payload = payload;
+      throw error;
+    }
+    return payload;
+  }
+  function setGlobalNotice(html, type = '') {
+    const box = $('#global-notice');
+    if (!html) { box.className = 'notice hidden'; box.innerHTML = ''; return; }
+    box.className = `notice ${type}`;
+    box.innerHTML = html;
+  }
+  function recoveryText(recovery) {
+    if (!recovery) return '';
+    if (typeof recovery === 'string') return recovery;
+    return [recovery.message, recovery.command ? `运行：${recovery.command}` : ''].filter(Boolean).join(' · ');
+  }
+  function renderError(targetSelector, error) {
+    const box = $(targetSelector);
+    if (!box) return;
+    if (!error) { box.innerHTML = ''; return; }
+    const actions = [];
+    if (error.code === 'PORT_IN_USE') actions.push('<button class="btn sm primary" data-action="up-auto">自动改用 6100-6102</button>');
+    if (error.code === 'SNAPSHOT_NOT_FOUND' || error.code === 'SNAPSHOT_INVALID' || error.code === 'SYNC_FAILED') actions.push('<button class="btn sm primary" data-action="refresh">刷新真实数据</button>');
+    actions.push('<button class="btn sm" data-action="open-advanced">高级与诊断</button>');
+    const recovery = recoveryText(error.recovery);
+    box.innerHTML = `<div class="notice error"><div style="flex:1"><strong>${esc(error.code || 'ERROR')}</strong> · ${esc(error.message)}${recovery ? `<div class="small" style="margin-top:4px">恢复建议：${esc(recovery)}</div>` : ''}<div class="actions" style="margin-top:8px">${actions.join('')}</div></div></div>`;
+  }
+  async function act(action, data = {}, label = null) {
+    if (label) showToast(`${label}…`, 'info');
+    try {
+      state.lastError = null;
+      const result = await action();
+      await refreshStatus();
+      if (state.page === 'snapshots' && state.detailId) await loadDetail(state.detailId);
+      showToast(`${label || '操作'}完成`, 'ok');
+      return result;
+    } catch (error) {
+      state.lastError = { code: error.code, message: error.message, recovery: error.recovery, details: error.details };
+      showToast(error.message || '操作失败', 'err');
+      if (state.page === 'overview') renderError('#home-error', error);
+      if (state.page === 'services') renderPortConflict();
+      if (state.page === 'config') renderError('#config-errors', error);
+      return null;
+    }
+  }
+
+  function setPage(page) {
+    const advanced = ['snapshots', 'services', 'logs', 'config'].includes(page);
+    if (advanced) state.lastAdvanced = page;
+    state.page = page;
+    $$('.nav-item').forEach(button => {
+      const nav = button.dataset.nav;
+      button.classList.toggle('active', nav === 'overview' ? page === 'overview' : advanced);
+    });
+    $('#adv-tabs').classList.toggle('hidden', !advanced);
+    $$('[data-adv]').forEach(tab => tab.classList.toggle('active', tab.dataset.adv === page));
+    $$('.page').forEach(section => section.classList.toggle('active', section.id === `page-${page}`));
+    const subtitles = { snapshots: '数据快照', services: '服务管理', logs: '日志与诊断', config: '配置方案' };
+    $('#page-title').textContent = page === 'overview' ? '海风团真实预览' : `高级与诊断 · ${subtitles[page] || ''}`;
+    if (page === 'snapshots') renderSnapshots();
+    if (page === 'services') { renderServices(); renderPortConflict(); }
+    if (page === 'logs') { loadLogs(); startLogTimer(); } else stopLogTimer();
+    if (page === 'config') loadConfig();
+    if (page === 'overview') renderOverview();
+  }
+
+  function updateBadges() {
+    const status = state.status;
+    if (!status) return;
+    $('#badge-source').textContent = status.snapshot ? '真实公开快照' : '等待同步真实数据';
+    $('#badge-source').className = `badge ${status.snapshot ? 'teal' : 'amber'}`;
+    $('#badge-mode').textContent = status.runtime?.readOnly ? '真实只读' : '临时调试';
+    $('#badge-mode').className = `badge ${status.runtime?.readOnly ? 'teal' : 'amber'}`;
+    const map = { healthy: ['全部正常', 'green'], busy: ['同步中', 'amber'], degraded: ['部分异常', 'red'], stopped: ['未运行', ''] };
+    const entry = map[status.status] || [status.status, ''];
+    $('#badge-status').textContent = entry[0];
+    $('#badge-status').className = `badge ${entry[1]}`;
+    $('#sidebar-foot').innerHTML = `本地预览 · 仅 127.0.0.1<br>${status.runtime?.readOnly ? '真实只读' : '临时调试'} · ${esc(status.runtime?.runId || '未运行')}`;
+  }
+
+  function stageMark(stage) {
+    if (stage.status === 'done') return '✓';
+    if (stage.status === 'failed') return '✗';
+    if (stage.status === 'active') return '→';
+    if (stage.status === 'skipped') return '·';
+    return '';
+  }
+  function stagesFor(job) {
+    if (!job) return [];
+    if (Array.isArray(job.stages) && job.stages.length) return job.stages;
+    return [];
+  }
+
+  function renderOverview() {
+    const status = state.status;
+    if (!status) return;
+    updateBadges();
+    setGlobalNotice('');
+    const snapshot = status.snapshot;
+    const services = status.services || {};
+    const healthy = ['gateway', 'api', 'ssr'].every(name => services[name]?.status === 'healthy');
+    const running = Object.values(services).some(service => service?.pid);
+    const url = status.previewUrl || 'http://127.0.0.1:6034';
+    const statusLine = status.job
+      ? '正在同步真实数据… 旧预览保持可用'
+      : healthy
+        ? '🟢 API、SSR、网关全部正常'
+        : running
+          ? '🟠 预览服务部分异常，可尝试重启预览'
+          : '⚪ 预览尚未启动，点击“打开网站”即可启动';
+    $('#home-status-line').textContent = statusLine;
+    $('#home-status-line').style.color = status.job ? '#92400e' : healthy ? '#166534' : running ? '#9a3412' : '#64748b';
+    if (snapshot) {
+      const syncText = snapshot.syncedAt ? `最近同步：${fmtAgo(snapshot.syncedAt)}` : '已同步';
+      $('#home-data-line').textContent = `${snapshot.books} 部作品 · ${snapshot.chapters} 章 · ${snapshot.images} 张图片 · 真实公开快照 · ${syncText} · ${snapshot.verified ? '验证通过' : '验证未通过'}`;
+    } else {
+      $('#home-data-line').textContent = '尚无验证通过的真实公开快照；点击“刷新真实数据”同步，绝不使用演示或 fixture 数据兜底。';
+    }
+    const modeBadge = $('#home-mode-badge');
+    modeBadge.textContent = status.runtime?.readOnly ? '真实只读 · 不创建演示账号' : '临时调试 · 修改仅写入临时副本';
+    modeBadge.className = `badge ${status.runtime?.readOnly ? 'teal' : 'amber'}`;
+    const openBtn = $('#home-open-btn');
+    openBtn.dataset.url = url;
+    openBtn.disabled = !!status.job && !status.runtime?.runId;
+    const refreshBtn = $('#home-refresh-btn');
+    refreshBtn.disabled = !!status.job || status.status === 'busy';
+    const restartBtn = $('#home-restart-btn');
+    if (restartBtn) restartBtn.disabled = !!status.job || status.status === 'busy';
+    $('#home-copy-btn').dataset.text = url;
+    $('#home-url').innerHTML = `<span class="status-dot ${healthy ? 'ok' : running ? 'warn' : ''}"></span><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a>`;
+    $('#home-actions-note').textContent = status.runtime?.readOnly
+      ? '真实只读模式直接查看真实公开内容；所有服务与临时数据均与快照隔离。'
+      : '临时调试模式：可注册账号并测试收藏、评论等互动；重启或删除临时副本即可恢复。';
+
+    const noticeParts = [];
+    if (!snapshot) {
+      noticeParts.push('<div class="notice warn"><div style="flex:1"><strong>没有已验证的真实数据快照</strong> · 点击“刷新真实数据”同步公开作品与图片。</div><button class="btn sm primary" data-action="refresh">刷新真实数据</button></div>');
+    }
+    if (status.pendingSnapshot) {
+      const p = status.pendingSnapshot;
+      const d = p.diff || {};
+      noticeParts.push(`<div class="notice ok"><div style="flex:1"><strong>新快照已就绪</strong> · ${esc(p.id)}（旧快照 ${esc(status.activeSnapshotId || p.previousSnapshotId || '—')} 继续运行中）<div class="small" style="margin-top:4px">差异摘要：新增作品 ${d.addedBooks ?? 0} · 更新章节 ${d.updatedChapters ?? 0} · 新增图片 ${d.addedImages ?? 0} · 移除作品 ${d.removedBooks ?? 0}。旧预览不会自动刷新，由你主动切换。</div></div><button class="btn sm primary" data-action="switch-snapshot" data-id="${esc(p.id)}">切换并重启预览</button></div>`);
+    }
+    if (status.job) {
+      const stage = (status.job.stages || []).find(item => item.id === status.job.stage)?.label || status.job.stage;
+      noticeParts.push(`<div class="notice warn"><div style="flex:1"><strong>正在同步真实数据…</strong> · 当前阶段：${esc(stage)}<div class="small" style="margin-top:4px">后台继续运行，离开此页面不会中断同步；当前旧预览持续可用。</div></div><button class="btn sm" data-action="open-advanced" data-adv="snapshots">查看同步进度</button></div>`);
+    }
+    if (snapshot && snapshot.verified) {
+      noticeParts.push(`<div class="notice"><div><strong>当前使用离线有效快照</strong> · ${esc(snapshot.id)} · ${esc(snapshot.origin || 'https://haifengtuan.com')}</div></div>`);
+    }
+    $('#home-notice').innerHTML = noticeParts.join('');
+    const highlights = status.previewHighlights || [];
+    $('#home-highlight-note').textContent = highlights.length ? `${highlights.length} 部最近更新作品 · 来自真实公开快照` : '来自当前真实公开快照';
+    $('#home-highlights').innerHTML = highlights.length ? highlights.map(book => `
+      <a class="cover-card" href="${esc(url)}/book/${esc(book.id)}" target="_blank" rel="noreferrer" title="${esc(book.title)}">
+        <div class="cover">${book.coverUrl ? `<img src="${esc(book.coverUrl)}" alt="${esc(book.title)} 封面">` : esc(String(book.title || '书').slice(0, 2))}</div>
+        <b>${esc(book.title)}</b>
+        <small>${esc(book.author)} · ${esc(book.format === 'comic' ? '漫画' : book.format === 'illustrated' ? '插画小说' : '小说')}</small>
+      </a>`).join('') : '<div class="tiny muted">同步真实快照后将在这里展示最近更新的真实作品封面。</div>';
+    renderError('#home-error', state.lastError);
+  }
+
+  function renderSnapshots() {
+    const status = state.status;
+    if (!status) return;
+    updateBadges();
+    const snap = status.snapshot;
+    $('#snapshot-dir-label').textContent = `快照目录：${status.configMeta?.resolvedSnapshotDir || '—'}`;
+    $('#snapshot-current').innerHTML = snap ? `
+      <dl class="kv">
+        <dt>当前使用</dt><dd class="mono"><strong>${esc(snap.id)}</strong> <span class="badge ${snap.verified ? 'green' : 'red'}">${snap.verified ? '验证通过' : '校验失败'}</span></dd>
+        <dt>验证时间</dt><dd>${esc(fmtTime(snap.verifiedAt))}</dd>
+        <dt>来源</dt><dd>${esc(snap.origin || '—')}</dd>
+        <dt>作品 / 章节 / 图片</dt><dd>${snap.books} / ${snap.chapters} / ${snap.images}</dd>
+        <dt>schema / origin</dt><dd>v${esc(snap.schemaVersion ?? 1)} · ${esc(snap.origin || '—')}</dd>
+        <dt>librarySha256</dt><dd class="mono">${esc(snap.librarySha256 || '—')}</dd>
+      </dl>` : '<div class="notice warn"><div>没有已验证的真实数据快照</div></div>';
+    const job = status.job || (status.lastJob?.status === 'running' ? null : status.lastJob);
+    const activeJob = status.job;
+    let progressHtml = '';
+    if (activeJob || job) {
+      const currentJob = activeJob || job;
+      const stages = stagesFor(currentJob);
+      const failed = currentJob.status === 'failed';
+      const done = currentJob.status === 'success';
+      progressHtml = `<div class="notice ${failed ? 'error' : done ? 'ok' : 'warn'}" style="margin-bottom:10px"><div><strong>${activeJob ? '正在同步……' : done ? '新快照已就绪' : failed ? '同步中断' : '同步任务'}</strong>${currentJob.error ? ` · ${esc(currentJob.error.message || currentJob.error)}` : ''}${done && currentJob.result?.snapshotId ? ` · ${esc(currentJob.result.snapshotId)}` : ''}</div></div>`;
+      progressHtml += `<div>${stages.map(stage => `<div class="progress-stage ${esc(stage.status)}"><span class="mark">${stageMark(stage)}</span><span>${esc(stage.label)}${stage.detail ? `<span class="tiny muted"> · ${esc(stage.detail)}</span>` : ''}</span></div>`).join('')}</div>`;
+      if (activeJob) progressHtml += '<div class="tiny muted" style="margin-top:8px">后台继续运行，离开此页面不会中断同步。同步期间启动预览不可用，当前旧预览保持可用。</div>';
+      if (done) progressHtml += '<div class="notice ok" style="margin-top:10px"><div>新快照已就绪；旧预览保持运行，不会自动刷新。由你主动点击“切换并重启预览”或重启预览后再启用。</div></div>';
+      if (failed) progressHtml += `<div class="actions" style="margin-top:10px"><button class="btn sm primary" data-action="refresh">重新同步</button></div>`;
+    } else {
+      progressHtml = '<div class="tiny muted">暂无同步任务记录。点击“同步最新真实数据”开始。</div>';
+    }
+    $('#sync-progress').innerHTML = progressHtml;
+    $('#btn-refresh') && ($('#btn-refresh').disabled = !!activeJob);
+    $$('[data-action="up"], [data-action="refresh"]').forEach(btn => { btn.disabled = !!activeJob || (job && job.status === 'running'); });
+    const diff = status.syncHistory?.diff || status.syncHistory?.lastSuccess?.diff || null;
+    const diffFrom = status.syncHistory?.diffFrom || status.syncHistory?.lastSuccess?.previousSnapshotId || '上一个快照';
+    const diffTo = status.syncHistory?.diffTo || status.syncHistory?.lastSuccess?.snapshotId || status.snapshot?.id || '';
+    $('#diff-label').textContent = diff ? `对比 ${diffFrom} → ${diffTo}` : '暂无最新差异';
+    $('#snapshot-diff').innerHTML = diff ? `
+      <div class="diff-box"><b>+${diff.addedBooks ?? 0}</b><span>新增作品</span></div>
+      <div class="diff-box"><b>${diff.updatedChapters ?? 0}</b><span>更新章节</span></div>
+      <div class="diff-box"><b>+${diff.addedImages ?? 0}</b><span>新增图片</span></div>
+      <div class="diff-box"><b>${diff.removedBooks ?? 0}</b><span>移除作品</span></div>` : '<div class="tiny muted">同步完成后在这里显示与上一个快照的差异摘要。</div>';
+    const snapshots = status.syncHistory?.snapshots || [];
+    const failedHistory = status.syncHistory?.failed || [];
+    const items = [];
+    for (const item of snapshots) {
+      if (!item.verified && !item.current) {
+        items.push(`<div class="history-item history-failed"><div><span class="id mono">✗ ${esc(item.id)}</span><div class="tiny muted">${esc((item.errors || []).join('；') || '校验失败')}</div></div><div class="actions"><button class="btn sm" data-action="verify-snapshot" data-id="${esc(item.id)}">重新验证</button><button class="btn sm ghost" data-action="snapshot-detail" data-id="${esc(item.id)}">详情</button></div></div>`);
+        continue;
+      }
+      items.push(`<div class="snapshot-item ${item.current ? 'current' : ''}">
+        <div><div><span class="id mono">${esc(item.verified ? '✓' : '✗')} ${esc(item.id)}</span> ${item.active ? '<span class="badge teal">运行中</span>' : item.current ? '<span class="badge green">最新可用</span>' : item.canRollback ? '<span class="badge">可回滚</span>' : ''}</div>
+        <div class="tiny muted">${esc(fmtTime(item.verifiedAt || item.createdAt))} · ${item.books} 作品 · ${item.chapters} 章 · ${item.images} 图片 · ${item.legacy ? '迁移文库' : '受管快照'}</div></div>
+        <div class="actions">
+          <button class="btn sm" data-action="snapshot-detail" data-id="${esc(item.id)}">详情</button>
+          <button class="btn sm" data-action="verify-snapshot" data-id="${esc(item.id)}">重新验证</button>
+          ${item.verified && !item.active ? `<button class="btn sm primary" data-action="switch-snapshot" data-id="${esc(item.id)}">切换并重启预览</button>` : ''}
+          ${item.active ? `<button class="btn sm" data-action="rollback">回滚快照</button>` : ''}
+        </div>
+      </div>`);
+    }
+    for (const entry of failedHistory) {
+      items.push(`<div class="history-item history-failed"><div><span class="id mono">✗ ${esc(entry.id)}</span> <span class="tiny muted">同步中断，不可使用 · ${esc(fmtTime(entry.finishedAt))}</span><div class="tiny muted">${esc(entry.error?.message || '同步失败')}</div></div><div class="tiny muted">${entry.stage ? `阶段：${esc(entry.stage)}` : ''}</div></div>`);
+    }
+    $('#snapshot-history').innerHTML = items.length ? items.join('') : '<div class="tiny muted">暂无同步记录。</div>';
+  }
+
+  function renderDetail() {
+    const detail = state.detail;
+    if (!detail) return;
+    if (detail.error) {
+      $('#snapshot-detail').innerHTML = `<div class="notice error"><div>${esc(detail.error)}</div></div>`;
+      return;
+    }
+    const d = detail.detail || {};
+    const images = d.imageDetails || [];
+    const missing = d.missingImages || [];
+    const mismatched = d.hashMismatches || [];
+    const books = d.books || [];
+    const previewUrl = state.status?.previewUrl || 'http://127.0.0.1:6034';
+    $('#snapshot-detail').innerHTML = `
+      <div class="notice ${detail.verified ? 'ok' : 'error'}"><div><strong>${esc(detail.id || state.detailId)}</strong> · ${detail.verified ? '完整性验证通过' : '验证失败'} · schemaVersion ${esc(d.schemaVersion ?? detail.schemaVersion ?? 1)} · origin ${esc(d.origin || detail.origin || '—')}</div></div>
+      <dl class="kv">
+        <dt>librarySha256</dt><dd class="mono">${esc(d.librarySha256 || detail.librarySha256 || '—')}</dd>
+        <dt>manifest</dt><dd><details><summary>查看 manifest JSON</summary><pre class="output-box" style="margin-top:8px">${esc(JSON.stringify(d.manifest || detail.manifest || null, null, 2))}</pre></details></dd>
+        <dt>未解析段落</dt><dd>${esc(d.unresolvedParagraphs ?? detail.unresolvedParagraphs ?? 0)}</dd>
+        <dt>缺失图片</dt><dd>${missing.length ? `<span style="color:#b91c1c">${esc(missing.join('、'))}</span>` : '0'}</dd>
+        <dt>图片 hash 不匹配</dt><dd>${mismatched.length ? `<span style="color:#b91c1c">${esc(mismatched.join('、'))}</span>` : '0'}</dd>
+        <dt>外键错误</dt><dd>${esc(d.foreignKeyErrors ?? detail.foreignKeyErrors ?? 0)}</dd>
+        <dt>图片引用</dt><dd class="tiny">${images.length ? images.map(img => `<div class="mono">${img.exists ? '✓' : '✗'} ${esc(img.url)}${img.width ? ` · ${img.width}×${img.height}` : ''}${img.hashOk ? '' : ' · hash mismatch'}</div>`).join('') : '无'}</dd>
+      </dl>
+      <div><h3 style="margin:0 0 10px">作品列表（${books.length}）</h3>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${books.map(book => `<details class="book-block"><summary><span>${esc(book.title)} <span class="tiny muted">· ${esc(book.author)} · ${esc(book.category)}</span></span><span class="tiny muted">${book.chapters.length} 章</span></summary>
+            <div class="actions" style="margin-top:8px"><a class="btn sm ghost" href="${esc(previewUrl)}/book/${esc(book.id)}" target="_blank" rel="noreferrer">查看这本书</a></div>
+            <div class="chapter-list">${book.chapters.slice(0, 200).map(ch => `<div class="chapter-row"><span>${esc(ch.title)}</span><a class="tiny" href="${esc(previewUrl)}/read/${esc(book.id)}/${esc(ch.id)}" target="_blank" rel="noreferrer">查看这一章</a></div>`).join('')}${book.chapters.length > 200 ? `<div class="tiny muted">仅展示前 200 章，共 ${book.chapters.length} 章</div>` : ''}</div>
+          </details>`).join('') || '<div class="tiny muted">无作品数据</div>'}
+        </div>
+      </div>`;
+  }
+
+  function renderServices() {
+    const status = state.status;
+    if (!status) return;
+    const services = status.services || {};
+    $('#service-cards').innerHTML = ['api', 'ssr', 'gateway'].map(name => {
+      const svc = services[name] || {};
+      const healthy = svc.status === 'healthy';
+      return `<div class="service-card">
+        <div class="top"><div><strong>${labels[name]}</strong> <span class="tiny muted">${name === 'api' ? '端口 ' + (svc.port ?? '—') : name === 'ssr' ? 'SSR 渲染' : '统一预览入口'}</span></div><span class="badge ${healthy ? 'green' : svc.pid ? 'amber' : ''}">${healthy ? '● 正常' : svc.status === 'unhealthy' ? '● 异常' : svc.status === 'stopped' || !svc.pid ? '● 已停止' : '● ' + esc(svc.status || '未知')}</span></div>
+        <div class="small muted">端口 ${esc(svc.port ?? '—')} · PID ${esc(svc.pid ?? '—')} · 已运行 ${esc(fmtUptime(svc.uptimeSeconds))}<br>健康检查 ${svc.lastHealthAt ? `${esc(fmtTime(svc.lastHealthAt))}（${svc.lastHealthMs != null ? svc.lastHealthMs + 'ms' : '—'}）` : '—'}${svc.healthStatus ? ` · HTTP ${esc(svc.healthStatus)}` : ''}<br>${esc(svc.healthUrl || '')}</div>
+        ${svc.error ? `<div class="notice error tiny"><div>${esc(svc.error)}</div></div>` : ''}
+        <div class="actions">
+          <button class="btn sm" data-action="service-restart" data-service="${name}">重启</button>
+          ${svc.pid ? `<button class="btn sm danger" data-action="service-stop" data-service="${name}">停止</button>` : `<button class="btn sm primary" data-action="service-start" data-service="${name}">启动</button>`}
+          <button class="btn sm ghost" data-action="view-logs" data-service="${name}">查看日志</button>
+          <button class="btn sm ghost" data-action="copy-text" data-text="${esc(svc.healthUrl || '')}">复制检查地址</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  function renderPortConflict() {
+    const box = $('#port-conflict');
+    const error = state.lastError;
+    if (!error || error.code !== 'PORT_IN_USE') { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    const details = error.details || {};
+    const pidText = details.pid ? `PID ${details.pid}` : '未知进程';
+    const suggested = details.suggestedPorts || [6100, 6101, 6102];
+    $('#port-conflict-text').innerHTML = `<div class="notice warn"><div>${esc(details.port || '')} 已被 ${esc(pidText)} 使用。可以释放该端口，或改用 ${suggested[0]}-${suggested[2]} 自动分配端口。</div></div>`;
+  }
+
+  function logLineHtml(entry, idx) {
+    const extra = Object.entries(entry).filter(([key]) => !['time', 'service', 'level', 'message', 'requestId'].includes(key)).map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`).join(' ');
+    return `<div class="log-line" data-index="${idx}">[${esc(fmtTime(entry.time))}] [${esc(entry.service)}] <span class="lv-${esc(entry.level)}">${esc(String(entry.level).toUpperCase())}</span> ${esc(entry.message)}${entry.requestId ? ` <span class="tiny muted">requestId=${esc(entry.requestId)}</span>` : ''}${extra ? ` <span class="tiny muted">${esc(extra)}</span>` : ''}</div>`;
+  }
+  function renderLogs() {
+    const list = $('#log-list');
+    if (!state.logs.length) { list.textContent = '暂无日志'; return; }
+    list.innerHTML = state.logs.map(logLineHtml).join('');
+    if (!$('#log-pause').checked) list.scrollTop = list.scrollHeight;
+  }
+  async function loadLogs(silent = false) {
+    if (state.page !== 'logs') return;
+    const params = new URLSearchParams();
+    const service = $('#log-service').value;
+    const level = $('#log-level').value;
+    const requestId = $('#log-request').value.trim();
+    if (service) params.set('service', service);
+    if (level) params.set('level', level);
+    if (requestId) params.set('requestId', requestId);
+    params.set('limit', '200');
+    try {
+      const result = await api(`/_control/logs?${params}`);
+      state.logs = result.logs || [];
+      renderLogs();
+    } catch (error) {
+      if (!silent) showToast(error.message, 'err');
+    }
+  }
+  function startLogTimer() {
+    stopLogTimer();
+    state.logTimer = setInterval(() => {
+      if (state.page === 'logs' && !$('#log-pause').checked) loadLogs(true);
+    }, 1800);
+  }
+  function stopLogTimer() { if (state.logTimer) clearInterval(state.logTimer); state.logTimer = null; }
+
+  function configFieldsHtml(profile, tab) {
+    const advanced = profile.advanced || {};
+    const secretVal = value => value === '••••••••' ? '' : value || '';
+    if (tab === 'basic') {
+      return `<div class="form-grid">
+        <label class="field"><span>当前 profile</span><input type="text" value="${esc(profile.profile)}" disabled></label>
+        <label class="field"><span>运行模式</span><select name="runMode"><option value="readonly" ${profile.runMode === 'readonly' ? 'selected' : ''}>真实只读（不修改快照，不创建演示账号）</option><option value="writable" ${profile.runMode === 'writable' ? 'selected' : ''}>临时调试（可注册登录与互动，改动仅临时副本）</option></select></label>
+        <label class="field full"><span>快照目录</span><input type="text" name="snapshotDir" value="${esc(profile.snapshotDir || '')}"><small>包含 library.db 和 uploads/ 的目录；同步生成的新快照也会保存在这里。</small></label>
+        <label class="field"><span>网关端口</span><input type="number" name="ports.gateway" value="${esc(profile.ports?.gateway ?? 6034)}" min="1" max="65535"></label>
+        <label class="field"><span>API 端口</span><input type="number" name="ports.api" value="${esc(profile.ports?.api ?? 6035)}" min="1" max="65535"></label>
+        <label class="field"><span>SSR 端口</span><input type="number" name="ports.ssr" value="${esc(profile.ports?.ssr ?? 6036)}" min="1" max="65535"></label>
+        <label class="field" style="justify-content:flex-end"><span>&nbsp;</span><label class="small muted" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="autoPorts" ${profile.autoPorts ? 'checked' : ''}> 自动分配连续三个端口</label></label>
+        <label class="field"><span>启动后打开网页</span><select name="openBrowser"><option value="true" ${profile.openBrowser ? 'selected' : ''}>是</option><option value="false" ${!profile.openBrowser ? 'selected' : ''}>否</option></select></label>
+        <label class="field"><span>允许离线启动</span><select name="allowOffline"><option value="true" ${profile.allowOffline ? 'selected' : ''}>是（使用本地已验证快照）</option><option value="false" ${!profile.allowOffline ? 'selected' : ''}>否</option></select></label>
+        <label class="field"><span>启动时构建</span><select name="buildMode"><option value="auto" ${profile.buildMode === 'auto' ? 'selected' : ''}>按需构建</option><option value="force" ${profile.buildMode === 'force' ? 'selected' : ''}>强制构建</option><option value="never" ${profile.buildMode === 'never' ? 'selected' : ''}>不构建（使用现有产物）</option></select></label>
+        <label class="field"><span>日志级别</span><select name="logLevel">${['debug', 'info', 'warn', 'error'].map(value => `<option value="${value}" ${profile.logLevel === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+        <label class="field"><span>保留已验证快照数</span><input type="number" name="keepSnapshots" min="1" max="50" value="${esc(profile.keepSnapshots ?? 3)}"></label>
+        <label class="field"><span>同步页面并发</span><input type="number" name="syncConcurrency.pages" min="1" max="16" value="${esc(profile.syncConcurrency?.pages ?? 4)}"></label>
+        <label class="field"><span>同步图片并发</span><input type="number" name="syncConcurrency.images" min="1" max="16" value="${esc(profile.syncConcurrency?.images ?? 4)}"></label>
+      </div>`;
+    }
+    return `<div class="form-grid">
+      <label class="field"><span>API_URL（SSR 内部访问）</span><input type="text" name="advanced.apiUrl" value="${esc(advanced.apiUrl || '')}" placeholder="默认 http://127.0.0.1:API端口"></label>
+      <label class="field"><span>PUBLIC_SITE_URL</span><input type="text" name="advanced.publicSiteUrl" value="${esc(advanced.publicSiteUrl || '')}" placeholder="默认使用预览入口"></label>
+      <label class="field"><span>PUBLIC_API_URL</span><input type="text" name="advanced.publicApiUrl" value="${esc(advanced.publicApiUrl || '')}" placeholder="默认使用预览入口"></label>
+      <label class="field"><span>CORS_ORIGINS</span><input type="text" name="advanced.corsOrigins" value="${esc(advanced.corsOrigins || '')}" placeholder="默认使用预览入口"></label>
+      <label class="field"><span>TRUST_PROXY</span><select name="advanced.trustProxy"><option value="false" ${!advanced.trustProxy ? 'selected' : ''}>false</option><option value="true" ${advanced.trustProxy ? 'selected' : ''}>true</option></select></label>
+      <label class="field"><span>ANON_CACHE_SECRET</span><input type="password" name="advanced.anonCacheSecret" value="${esc(secretVal(advanced.anonCacheSecret))}" placeholder="${advanced.anonCacheSecret ? '已设置，留空保持不变' : '未设置'}"></label>
+      <label class="field"><span>METRICS_TOKEN</span><input type="password" name="advanced.metricsToken" value="${esc(secretVal(advanced.metricsToken))}" placeholder="${advanced.metricsToken ? '已设置，留空保持不变' : '未设置'}"></label>
+      <label class="field"><span>指定快照目录（高级覆盖）</span><input type="text" name="snapshotDir" value="${esc(profile.snapshotDir || '')}"></label>
+      <label class="field"><span>HTTP 超时（毫秒）</span><input type="number" name="advanced.httpTimeoutMs" value="${esc(advanced.httpTimeoutMs ?? 45000)}"></label>
+      <label class="field"><span>HTTP 重试次数</span><input type="number" name="advanced.httpRetries" value="${esc(advanced.httpRetries ?? 2)}"></label>
+      <label class="field"><span>启用热更新</span><select name="advanced.hotReload"><option value="false" ${!advanced.hotReload ? 'selected' : ''}>否</option><option value="true" ${advanced.hotReload ? 'selected' : ''}>是</option></select></label>
+      <label class="field"><span>自定义环境文件</span><input type="text" name="advanced.customEnvFile" value="${esc(advanced.customEnvFile || '')}" placeholder="例如 .env.local（可选）"></label>
+      <label class="field"><span>快照保留天数</span><input type="number" name="advanced.snapshotRetentionDays" value="${esc(advanced.snapshotRetentionDays ?? 30)}"></label>
+      <label class="field"><span>日志保留天数</span><input type="number" name="advanced.logRetentionDays" value="${esc(advanced.logRetentionDays ?? 7)}"></label>
+      <label class="field"><span>LAN 访问（默认关闭）</span><select name="advanced.lanEnabled"><option value="false" ${!advanced.lanEnabled ? 'selected' : ''}>禁用（仅 127.0.0.1）</option><option value="true" ${advanced.lanEnabled ? 'selected' : ''}>启用（需独立监听地址与密码）</option></select></label>
+      <label class="field"><span>LAN 监听地址</span><input type="text" name="advanced.lanBind" value="${esc(advanced.lanBind || '127.0.0.1')}" placeholder="不能是 0.0.0.0"></label>
+      <label class="field"><span>LAN 独立访问密码</span><input type="password" name="advanced.lanPassword" value="${esc(secretVal(advanced.lanPassword))}" placeholder="${advanced.lanPassword ? '已设置，留空保持不变' : '未设置'}"></label>
+    </div>`;
+  }
+  function renderConfigForm() {
+    if (!state.config) return;
+    const name = state.selectedProfile || state.config.activeProfile;
+    const profile = state.config.profiles[name];
+    if (!profile) return;
+    const select = $('#config-profile-select');
+    select.innerHTML = Object.keys(state.config.profiles).map(item => `<option value="${esc(item)}" ${item === name ? 'selected' : ''}>${esc(item)}${item === state.config.activeProfile ? ' · 当前' : ''}</option>`).join('');
+    $$('.tab').forEach(tab => tab.classList.toggle('active', tab.dataset.configTab === state.configTab));
+    $('#config-form').innerHTML = configFieldsHtml(profile, state.configTab);
+    $('#config-errors').innerHTML = state.lastError && state.lastError.code === 'CONFIG_INVALID' ? `<div class="notice error" style="margin-bottom:12px"><div>${esc(state.lastError.message)}</div></div>` : '';
+  }
+  function readConfigForm() {
+    const form = $('#config-form');
+    const name = state.selectedProfile || state.config.activeProfile;
+    const existing = state.config.profiles[name] || {};
+    const values = { profile: name, ports: {}, syncConcurrency: {}, advanced: {} };
+    for (const input of [...form.querySelectorAll('input[name],select[name]')]) {
+      const key = input.name;
+      const raw = input.type === 'checkbox' ? input.checked : input.value;
+      if (key.includes('.')) {
+        const [section, field] = key.split('.');
+        if (values[section] === undefined) values[section] = {};
+        let value = raw;
+        if (input.type === 'number') value = Number(raw);
+        if (input.type === 'checkbox') value = !!raw;
+        if (key.endsWith('Secret') || key.endsWith('Password') || key.endsWith('Token')) {
+          value = String(raw) === '' ? '••••••••' : String(raw);
+        }
+        values[section][field] = value;
+      } else {
+        let value = raw;
+        if (input.type === 'number') value = Number(raw);
+        if (input.type === 'checkbox') value = !!raw;
+        if (['openBrowser', 'allowOffline'].includes(key)) value = raw === 'true' || raw === true;
+        values[key] = value;
+      }
+    }
+    values.profile = name;
+    if (!values.autoPorts) values.autoPorts = false;
+    if (typeof values.openBrowser === 'string') values.openBrowser = values.openBrowser === 'true';
+    if (typeof values.allowOffline === 'string') values.allowOffline = values.allowOffline === 'true';
+    return values;
+  }
+  async function loadConfig() {
+    try {
+      const config = await api('/_control/config');
+      state.config = config;
+      state.selectedProfile = config.activeProfile;
+      renderConfigForm();
+    } catch (error) { showToast(error.message, 'err'); }
+  }
+  async function saveConfig() {
+    const values = readConfigForm();
+    const result = await act(() => api('/_control/config', { method: 'POST', body: { action: 'save', values, setActive: false } }), '保存配置');
+    if (result) { state.config = result.config; renderConfigForm(); }
+  }
+
+  function renderDoctor() {
+    if (!state.doctor) return;
+    $('#doctor-output').textContent = state.doctor.summary || JSON.stringify(state.doctor, null, 2);
+  }
+
+  async function refreshStatus(silent = false) {
+    try {
+      const status = await api('/_control/status');
+      state.status = status;
+      updateBadges();
+      if (state.page === 'overview') renderOverview();
+      if (state.page === 'snapshots') renderSnapshots();
+      if (state.page === 'services') { renderServices(); renderPortConflict(); }
+      if (state.page === 'config' && !state.config) loadConfig();
+    } catch (error) {
+      if (!silent) showToast(error.message, 'err');
+    }
+  }
+  async function loadDetail(id) {
+    state.detailId = id || state.status?.snapshot?.id || '';
+    try {
+      const params = new URLSearchParams();
+      if (state.detailId) params.set('id', state.detailId);
+      state.detail = await api(`/_control/snapshot-detail?${params}`);
+      const target = $('#snapshot-detail');
+      if (target) {
+        renderDetail();
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    } catch (error) { state.detail = { error: error.message }; renderDetail(); showToast(error.message, 'err'); }
+  }
+  async function loadDoctor() {
+    try {
+      state.doctor = await api('/_control/diagnose', { method: 'POST', body: { action: 'diagnose' } });
+      renderDoctor();
+      showToast(state.doctor.ok ? '诊断完成：未发现错误' : '诊断完成：发现需要处理的问题', state.doctor.ok ? 'ok' : 'err');
+    } catch (error) { showToast(error.message, 'err'); }
+  }
+  function connectEvents() {
+    if (!('EventSource' in window)) return;
+    const source = new EventSource('/_control/events');
+    const refresh = () => refreshStatus(true);
+    source.addEventListener('status', refresh);
+    source.addEventListener('state', refresh);
+    source.addEventListener('service', refresh);
+    source.addEventListener('job', () => { refreshStatus(true); if (state.page === 'snapshots') renderSnapshots(); });
+    source.addEventListener('config', () => { if (state.page === 'config') loadConfig(); });
+    source.onerror = () => {};
+  }
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target.closest('[data-action]');
+    if (target) {
+      const action = target.dataset.action;
+      if (action === 'copy-text') {
+        const text = target.dataset.text || '';
+        try { await navigator.clipboard.writeText(text); showToast('已复制', 'ok'); } catch { showToast('复制失败', 'err'); }
+        return;
+      }
+      if (action === 'open-preview') {
+        const status = state.status;
+        const targetUrl = target.dataset.url || status?.previewUrl || '';
+        if (status?.runtime?.runId && status.status !== 'stopped') { window.open(targetUrl, '_blank', 'noopener'); return; }
+        const popup = window.open('about:blank', '_blank');
+        const result = await act(() => api('/_control/up', { method: 'POST', body: { action: 'up' } }), '启动真实预览');
+        if (result) {
+          await refreshStatus();
+          const url = state.status?.previewUrl || targetUrl;
+          if (popup && !popup.closed) popup.location.href = url;
+          else window.location.href = url;
+        } else if (popup && !popup.closed) popup.close();
+        return;
+      }
+      if (action === 'open-advanced') { setPage(target.dataset.adv || state.lastAdvanced || 'snapshots'); return; }
+      if (action === 'up') { await act(() => api('/_control/up', { method: 'POST', body: { action: 'up', autoPorts: target.dataset.auto === 'true' } }), '启动预览'); return; }
+      if (action === 'up-auto') { await act(() => api('/_control/up', { method: 'POST', body: { action: 'up', autoPorts: true } }), '改用 6100-6102 启动'); return; }
+      if (action === 'down') { await act(() => api('/_control/stop', { method: 'POST', body: { action: 'stop' } }), '停止预览'); return; }
+      if (action === 'restart-all') { await act(() => api('/_control/restart', { method: 'POST', body: { action: 'restart' } }), '全部重启'); return; }
+      if (action === 'refresh') { await act(() => api('/_control/refresh', { method: 'POST', body: { action: 'refresh' } }), '开始同步'); return; }
+      if (action === 'verify-current') {
+        const id = state.status?.snapshot?.id;
+        if (!id) return showToast('没有当前快照', 'err');
+        const result = await act(() => api('/_control/verify', { method: 'POST', body: { action: 'verify', id } }), '重新验证');
+        if (result) showToast(result.verified ? '验证通过' : '验证失败：' + (result.errors || []).join('；'), result.verified ? 'ok' : 'err');
+        return;
+      }
+      if (action === 'verify-snapshot') {
+        const result = await act(() => api('/_control/verify', { method: 'POST', body: { action: 'verify', id: target.dataset.id } }), '重新验证');
+        if (result) showToast(result.verified ? '验证通过' : '验证失败：' + (result.errors || []).join('；'), result.verified ? 'ok' : 'err');
+        return;
+      }
+      if (action === 'snapshot-detail') { await loadDetail(target.dataset.id || ''); return; }
+      if (action === 'switch-snapshot') { await act(() => api('/_control/switch', { method: 'POST', body: { action: 'switch', id: target.dataset.id } }), '切换快照'); return; }
+      if (action === 'rollback') { await act(() => api('/_control/rollback', { method: 'POST', body: { action: 'rollback' } }), '回滚快照'); return; }
+      if (action === 'delete-run') { await act(() => api('/_control/delete-run', { method: 'POST', body: { action: 'delete-run' } }), '删除临时运行副本'); return; }
+      if (action === 'force-build') { await act(() => api('/_control/build', { method: 'POST', body: { action: 'build' } }), '强制重新构建'); return; }
+      if (action === 'service-restart' || action === 'service-stop' || action === 'service-start') {
+        const verb = action.split('-')[1];
+        await act(() => api('/_control/service', { method: 'POST', body: { action: verb, service: target.dataset.service } }), `${labels[target.dataset.service]} ${verb}`);
+        return;
+      }
+      if (action === 'view-logs') {
+        setPage('logs');
+        $('#log-service').value = target.dataset.service || '';
+        await loadLogs();
+        return;
+      }
+      if (action === 'load-logs') { await loadLogs(); return; }
+      if (action === 'latest-error') { $('#log-level').value = 'error'; $('#log-service').value = ''; $('#log-request').value = ''; await loadLogs(); return; }
+      if (action === 'doctor') { await loadDoctor(); return; }
+      if (action === 'copy-doctor') { try { await navigator.clipboard.writeText(state.doctor?.copyText || state.doctor?.summary || ''); showToast('已复制诊断摘要', 'ok'); } catch { showToast('复制失败', 'err'); } return; }
+      if (action === 'copy-logs') { try { await navigator.clipboard.writeText($('#log-list').innerText); showToast('已复制当前筛选日志', 'ok'); } catch { showToast('复制失败', 'err'); } return; }
+      if (action === 'download-logs') {
+        const params = new URLSearchParams();
+        const service = $('#log-service').value, level = $('#log-level').value, requestId = $('#log-request').value.trim();
+        if (service) params.set('service', service);
+        if (level) params.set('level', level);
+        if (requestId) params.set('requestId', requestId);
+        params.set('download', '1');
+        const link = document.createElement('a');
+        link.href = `/_control/logs?${params}`;
+        link.download = `hf-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`;
+        document.body.appendChild(link); link.click(); link.remove();
+        return;
+      }
+      if (action === 'show-port-help') { const box = $('#port-help'); box.classList.toggle('hidden'); box.textContent = '解决方案：\n1. 关闭占用端口的进程：Windows 可在任务管理器或 `netstat -ano` 查找 PID，再结束对应进程。\n2. 或点击“改用 6100-6102”，由 supervisor 原子预留三个连续端口。\n3. 也可以在配置方案中修改网关/API/SSR 端口并保存后重新启动预览。'; return; }
+      if (action === 'config-save') { await saveConfig(); return; }
+      if (action === 'config-switch') {
+        const name = $('#config-profile-select').value;
+        await act(() => api('/_control/config', { method: 'POST', body: { action: 'setActive', profileName: name } }), '设为当前 profile');
+        await loadConfig();
+        return;
+      }
+      if (action === 'config-reset') {
+        const name = state.selectedProfile || state.config?.activeProfile;
+        if (!name) return;
+        await act(() => api('/_control/config', { method: 'POST', body: { action: 'reset', profileName: name } }), '重置当前 profile');
+        await loadConfig();
+        return;
+      }
+      if (action === 'config-create') {
+        const name = ($('#new-profile-name').value || '').trim();
+        if (!name) return showToast('请输入新 profile 名称', 'err');
+        await act(() => api('/_control/config', { method: 'POST', body: { action: 'create', name, from: state.selectedProfile || state.config?.activeProfile } }), '复制为新 profile');
+        await loadConfig();
+        return;
+      }
+      if (action === 'config-export' || action === 'config-export-secrets') {
+        const include = action === 'config-export-secrets';
+        const result = await act(() => api('/_control/config', { method: 'POST', body: { action: 'export', includeSecrets: include, profileName: state.selectedProfile || state.config?.activeProfile } }), '导出 profile');
+        if (result?.export) $('#config-json').value = JSON.stringify(result.export, null, 2);
+        return;
+      }
+      if (action === 'config-import') {
+        try {
+          const data = JSON.parse($('#config-json').value);
+          const name = ($('#new-profile-name').value || '').trim() || undefined;
+          await act(() => api('/_control/config', { method: 'POST', body: { action: 'import', profileData: data, name } }), '导入 profile');
+          await loadConfig();
+        } catch { showToast('JSON 格式不正确', 'err'); }
+        return;
+      }
+      if (action === 'config-copy') { try { await navigator.clipboard.writeText($('#config-json').value); showToast('已复制配置 JSON', 'ok'); } catch { showToast('复制失败', 'err'); } return; }
+    }
+    const nav = event.target.closest('[data-nav]');
+    if (nav) { setPage(nav.dataset.nav === 'advanced' ? (state.lastAdvanced || 'snapshots') : 'overview'); return; }
+    const advTab = event.target.closest('[data-adv]');
+    if (advTab) { setPage(advTab.dataset.adv); return; }
+    const tab = event.target.closest('[data-config-tab]');
+    if (tab) { state.configTab = tab.dataset.configTab; renderConfigForm(); return; }
+  });
+  document.addEventListener('change', (event) => {
+    if (event.target.id === 'config-profile-select') {
+      state.selectedProfile = event.target.value;
+      renderConfigForm();
+    }
+    if (event.target.matches?.('[data-log-filter]')) loadLogs();
+  });
+  $('#log-request').addEventListener('keydown', (event) => { if (event.key === 'Enter') loadLogs(); });
+
+  if (!token) {
+    setGlobalNotice('未检测到控制令牌。请通过 <span class="mono">pnpm hf</span> 打开控制中心，以读取地址栏中的本地随机令牌。读取仍可用，但修改操作会被拒绝。', 'warn');
+  }
+  refreshStatus();
+  setInterval(() => refreshStatus(true), 3500);
+  connectEvents();
+})();
+</script>
+</body>
+</html>
