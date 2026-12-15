@@ -7,6 +7,7 @@ import {
   addBookmark,
   addNote,
   allProgress,
+  bootstrap,
   clearHistory,
   dashboard,
   exportData,
@@ -33,6 +34,11 @@ import {
 import { all, count, get } from '../db/client.ts'
 import { dayKey } from '../lib/utils.ts'
 
+function idList(ctx: { query: URLSearchParams }, key: string): string[] | undefined {
+  if (!ctx.query.has(key)) return undefined
+  return [...new Set(ctx.query.getAll(key).flatMap(value => value.split(',')).map(value => value.trim()).filter(Boolean))].slice(0, 200)
+}
+
 export function registerMeRoutes(router: Router): void {
   router.get('/api/v1/me/dashboard', (ctx) => dashboard(user(ctx)), {
     summary: '我的主页概览',
@@ -52,8 +58,19 @@ export function registerMeRoutes(router: Router): void {
   })
 
   /* ── 书架 ── */
-  router.get('/api/v1/me/interactions', (ctx) => interactions(user(ctx).id), {
-    summary: '我的关注、点赞与书单收藏', auth: true, tags: ['me'],
+  router.get('/api/v1/me/interactions', (ctx) => {
+    const filters = {
+      userIds: idList(ctx, 'userIds'),
+      reviewIds: idList(ctx, 'reviewIds'),
+      commentIds: idList(ctx, 'commentIds'),
+      listIds: idList(ctx, 'listIds'),
+    }
+    return interactions(user(ctx).id, Object.values(filters).some(Boolean) ? filters : undefined)
+  }, {
+    summary: '我的关注、点赞与书单收藏（可按目标范围批量查询）', auth: true, tags: ['me'],
+  })
+  router.get('/api/v1/me/bootstrap', (ctx) => bootstrap(user(ctx).id), {
+    summary: '登录初始化（书架与少量通知状态）', auth: true, tags: ['me'],
   })
   router.get('/api/v1/me/library', (ctx) => library(user(ctx).id), {
     summary: '收藏与阅读位置', auth: true, tags: ['me'],

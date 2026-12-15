@@ -2,11 +2,11 @@ import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
 import { verifyPassword } from '../lib/auth.ts'
 import { HttpError } from '../lib/http.ts'
-import { dayKey, nowIso, pageMeta, uid, type PageInput } from '../lib/utils.ts'
+import { dayKey, nowIso, uid, type PageInput } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
 import { bookDto, type BookDto } from './catalog.service.ts'
 import { completeGrowth, rewardDaily } from './level.service.ts'
-import { notifyActor, pushNotification } from './notification.service.ts'
+import { getPrefs, notifyActor, pushNotification } from './notification.service.ts'
 
 const DEFAULT_READER_SETTINGS = {
   fontId: 'kai',
@@ -191,19 +191,52 @@ export function library(userId: string) {
   }
 }
 
-export function interactions(userId: string) {
-  const ids = (sql: string) => all<{ id: string }>(sql, userId).map((row) => row.id)
+export interface InteractionFilters {
+  userIds?: string[]
+  reviewIds?: string[]
+  commentIds?: string[]
+  listIds?: string[]
+}
+
+export function interactions(userId: string, filters?: InteractionFilters) {
+  const scoped = filters && (filters.userIds || filters.reviewIds || filters.commentIds || filters.listIds)
+  const ids = (table: string, column: string, filterIds?: string[], userColumn = 'user_id') => {
+    if (!scoped) return all<{ id: string }>(`SELECT ${column} AS id FROM ${table} WHERE ${userColumn} = ?`, userId).map((row) => row.id)
+    if (!filterIds?.length) return []
+    const unique = [...new Set(filterIds)].slice(0, 200)
+    return all<{ id: string }>(
+      `SELECT ${column} AS id FROM ${table} WHERE ${userColumn} = ? AND ${column} IN (${unique.map(() => '?').join(',')})`,
+      userId, ...unique,
+    ).map((row) => row.id)
+  }
   return {
-    following: ids('SELECT following_id AS id FROM follows WHERE follower_id = ?'),
-    likedComments: ids('SELECT comment_id AS id FROM comment_likes WHERE user_id = ?'),
-    likedReviews: ids('SELECT review_id AS id FROM review_likes WHERE user_id = ?'),
-    likedLists: ids('SELECT list_id AS id FROM booklist_likes WHERE user_id = ?'),
-    savedLists: ids('SELECT list_id AS id FROM booklist_saves WHERE user_id = ?'),
+    following: scoped ? ids('follows', 'following_id', filters?.userIds, 'follower_id') : ids('follows', 'following_id', undefined, 'follower_id'),
+    likedComments: scoped ? ids('comment_likes', 'comment_id', filters?.commentIds) : ids('comment_likes', 'comment_id'),
+    likedReviews: scoped ? ids('review_likes', 'review_id', filters?.reviewIds) : ids('review_likes', 'review_id'),
+    likedLists: scoped ? ids('booklist_likes', 'list_id', filters?.listIds) : ids('booklist_likes', 'list_id'),
+    savedLists: scoped ? ids('booklist_saves', 'list_id', filters?.listIds) : ids('booklist_saves', 'list_id'),
+  }
+}
+
+/** 登录初始化只返回首屏必需的书架与少量通知状态，其余数据按页面按需加载。 */
+export function bootstrap(userId: string) {
+  return {
+    shelf: all<{ bookId: string; addedAt: string; pinned: number }>(
+      `SELECT book_id AS bookId, added_at AS addedAt, pinned FROM shelf_items
+       WHERE user_id = ? ORDER BY pinned DESC, added_at DESC`,
+      userId,
+    ).map((row) => ({ ...row, pinned: !!row.pinned })),
+    notifications: {
+      unread: count('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0', userId),
+      prefs: getPrefs(userId),
+    },
   }
 }
 
 export function libraryBooks(userId: string) {
-  return all(`SELECT id, title, author, category, cover_url AS coverUrl, status, format, chapters_count AS chapters, updated_at AS updatedAt,
+  return all(`SELECT id, title, author, category, cover_url AS coverUrl,
+    CASE WHEN cover_url LIKE '%/uploads/%.webp' AND cover_url NOT LIKE '%-480.webp' THEN replace(cover_url, '.webp', '-480.webp') ELSE NULL END AS coverThumbUrl,
+    status, format, chapters_count AS chapters, updated_at AS updatedAt,
     (SELECT id FROM chapters WHERE book_id = books.id AND status = 'published' ORDER BY chapter_index LIMIT 1) AS firstChapterId
     FROM books WHERE visibility = 'public' AND id IN (
       SELECT book_id FROM shelf_items WHERE user_id = ? UNION SELECT book_id FROM history_items WHERE user_id = ?
@@ -575,8 +608,4 @@ export function dashboard(user: AuthUser) {
       shelf: listShelf(user.id, user, { page: 1, pageSize: 5, offset: 0 }).items,
     },
   }
-}
-
-export function paginateMeta(total: number, page: PageInput) {
-  return pageMeta(page, total)
 }
