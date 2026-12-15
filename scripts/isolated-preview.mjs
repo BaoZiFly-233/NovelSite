@@ -63,7 +63,8 @@ const proxy = createServer((incoming, outgoing) => {
   }
   const target = /^\/(api|uploads|og|seo)\//.test(incoming.url) || /^\/(sitemap(?:-index|-[0-9]+)?\.xml|robots\.txt|rss\.xml|feed\.json)(?:\?|$)/.test(incoming.url) ? api : web
   const upstream = request({ hostname: host, port: target, path: incoming.url, method: incoming.method, headers: incoming.headers }, (response) => {
-    if (target === web && !incoming.url.startsWith('/assets/')) response.headers['cache-control'] = 'no-store'
+    // 保留阅读页原有缓存头，供 Service Worker 离线缓存验证；其它 SSR 页面仍强制 no-store 避免测试间串数据。
+    if (target === web && !incoming.url.startsWith('/assets/') && !/^\/read\/[^/]+\/[^/]+(?:\?|$)/.test(incoming.url)) response.headers['cache-control'] = 'no-store'
     outgoing.writeHead(response.statusCode, response.headers)
     response.pipe(outgoing)
   })
