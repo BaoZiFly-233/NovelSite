@@ -141,6 +141,75 @@ export const useSocialService = create<SocialState>((set, get) => {
   }
 })
 
+const interactionCache = {
+  token: '',
+  users: new Set<string>(),
+  reviews: new Set<string>(),
+  comments: new Set<string>(),
+  lists: new Set<string>(),
+}
+
+export function resetSocialInteractions(): void {
+  interactionCache.token = ''
+  interactionCache.users.clear()
+  interactionCache.reviews.clear()
+  interactionCache.comments.clear()
+  interactionCache.lists.clear()
+}
+
+function syncInteractionCache(token: string): void {
+  if (interactionCache.token === token) return
+  interactionCache.token = token
+  interactionCache.users.clear()
+  interactionCache.reviews.clear()
+  interactionCache.comments.clear()
+  interactionCache.lists.clear()
+}
+
+/** 只查询当前页面涉及的关注/点赞/收藏目标，避免登录时拉取用户全部历史 id。 */
+export async function loadInteractions(input: { userIds?: string[]; reviewIds?: string[]; commentIds?: string[]; listIds?: string[] }): Promise<void> {
+  const token = getApiToken()
+  if (!token) return
+  syncInteractionCache(token)
+  const pick = (values: string[] | undefined, loaded: Set<string>) => {
+    const missing: string[] = []
+    for (const value of values ?? []) {
+      if (!value || loaded.has(value)) continue
+      loaded.add(value)
+      missing.push(value)
+    }
+    return missing
+  }
+  const userIds = pick(input.userIds, interactionCache.users)
+  const reviewIds = pick(input.reviewIds, interactionCache.reviews)
+  const commentIds = pick(input.commentIds, interactionCache.comments)
+  const listIds = pick(input.listIds, interactionCache.lists)
+  if (!userIds.length && !reviewIds.length && !commentIds.length && !listIds.length) return
+  const params = new URLSearchParams()
+  if (userIds.length) params.set('userIds', userIds.join(','))
+  if (reviewIds.length) params.set('reviewIds', reviewIds.join(','))
+  if (commentIds.length) params.set('commentIds', commentIds.join(','))
+  if (listIds.length) params.set('listIds', listIds.join(','))
+  try {
+    const data = await apiRequest<Pick<SocialState, 'following' | 'likedComments' | 'likedReviews' | 'likedLists' | 'savedLists'>>(`me/interactions?${params}`)
+    if (token !== getApiToken()) return
+    const merge = (current: string[], additions: string[] | undefined) => additions?.length ? [...new Set([...current, ...additions])] : current
+    useSocialService.setState(state => ({
+      following: merge(state.following, data.following),
+      likedComments: merge(state.likedComments, data.likedComments),
+      likedReviews: merge(state.likedReviews, data.likedReviews),
+      likedLists: merge(state.likedLists, data.likedLists),
+      savedLists: merge(state.savedLists, data.savedLists),
+    }))
+  } catch {
+    if (token !== getApiToken()) return
+    for (const id of userIds) interactionCache.users.delete(id)
+    for (const id of reviewIds) interactionCache.reviews.delete(id)
+    for (const id of commentIds) interactionCache.comments.delete(id)
+    for (const id of listIds) interactionCache.lists.delete(id)
+  }
+}
+
 export interface ParaStat { count: number; authorReplied?: boolean; top: Pick<Comment, 'id' | 'content' | 'likes' | 'authorId' | 'pinned'> | null }
 
 function useComments() {

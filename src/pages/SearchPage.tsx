@@ -1,4 +1,5 @@
 import { Hash, History, Search, X } from 'lucide-react'
+import { useEffect } from 'react'
 import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
@@ -13,6 +14,8 @@ import { SEARCH_SUGGESTIONS } from '@/config/site'
 import { useBooks } from '@/services/book.service'
 import { useContentSnapshot } from '@/lib/content-context'
 import { useUIStore } from '@/services/ui.service'
+import { loadInteractions } from '@/services/social.service'
+import { useCurrentUser } from '@/services/user.service'
 
 export default function SearchPage() {
   const [params, setParams] = useSearchParams()
@@ -24,6 +27,12 @@ export default function SearchPage() {
   const history = useUIStore((s) => s.searchHistory)
   const addSearch = useUIStore((s) => s.addSearch)
   const clearSearch = useUIStore((s) => s.clearSearch)
+  const me = useCurrentUser()
+  const userIdKey = userResults.map(user => user.id).join(',')
+  useEffect(() => {
+    if (!me || !userIdKey) return
+    void loadInteractions({ userIds: userIdKey.split(',') })
+  }, [me?.id, userIdKey])
 
   const submit = (keyword: string) => {
     const query = keyword.trim()

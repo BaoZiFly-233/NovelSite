@@ -16,6 +16,7 @@ import { useContentBooklists, useContentReviews } from '@/lib/content-hooks'
 import { useBookService, useBooks } from '@/services/book.service'
 import { levelOf } from '@/services/level.service'
 import { ROLE_LABEL, useCurrentUser, useUser } from '@/services/user.service'
+import { loadInteractions } from '@/services/social.service'
 import { ProfileVisibility } from './TiebaVerification'
 import { useUIStore } from '@/services/ui.service'
 import { apiRequest } from '@/lib/api'
@@ -43,6 +44,11 @@ export default function ProfilePage() {
   const userLists = useMemo(() => booklists.filter((l) => l.creatorId === id), [booklists, id])
   const shelfBooks = useMemo(() => shelf.map((i) => libraryBooks.find((b) => b.id === i.bookId)).filter((b): b is NonNullable<typeof b> => !!b), [shelf, libraryBooks])
   const authorBooks = useMemo(() => books.filter((b) => b.authorId === id), [books, id])
+  const reviewIdKey = useMemo(() => userReviews.map(review => review.id).join(','), [userReviews])
+  useEffect(() => {
+    if (!me || !id) return
+    void loadInteractions({ userIds: [id], reviewIds: reviewIdKey ? reviewIdKey.split(',') : [] })
+  }, [me?.id, id, reviewIdKey])
 
   if (!user) {
     return (

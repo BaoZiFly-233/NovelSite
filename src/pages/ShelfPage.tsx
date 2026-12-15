@@ -12,7 +12,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, Dia
 import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn, formatMinutes } from '@/lib/utils'
-import { loadLibrary, useBookService, type LibraryBook as Summary } from '@/services/book.service'
+import { loadLibrary, loadLibraryDetails, useBookService, type LibraryBook as Summary } from '@/services/book.service'
 import { apiRequest, publicRequest } from '@/lib/api'
 import { recentReading, useReaderService } from '@/services/reader.service'
 import { useUIStore } from '@/services/ui.service'
@@ -172,6 +172,7 @@ function LibraryPage() {
   const [failedIds, setFailedIds] = useState<string>()
   const [revision, setRevision] = useState(0)
   const status = useBookService((state) => state.status)
+  const detailsStatus = useBookService((state) => state.detailsStatus)
   const shelf = useBookService((s) => s.shelf)
   const history = useBookService((s) => s.history)
   const bookmarks = useReaderService((s) => s.bookmarks)
@@ -183,6 +184,11 @@ function LibraryPage() {
   const owner = me?.id
   const ready = cached && cached.owner === owner && cached.ids === libraryIds
   const books = ready ? cached.books : emptyBooks
+
+  useEffect(() => {
+    if (!owner || detailsStatus !== 'idle') return
+    void loadLibraryDetails()
+  }, [owner, detailsStatus])
 
   useEffect(() => {
     if (!owner || status !== 'ready' || !libraryIds) return
@@ -212,15 +218,16 @@ function LibraryPage() {
   const max = Math.max(60, ...week.map((d) => d.minutes))
   const today = week[week.length - 1]?.minutes ?? 0
 
-  if (me && (status === 'error' || failedIds === libraryIds)) return (
+  if (me && (status === 'error' || detailsStatus === 'error' || failedIds === libraryIds)) return (
     <div className="py-16 text-center"><Button variant="outline" onClick={() => {
       setFailedIds(undefined)
       if (status === 'error') void loadLibrary()
+      if (detailsStatus === 'error') void loadLibraryDetails(true)
       setRevision((value) => value + 1)
     }}>书架加载失败，重试</Button></div>
   )
   if (!me) return <GuestShelf />
-  const loading = status === 'loading' || (!!libraryIds && !ready)
+  const loading = status === 'loading' || detailsStatus !== 'ready' || (!!libraryIds && !ready)
 
   return (
     <div className="shelf-page breeze-m3 mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-9">

@@ -4,14 +4,15 @@ import { create } from 'zustand'
 import { apiRequest, getApiToken } from '@/lib/api'
 import { useContentSnapshot } from '@/lib/content-context'
 import { optimisticMutate } from '@/lib/optimistic-mutate'
-import type { Book, Bookmark, CategoryId, HistoryItem, Note, ReadProgress, ShelfItem } from '@/types'
+import type { Book, Bookmark, CategoryId, HistoryItem, Note, NotificationPrefs, ReadProgress, ShelfItem } from '@/types'
 import type { ChapterSummary } from '../../shared/contracts/reader'
-import { useReaderService } from './reader.service'
+import { resetReaderContext, useReaderService } from './reader.service'
+import { useNotificationService } from './notification.service'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
 
 export type ChapterMeta = ChapterSummary
-export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'status' | 'format' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null }
+export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'coverThumbUrl' | 'status' | 'format' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null }
 
 export interface Draft {
   baseVersion?: string | null
@@ -36,6 +37,7 @@ interface BookState {
   shelf: ShelfItem[]
   history: HistoryItem[]
   status: 'loading' | 'ready' | 'error'
+  detailsStatus: 'idle' | 'loading' | 'ready' | 'error'
   busy: Record<string, boolean>
   bookPatches: Record<string, Partial<Book>>
   drafts: Record<string, Draft>
@@ -46,7 +48,7 @@ interface BookState {
   clearHistory: () => Promise<void>
 }
 
-const initial = { libraryBooks: null, shelf: [], history: [], busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
+const initial = { libraryBooks: null, shelf: [], history: [], detailsStatus: 'idle' as const, busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
 
 export const useBookService = create<BookState>((set, get) => ({
   ...initial,
@@ -107,21 +109,69 @@ export function readDraft(key: string): Draft | undefined {
   } catch { toast.error('无法读取本机草稿') }
 }
 
+interface LibraryBootstrap {
+  shelf: ShelfItem[]
+  notifications: { unread: number; prefs: NotificationPrefs }
+}
+
+/** 登录初始化：只取当前书架与少量通知状态，书签/笔记/历史/进度按需加载。 */
 export async function loadLibrary() {
   const token = getApiToken()
   if (!token) return
   useBookService.setState({ status: 'loading' })
   try {
-    const { shelf, history, progress, bookmarks, notes, readingLog } = await apiRequest<Library>('me/library')
+    const data = await apiRequest<LibraryBootstrap>('me/bootstrap')
     if (token !== getApiToken()) return
-    useReaderService.setState({ bookmarks, notes, readingLog, progress: Object.fromEntries(progress.map((item) => [item.bookId, { ...item, at: item.updatedAt }])) })
-    useBookService.setState({ shelf, history, status: 'ready' })
+    useBookService.setState({ shelf: data.shelf, status: 'ready' })
+    useNotificationService.setState({
+      unread: data.notifications.unread,
+      prefs: { ...data.notifications.prefs, demoRealtime: false },
+      failed: false,
+    })
   } catch {
     if (token === getApiToken()) useBookService.setState({ status: 'error' })
   }
 }
 
+let detailsInflight: Promise<void> | null = null
+let detailsToken = ''
+
+/** 书架页/需要的页面再拉取完整书签、笔记、历史与阅读进度。 */
+export function loadLibraryDetails(force = false): Promise<void> {
+  const token = getApiToken()
+  if (!token) return Promise.resolve()
+  if (!force && detailsInflight && detailsToken === token) return detailsInflight
+  detailsToken = token
+  useBookService.setState({ detailsStatus: 'loading' })
+  const promise = apiRequest<Library>('me/library').then(({ shelf, history, progress, bookmarks, notes, readingLog }) => {
+    if (token !== getApiToken()) return
+    const merged: Record<string, ReadProgress> = Object.fromEntries(progress.map((item) => [item.bookId, {
+      chapterId: item.chapterId ?? undefined,
+      chapterIndex: item.chapterIndex,
+      percent: item.percent,
+      paraIndex: item.paraIndex ?? undefined,
+      paraOffset: item.paraOffset ?? undefined,
+      at: item.updatedAt,
+    }]))
+    for (const [bookId, local] of Object.entries(useReaderService.getState().progress)) {
+      const server = merged[bookId]
+      if (local?.at && (!server || local.at > server.at)) merged[bookId] = local
+    }
+    useReaderService.setState({ bookmarks, notes, readingLog, progress: merged })
+    useBookService.setState({ shelf, history, detailsStatus: 'ready' })
+  }).catch(() => {
+    if (token === getApiToken()) useBookService.setState({ detailsStatus: 'error' })
+  }).finally(() => {
+    if (detailsToken === token) detailsInflight = null
+  })
+  detailsInflight = promise
+  return promise
+}
+
 export function resetLibrary() {
+  detailsToken = ''
+  detailsInflight = null
+  resetReaderContext()
   useBookService.setState(initial)
   useReaderService.setState({ progress: {}, bookmarks: [], notes: [], danmaku: [], ratings: {}, readingLog: {} })
 }

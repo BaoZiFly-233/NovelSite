@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { publicRequest } from '@/lib/api'
 import { mergeById } from '@/lib/utils'
-import { useSocialService } from '@/services/social.service'
+import { loadInteractions, useSocialService } from '@/services/social.service'
 import type { Comment } from '@/types'
 import type { DiscussionItem, DiscussionPage } from '../../shared/contracts/comment'
 
@@ -66,6 +66,13 @@ export function useDiscussion({ target, initialCount, sort, linked, container, o
       }).catch(() => { if (!controller.signal.aborted && sequence === requested.current) setResultState({ query, failed: true }) })
     return () => controller.abort()
   }, [enabled, targetId, targetType, sort, page, linked, initialCount, query, refreshFocus])
+
+  useEffect(() => {
+    if (!data) return
+    const ids = new Set<string>()
+    for (const source of [data.items, data.previews, data.path]) for (const item of source) ids.add(item.id)
+    if (ids.size) void loadInteractions({ commentIds: [...ids] })
+  }, [data])
 
   const total = data?.total
   useEffect(() => {

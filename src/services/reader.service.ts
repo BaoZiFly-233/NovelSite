@@ -178,3 +178,86 @@ export function recentReading(log: Record<string, number>, days = 7): { date: st
   }
   return out
 }
+
+let contextToken = ''
+const loadedProgress = new Set<string>()
+const loadedContext = new Set<string>()
+
+function syncContextToken(): void {
+  const token = getApiToken() ?? ''
+  if (token !== contextToken) {
+    contextToken = token
+    loadedProgress.clear()
+    loadedContext.clear()
+  }
+}
+
+export function resetReaderContext(): void {
+  contextToken = ''
+  loadedProgress.clear()
+  loadedContext.clear()
+}
+
+/** 只读取当前作品的最新阅读位置，用于继续阅读与滚动恢复。 */
+export async function loadBookProgress(bookId: string): Promise<void> {
+  const token = getApiToken()
+  if (!token || !bookId) return
+  syncContextToken()
+  if (loadedProgress.has(bookId)) return
+  loadedProgress.add(bookId)
+  try {
+    const result = await apiRequest<{
+      progress: {
+        chapter_id: string | null
+        chapter_index: number
+        percent: number
+        updated_at: string
+        paraIndex?: number | null
+        paraOffset?: number | null
+      } | null
+    }>(`me/progress/${encodeURIComponent(bookId)}`)
+    if (token !== getApiToken()) return
+    const progress = result?.progress
+    if (!progress) return
+    const existing = useReaderService.getState().progress[bookId]
+    if (existing?.at && existing.at > progress.updated_at) return
+    useReaderService.setState(state => ({
+      progress: {
+        ...state.progress,
+        [bookId]: {
+          chapterId: progress.chapter_id ?? undefined,
+          chapterIndex: Number(progress.chapter_index),
+          percent: Number(progress.percent),
+          paraIndex: progress.paraIndex ?? undefined,
+          paraOffset: progress.paraOffset ?? undefined,
+          at: progress.updated_at,
+        },
+      },
+    }))
+  } catch {
+    loadedProgress.delete(bookId)
+  }
+}
+
+/** 按当前作品加载书签与划线笔记，避免登录时一次性拉取全量数据。 */
+export async function loadBookContext(bookId: string): Promise<void> {
+  const token = getApiToken()
+  if (!token || !bookId) return
+  syncContextToken()
+  if (loadedContext.has(bookId)) return
+  loadedContext.add(bookId)
+  const encoded = encodeURIComponent(bookId)
+  try {
+    const [notes, bookmarks] = await Promise.all([
+      apiRequest<Note[]>(`me/notes?bookId=${encoded}`),
+      apiRequest<Bookmark[]>(`me/bookmarks?bookId=${encoded}`),
+    ])
+    if (token !== getApiToken()) return
+    useReaderService.setState(state => ({
+      notes: [...state.notes.filter(note => note.bookId !== bookId), ...notes],
+      bookmarks: [...state.bookmarks.filter(bookmark => bookmark.bookId !== bookId), ...bookmarks],
+    }))
+  } catch {
+    loadedContext.delete(bookId)
+  }
+}
