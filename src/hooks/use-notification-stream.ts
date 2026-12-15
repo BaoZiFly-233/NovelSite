@@ -12,6 +12,7 @@ export function useNotificationStream(): void {
     let disposed = false
     let generation = 0
     let failures = 0
+    let connectedBefore = false
     let stream: EventSource | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     const active = () => !disposed && token === getApiToken() && !document.hidden && navigator.onLine
@@ -38,9 +39,18 @@ export function useNotificationStream(): void {
         stream = new EventSource(apiUrl(`/api/v1/notifications/stream?ticket=${encodeURIComponent(ticket)}`))
         stream.addEventListener('connected', () => {
           failures = 0
-          void useNotificationService.getState().refresh()
+          // 首次列表由登录初始化或首次打开负责；重连后补偿一次，避免断线期间遗漏。
+          if (connectedBefore) void useNotificationService.getState().refresh()
+          connectedBefore = true
         })
-        stream.addEventListener('notification', () => { void useNotificationService.getState().refresh() })
+        stream.addEventListener('notification', (event) => {
+          try {
+            const payload = JSON.parse(String(event.data)) as import('@/types').Notification
+            if (payload?.id) useNotificationService.getState().receive(payload)
+          } catch {
+            /* 忽略格式异常的事件 */
+          }
+        })
         stream.onerror = retry
       } catch {
         if (attempt === generation) retry()

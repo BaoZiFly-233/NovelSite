@@ -8,7 +8,7 @@ import { NotificationPrefsPanel } from '@/components/notification/NotificationPr
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { NOTIFICATION_META, NOTIFICATION_TABS, unreadCount, useNotificationService } from '@/services/notification.service'
+import { NOTIFICATION_META, NOTIFICATION_TABS, useNotificationService } from '@/services/notification.service'
 import type { NotificationType } from '@/types'
 
 export default function NotificationsPage() {
@@ -26,7 +26,7 @@ export default function NotificationsPage() {
   const refresh = useNotificationService((state) => state.refresh)
   useEffect(() => { void refresh() }, [refresh])
 
-  const unread = unreadCount(items)
+  const unread = useNotificationService((s) => s.unread)
   const filtered = useMemo(
     () => items.filter((n) => (type === 'all' || n.type === type) && (!onlyUnread || !n.read)),
     [items, type, onlyUnread],

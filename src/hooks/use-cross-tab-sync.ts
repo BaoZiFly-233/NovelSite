@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { getApiToken } from '@/lib/api'
 import { loadLibrary, useBookService } from '@/services/book.service'
-import { useNotificationService } from '@/services/notification.service'
+import { applyNotificationSync, onNotificationSync, useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
 import { paperPreferences } from '@/lib/reader-paper'
 import { useUIStore } from '@/services/ui.service'
@@ -35,7 +35,9 @@ export function useCrossTabSync() {
         publish('paper', paperPreferences(state.settings))
       }
     })
-    const offNotifications = useNotificationService.subscribe((state, previous) => { if (state.items !== previous.items) publish('notifications', state.items) })
+    const offNotifications = onNotificationSync(op => {
+      if (!disposed) channel.postMessage({ type: 'notifications', value: op, userId: useUserService.getState().currentUserId })
+    })
     channel.onmessage = ({ data }) => {
       if (!data || typeof data !== 'object') return
       if (data.type !== 'theme' && data.userId !== useUserService.getState().currentUserId) return
@@ -57,7 +59,10 @@ export function useCrossTabSync() {
             if (value && typeof value.at === 'string' && (!progress[bookId] || value.at > progress[bookId].at)) progress[bookId] = value
           }
           useReaderService.setState({ progress })
-        } else if (data.type === 'notifications' && Array.isArray(data.value)) useNotificationService.setState({ items: data.value })
+        } else if (data.type === 'notifications' && data.value && typeof data.value === 'object') {
+          const patch = applyNotificationSync(useNotificationService.getState(), data.value)
+          if (patch) useNotificationService.setState(patch)
+        }
         else if (data.type === 'library' && getApiToken()) {
           window.clearTimeout(refreshTimer)
           refreshTimer = window.setTimeout(() => {
