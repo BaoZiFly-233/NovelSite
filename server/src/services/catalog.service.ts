@@ -35,6 +35,7 @@ export interface BookDto {
   trend: number
   tagline: string | null
   coverUrl: string | null
+  coverThumbUrl?: string | null
   hero?: string | null
   place?: string | null
   item?: string | null
@@ -88,6 +89,11 @@ export function authorDto(row: {
     exp: Number(row.exp),
     level: levelOf(Number(row.exp)).level,
   }
+}
+
+export function coverThumbUrl(coverUrl: string | null | undefined): string | null {
+  if (!coverUrl || !coverUrl.includes('/uploads/') || !coverUrl.endsWith('.webp') || coverUrl.endsWith('-480.webp')) return null
+  return coverUrl.replace(/\.webp$/, '-480.webp')
 }
 
 export function bookTags(bookId: string): string[] {
@@ -144,6 +150,7 @@ export function bookDtos(rows: BookRow[], viewer?: AuthUser | null): BookDto[] {
     trend: Number(row.trend),
     tagline: row.tagline,
     coverUrl: row.cover_url,
+    coverThumbUrl: coverThumbUrl(row.cover_url),
     hero: row.hero,
     place: row.place,
     item: row.item,
@@ -296,7 +303,7 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
     relevance: 'b.updated_at DESC',
     random: 'RANDOM()',
   }
-  const total = count(`SELECT COUNT(*) AS n FROM books b WHERE ${clause}`, ...params)
+  const countParams = [...params]
   if (query.sort === 'relevance' && query.q?.trim()) {
     const terms = [...new Set(query.q.trim().split(/\s+/))]
     order.relevance = `(${terms.map(term => {
@@ -304,8 +311,22 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
       return 'CASE WHEN b.title = ? COLLATE NOCASE THEN 8 WHEN instr(lower(b.title), lower(?)) THEN 4 WHEN instr(lower(b.author), lower(?)) THEN 2 ELSE 0 END'
     }).join(' + ')}) DESC, b.updated_at DESC`
   }
+  const orderClause = `${Object.hasOwn(order, query.sort ?? 'hot') ? order[query.sort ?? 'hot'] : order.hot}, b.id`
+  // 搜索路径（FTS/LIKE）每次 COUNT 都要重跑匹配；用窗口计数省一次扫描。普通列表用索引顺序 + 覆盖索引 COUNT。
+  if (query.q?.trim()) {
+    const rows = all<BookRow & { total_count?: number }>(
+      `SELECT b.*, COUNT(*) OVER() AS total_count FROM books b WHERE ${clause}
+       ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
+      ...params,
+      query.page.pageSize,
+      query.page.offset,
+    )
+    const total = rows.length ? Number(rows[0]!.total_count ?? 0) : count(`SELECT COUNT(*) AS n FROM books b WHERE ${clause}`, ...countParams)
+    return { items: bookDtos(rows, viewer), total, page: query.page }
+  }
+  const total = count(`SELECT COUNT(*) AS n FROM books b WHERE ${clause}`, ...countParams)
   const rows = all<BookRow>(
-    `SELECT b.* FROM books b WHERE ${clause} ORDER BY ${Object.hasOwn(order, query.sort ?? 'hot') ? order[query.sort ?? 'hot'] : order.hot}, b.id LIMIT ? OFFSET ?`,
+    `SELECT b.* FROM books b WHERE ${clause} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
     ...params,
     query.page.pageSize,
     query.page.offset,
@@ -586,7 +607,7 @@ export function chapterByIndex(bookId: string, index: number) {
   return row
 }
 
-export function rankBooks(type: string, category: string | undefined, limit: number, viewer?: AuthUser | null) {
+function rankBookRows(type: string, category: string | undefined, limit: number) {
   const where = ["visibility = 'public'"]
   const params: unknown[] = []
   if (category && category !== '全部') {
@@ -601,12 +622,15 @@ export function rankBooks(type: string, category: string | undefined, limit: num
     order = 'rating DESC, rating_count DESC'
   } else if (type === 'likes') order = 'likes DESC'
   else if (type === 'views') order = 'views DESC'
-  const rows = all<BookRow>(
+  return all<BookRow>(
     `SELECT * FROM books WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`,
     ...params,
     Math.min(100, Math.max(1, limit)),
   )
-  return bookDtos(rows, viewer).map((book, index) => ({ rank: index + 1, ...book }))
+}
+
+export function rankBooks(type: string, category: string | undefined, limit: number, viewer?: AuthUser | null) {
+  return bookDtos(rankBookRows(type, category, limit), viewer).map((book, index) => ({ rank: index + 1, ...book }))
 }
 
 export function similarBooks(bookId: string, limit = 6, viewer?: AuthUser | null) {
@@ -760,9 +784,23 @@ export function urgeBook(user: AuthUser, bookId: string) {
   return { used: used + 1, remaining: 2 - used }
 }
 
-export function homeFeed(viewer?: AuthUser | null) {
+interface HomeHeroSlide {
+  id: string
+  kind: string
+  badge: string
+  title: string
+  subtitle: string
+  desc: string | null
+  cta: string
+  href: string
+  icon: string
+  bookId: string | null
+  image: string | null
+}
+
+function homePromoData() {
   const now = nowIso()
-  const hero = all<{
+  const hero: HomeHeroSlide[] = all<{
     id: string
     kind: string
     badge: string
@@ -807,6 +845,36 @@ export function homeFeed(viewer?: AuthUser | null) {
     bookId: p.book_id,
   }))
   const announcements = all("SELECT * FROM announcements WHERE active = 1 AND COALESCE(href, '') NOT LIKE '/promote%' ORDER BY sort_order, created_at DESC")
+  return { hero, promos, announcements }
+}
+
+/** 各区段先只取 BookRow，随后合并去重并只做一次 bookDtos。 */
+function homeBookRows(hero: Array<{ bookId: string | null }>) {
+  const featuredRows = all<BookRow>("SELECT * FROM books WHERE visibility = 'public' AND status = 'serial' ORDER BY hot DESC LIMIT 12")
+  const freshRows = all<BookRow>("SELECT * FROM books WHERE visibility = 'public' ORDER BY created_at DESC LIMIT 6")
+  const updatedRows = all<BookRow>("SELECT * FROM books WHERE visibility = 'public' ORDER BY updated_at DESC LIMIT 10")
+  const doneRows = rankBookRows('done', undefined, 6)
+  const hotRows = rankBookRows('hot', undefined, 10)
+  const riseRows = rankBookRows('rise', undefined, 10)
+  const newRows = rankBookRows('new', undefined, 10)
+  const included = new Set([featuredRows, freshRows, updatedRows, doneRows, hotRows, riseRows, newRows].flat().map(book => book.id))
+  const missing = [...new Set(hero.flatMap(slide => slide.bookId && !included.has(slide.bookId) ? [slide.bookId] : []))]
+  const heroRows = missing.length ? all<BookRow>(
+    "SELECT * FROM books WHERE visibility = 'public' AND id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(missing),
+  ) : []
+  const uniqueRows = [...new Map([
+    ...featuredRows, ...freshRows, ...updatedRows, ...heroRows, ...doneRows, ...hotRows, ...riseRows, ...newRows,
+  ].map(row => [row.id, row])).values()]
+  return { featuredRows, freshRows, updatedRows, doneRows, hotRows, riseRows, newRows, heroRows, uniqueRows }
+}
+
+export function homeFeed(viewer?: AuthUser | null) {
+  const { hero, promos, announcements } = homePromoData()
+  const rows = homeBookRows(hero)
+  const dtoById = new Map(bookDtos(rows.uniqueRows, viewer).map(book => [book.id, book]))
+  const pick = (list: BookRow[]) => list.flatMap(row => dtoById.has(row.id) ? [dtoById.get(row.id)!] : [])
+  const ranked = (list: BookRow[]) => list.flatMap((row, index) => dtoById.has(row.id) ? [{ rank: index + 1, ...dtoById.get(row.id)! }] : [])
   const stats = {
     books: count("SELECT COUNT(*) AS n FROM books WHERE visibility = 'public'"),
     chapters: count("SELECT COUNT(*) AS n FROM chapters WHERE status = 'published'"),
@@ -816,25 +884,6 @@ export function homeFeed(viewer?: AuthUser | null) {
     comments: count("SELECT COUNT(*) AS n FROM comments WHERE status = 'visible'"),
     reviews: count("SELECT COUNT(*) AS n FROM reviews WHERE status = 'visible'"),
   }
-  const featured = bookDtos(all<BookRow>("SELECT * FROM books WHERE visibility = 'public' AND status = 'serial' ORDER BY hot DESC LIMIT 12"), viewer)
-  const fresh = bookDtos(all<BookRow>(
-    "SELECT * FROM books WHERE visibility = 'public' ORDER BY created_at DESC LIMIT 6",
-  ), viewer)
-  const updated = bookDtos(all<BookRow>(
-    "SELECT * FROM books WHERE visibility = 'public' ORDER BY updated_at DESC LIMIT 10",
-  ), viewer)
-  const done = rankBooks('done', undefined, 6, viewer)
-  const rankings = {
-    hot: rankBooks('hot', undefined, 10, viewer),
-    rise: rankBooks('rise', undefined, 10, viewer),
-    new: rankBooks('new', undefined, 10, viewer),
-  }
-  const included = new Set([...featured, ...fresh, ...updated, ...done, ...Object.values(rankings).flat()].map(book => book.id))
-  const missing = [...new Set(hero.flatMap(slide => slide.bookId && !included.has(slide.bookId) ? [slide.bookId] : []))]
-  const heroBooks = missing.length ? bookDtos(all<BookRow>(
-    "SELECT * FROM books WHERE visibility = 'public' AND id IN (SELECT value FROM json_each(?))",
-    JSON.stringify(missing),
-  ), viewer) : []
   const hotComments = all<{
     id: string
     content: string
@@ -867,7 +916,7 @@ export function homeFeed(viewer?: AuthUser | null) {
   return {
     display: siteDisplay(),
     hero,
-    heroBooks,
+    heroBooks: pick(rows.heroRows),
     promos,
     announcements: announcements.map((a) => ({
       id: a.id,
@@ -876,13 +925,60 @@ export function homeFeed(viewer?: AuthUser | null) {
       href: a.href,
     })),
     stats,
-    featured,
-    fresh,
-    updated,
-    done,
-    rankings,
+    featured: pick(rows.featuredRows),
+    fresh: pick(rows.freshRows),
+    updated: pick(rows.updatedRows),
+    done: ranked(rows.doneRows),
+    rankings: {
+      hot: ranked(rows.hotRows),
+      rise: ranked(rows.riseRows),
+      new: ranked(rows.newRows),
+    },
     hotComments,
     categories: categoryCounts(),
+  }
+}
+
+/** 首页归一化响应：书籍/作者实体只出现一次，各区块仅保留引用与名次，避免重复查询与重复序列化。 */
+export function homeFeedNormalized() {
+  const { hero, promos, announcements } = homePromoData()
+  const rows = homeBookRows(hero)
+  const dtoById = new Map(bookDtos(rows.uniqueRows).map(book => [book.id, book]))
+  const books = new Map<string, BookDto>()
+  const users = new Map<string, PublicAuthor>()
+  const add = (id: string) => {
+    const book = dtoById.get(id)
+    if (!book || books.has(id)) return
+    const { authorInfo, ...rest } = book as BookDto & { rank?: number }
+    if (authorInfo && !users.has(authorInfo.id)) users.set(authorInfo.id, authorInfo)
+    books.set(id, rest)
+  }
+  for (const list of [rows.featuredRows, rows.freshRows, rows.updatedRows, rows.heroRows, rows.doneRows, rows.hotRows, rows.riseRows, rows.newRows]) {
+    for (const row of list) add(row.id)
+  }
+  return {
+    display: siteDisplay(),
+    hero,
+    promos,
+    announcements: announcements.map((a) => ({
+      id: a.id,
+      tag: a.tag,
+      text: a.text,
+      href: a.href,
+    })),
+    categories: categoryCounts(),
+    entities: { books: [...books.values()], users: [...users.values()] },
+    sections: {
+      featured: rows.featuredRows.map(row => row.id),
+      fresh: rows.freshRows.map(row => row.id),
+      updated: rows.updatedRows.map(row => row.id),
+      done: rows.doneRows.map((row, index) => ({ id: row.id, rank: index + 1 })),
+      rankings: {
+        hot: rows.hotRows.map((row, index) => ({ id: row.id, rank: index + 1 })),
+        rise: rows.riseRows.map((row, index) => ({ id: row.id, rank: index + 1 })),
+        new: rows.newRows.map((row, index) => ({ id: row.id, rank: index + 1 })),
+      },
+    },
   }
 }
 

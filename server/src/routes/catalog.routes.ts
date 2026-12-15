@@ -1,7 +1,7 @@
 import { all, count, get } from '../db/client.ts'
 import { cachedResponse } from '../lib/cached-response.ts'
 import { latestGuide, submitGuide } from '../services/guide.service.ts'
-import { cache } from '../lib/cache.ts'
+import { cache, CHAPTER_RESPONSE_TTL_MS, PUBLIC_AGGREGATE_TTL_MS } from '../lib/cache.ts'
 import { HttpError, ok, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, queryInt, required, stringArray, tagsFromQuery, user } from '../lib/params.ts'
 import { pageMeta, readPage } from '../lib/utils.ts'
@@ -14,6 +14,7 @@ import {
   setCharacterVote,
   getChapter,
   homeFeed,
+  homeFeedNormalized,
   hotSearches,
   listBooks,
   listChapters,
@@ -212,6 +213,11 @@ export function registerCatalogRoutes(router: Router): void {
     '/api/v1/chapters/:id',
     (ctx) => {
       const chapter = assertChapter(param(ctx, 'id'))
+      if (!ctx.user) {
+        if (query(ctx, 'track') !== 'false') trackChapterView(chapter)
+        cachedResponse(ctx, `chapter:${chapter.id}:anon`, () => getChapter(chapter.id), undefined, { ttlMs: CHAPTER_RESPONSE_TTL_MS })
+        return undefined
+      }
       const result = getChapter(chapter.id, ctx.user)
       if (query(ctx, 'track') !== 'false') trackChapterView(chapter, ctx.user)
       return result
@@ -389,12 +395,19 @@ export function registerCatalogRoutes(router: Router): void {
 
   /* ── 首页 / 排行 / 搜索 ── */
   router.get('/api/v1/home', (ctx) => {
+    if (ctx.req.headers['x-home-format'] === 'normalized') {
+      cachedResponse(ctx, 'home:anon:normalized', () => homeFeedNormalized(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
+      return undefined
+    }
     if (ctx.user) {
       ctx.res.setHeader('cache-control', 'private, no-store')
       return homeFeed(ctx.user)
     }
-    cachedResponse(ctx, 'home:anon', () => homeFeed())
+    cachedResponse(ctx, 'home:anon', () => homeFeed(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
   }, { summary: '首页聚合数据', tags: ['home'] })
+  router.get('/api/v1/home/normalized', (ctx) => {
+    cachedResponse(ctx, 'home:anon:normalized', () => homeFeedNormalized(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
+  }, { summary: '首页归一化数据（实体去重，供 SSR 使用）', tags: ['home'] })
 
   router.get(
     '/api/v1/rankings',
@@ -402,7 +415,7 @@ export function registerCatalogRoutes(router: Router): void {
       const type = query(ctx, 'type') ?? 'hot'
       const limit = queryInt(ctx, 'limit', 20) ?? 20
       const category = query(ctx, 'category')
-      cachedResponse(ctx, `rankings:${JSON.stringify([type, category, limit])}`, () => rankBooks(type, category, limit), (books) => withBookViewer(books, ctx.user))
+      cachedResponse(ctx, `rankings:${JSON.stringify([type, category, limit])}`, () => rankBooks(type, category, limit), (books) => withBookViewer(books, ctx.user), { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
     },
     { summary: '作品榜单（hot / rise / new / done / votes / likes / views）', tags: ['rankings'] },
   )
