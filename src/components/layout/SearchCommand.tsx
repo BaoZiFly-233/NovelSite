@@ -1,5 +1,5 @@
 import { CircleX, Compass, History, Library, PenLine, Search, Trash2, Trophy, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DialogClose } from '@/components/ui/dialog'
 import { usePublicBooks } from '@/hooks/use-public-books'
@@ -39,18 +39,6 @@ export function SearchCommand() {
   const { books: results, loading, error } = usePublicBooks(
     open && query ? `books?pageSize=6&sort=hot&q=${encodeURIComponent(query)}` : null, [],
   )
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.isComposing && !e.repeat && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        if (!open && document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
-        setOpen(!open)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, setOpen])
 
   const go = (path: string) => {
     setOpen(false)

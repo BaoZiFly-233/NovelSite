@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
 import { OverlayScrollbars } from 'overlayscrollbars'
 import { useReaderPaper } from '@/hooks/use-reader-paper'
 import { Outlet, useLocation, useNavigation } from 'react-router'
@@ -9,10 +9,11 @@ import { usePageMotion } from '@/lib/route-motion'
 import { useNotificationStream } from '@/hooks/use-notification-stream'
 import { applyTheme, useUIStore } from '@/services/ui.service'
 import './breeze.css'
-import { AuthDialog } from './AuthDialog'
 import { Footer } from './Footer'
 import { Navbar } from './Navbar'
-import { SearchCommand } from './SearchCommand'
+
+const AuthDialog = lazy(() => import('./AuthDialog').then(module => ({ default: module.AuthDialog })))
+const SearchCommand = lazy(() => import('./SearchCommand').then(module => ({ default: module.SearchCommand })))
 
 export function PageFallback() {
   return (
@@ -40,8 +41,28 @@ export function AppShell() {
   const isReader = location.pathname.startsWith('/read/')
   const backdrop = useUIStore(state => state.backdrop)
   const home = location.pathname === '/'
+  const commandOpen = useUIStore(state => state.commandOpen)
+  const setCommandOpen = useUIStore(state => state.setCommandOpen)
+  const authOpen = useUIStore(state => state.authOpen)
+  const [searchMounted, setSearchMounted] = useState(false)
+  const [authMounted, setAuthMounted] = useState(false)
 
   useNotificationStream()
+  useEffect(() => { if (commandOpen) setSearchMounted(true) }, [commandOpen])
+  useEffect(() => { if (authOpen) setAuthMounted(true) }, [authOpen])
+
+  // 全站搜索快捷键始终可用；面板本身按需加载。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.isComposing && !e.repeat && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (!commandOpen && document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+        setCommandOpen(!commandOpen)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [commandOpen, setCommandOpen])
 
   useEffect(() => {
     const enabled = window.matchMedia('(any-pointer: fine) and (forced-colors: none)')
@@ -60,6 +81,12 @@ export function AppShell() {
     }
   }, [])
 
+  // 阅读路由显式标记，替代高成本 :has(.reader-layout) 选择器
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-reader', isReader)
+    document.body.toggleAttribute('data-reader', isReader)
+  }, [isReader])
+
   // 主题同步（含「跟随系统」）
   useLayoutEffect(() => {
     // 等 localStorage 持久化完成再应用，首屏主题由 THEME_SCRIPT 提前设置
@@ -75,7 +102,7 @@ export function AppShell() {
         <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>
           <Outlet />
         </Suspense>
-        <AuthDialog />
+        {authMounted && <Suspense fallback={null}><AuthDialog /></Suspense>}
       </main>
     )
   }
@@ -93,8 +120,8 @@ export function AppShell() {
         </Suspense>
       </main>
       <Footer />
-      <SearchCommand />
-      <AuthDialog />
+      {searchMounted && <Suspense fallback={null}><SearchCommand /></Suspense>}
+      {authMounted && <Suspense fallback={null}><AuthDialog /></Suspense>}
     </div>
   )
 }

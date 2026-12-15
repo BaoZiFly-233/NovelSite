@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
-import { unreadCount, useNotificationService } from '@/services/notification.service'
+import { useNotificationService } from '@/services/notification.service'
 import { useCurrentUser } from '@/services/user.service'
 import { NotificationItem } from '../notification/NotificationItem'
 
@@ -25,11 +25,13 @@ function AccountNotifications({ open, onOpenChange }: BellProps) {
   const ping = useNotificationService((s) => s.ping)
   const markRead = useNotificationService((s) => s.markRead)
   const markAllRead = useNotificationService((s) => s.markAllRead)
-  const unread = unreadCount(items)
+  const unread = useNotificationService((s) => s.unread)
   const failed = useNotificationService((state) => state.failed)
 
   useEffect(() => {
-    if (open) void useNotificationService.getState().refresh()
+    if (!open) return
+    const state = useNotificationService.getState()
+    if (!state.items.length || state.failed) void state.refresh()
   }, [open])
 
   const lists = { all: items.slice(0, 8), unread: items.filter(item => !item.read).slice(0, 8) }
