@@ -6,7 +6,7 @@ import { AccountField, EmailFields, NewPasswordFields, accountError, useMailOpti
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { emailError, handleError, handleHint, nameError, normalizeHandle } from '@/lib/account-rules'
+import { emailError, handleError, handleHint, nameError, normalizeHandle } from '../../../shared/contracts/account-rules.ts'
 import { ApiError, apiLogin, apiRegister, authPost, publicRequest, restoreApiSession } from '@/lib/api'
 import { useUserService } from '@/services/user.service'
 import { useUIStore } from '@/services/ui.service'

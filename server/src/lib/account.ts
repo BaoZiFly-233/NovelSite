@@ -1,4 +1,4 @@
-import { handleError, nameError, normalizeHandle, passwordError } from '../../../src/lib/account-rules.ts'
+import { handleError, nameError, normalizeHandle, passwordError } from '../../../shared/contracts/account-rules.ts'
 import { all, get } from '../db/client.ts'
 import type { DbUserRow } from '../types.ts'
 import { HttpError } from './http.ts'

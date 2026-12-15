@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
-import { emailError } from '../../../src/lib/account-rules.ts'
+import { emailError } from '../../../shared/contracts/account-rules.ts'
 import { config } from '../config.ts'
 import { get, run, transaction } from '../db/client.ts'
 import { identifierTaken } from '../lib/account.ts'

@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Switch } from '@/components/ui/switch'
 import { useUIStore } from '@/services/ui.service'
 import { Input } from '@/components/ui/input'
-import { tiebaFieldError } from '@/lib/content-rules'
+import { tiebaFieldError } from '../../shared/contracts/content-rules.ts'
 import { Label } from '@/components/ui/label'
 import { apiRequest, getApiToken } from '@/lib/api'
 import { useCurrentUser } from '@/services/user.service'

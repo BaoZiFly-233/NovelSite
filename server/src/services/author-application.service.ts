@@ -4,7 +4,7 @@ import { HttpError } from '../lib/http.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import { accountRole, type AuthUser } from '../types.ts'
 import { pushNotification } from './notification.service.ts'
-import { authorStatementError } from '../../../src/lib/content-rules.ts'
+import { authorStatementError } from '../../../shared/contracts/content-rules.ts'
 
 interface Application {
   id: string

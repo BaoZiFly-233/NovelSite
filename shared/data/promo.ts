@@ -1,4 +1,4 @@
-import type { Promo } from '@/types'
+import type { Promo } from '../../src/types/index.ts'
 
 /**
  * 站内自我推广位。

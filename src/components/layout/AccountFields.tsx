@@ -4,7 +4,7 @@ import { useEffect, useState, type ComponentProps } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { emailError, passwordError, passwordHint } from '@/lib/account-rules'
+import { emailError, passwordError, passwordHint } from '../../../shared/contracts/account-rules.ts'
 import { ApiError, apiRequest, authPost, publicRequest } from '@/lib/api'
 
 export function useMailOptions(active = true) {

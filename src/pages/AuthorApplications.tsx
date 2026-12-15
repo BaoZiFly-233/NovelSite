@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { MaterialButton, MaterialButtonGroup } from '@/components/ui/material-button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { authorStatementError } from '@/lib/content-rules'
+import { authorStatementError } from '../../shared/contracts/content-rules.ts'
 import { apiMe, apiRequest, getApiToken } from '@/lib/api'
 import { useCurrentUser, useUserService } from '@/services/user.service'
 
