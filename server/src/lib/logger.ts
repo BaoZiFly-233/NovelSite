@@ -2,7 +2,7 @@ import { config } from '../config.ts'
 
 type Level = 'debug' | 'info' | 'warn' | 'error'
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 }
-const threshold = order[(process.env.LOG_LEVEL as Level) ?? (config.env === 'production' ? 'info' : 'debug')] ?? 20
+const threshold = order[(process.env.LOG_LEVEL as Level) ?? (config.env === 'production' ? 'warn' : 'debug')] ?? 30
 
 function emit(level: Level, message: string, extra?: Record<string, unknown>): void {
   if (order[level] < threshold) return
