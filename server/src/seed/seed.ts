@@ -151,19 +151,20 @@ function resetData(): void {
   db.exec('PRAGMA foreign_keys = ON')
 }
 
-const dataDir = path.resolve(import.meta.dirname, '../../../src')
+const dataDir = path.resolve(import.meta.dirname, '../../fixtures')
+const sharedDir = path.resolve(import.meta.dirname, '../../../shared/data')
 
 async function loadFrontendSeed(): Promise<void> {
   const load = (relative: string) => import(pathToFileURL(path.join(dataDir, relative)).href)
-  const [books, chapters, comments, community, generator, users, promo, site] = await Promise.all([
-    load('data/books.ts'),
-    load('data/chapters.ts'),
-    load('data/comments.ts'),
-    load('data/community.ts'),
-    load('data/generator.ts'),
-    load('data/users.ts'),
-    load('data/promo.ts'),
-    load('config/site.ts'),
+  const [books, chapters, comments, community, generator, users, announcements, promo] = await Promise.all([
+    load('books.ts'),
+    load('chapters.ts'),
+    load('comments.ts'),
+    load('community.ts'),
+    load('generator.ts'),
+    load('users.ts'),
+    load('announcements.ts'),
+    import(pathToFileURL(path.join(sharedDir, 'promo.ts')).href),
   ])
   SEED_BOOKS = books.SEED_BOOKS
   FLAGSHIP_CHAPTERS = chapters.FLAGSHIP_CHAPTERS
@@ -179,7 +180,7 @@ async function loadFrontendSeed(): Promise<void> {
   PROMOS = promo.PROMOS
   PROMO_SLOTS = promo.PROMO_SLOTS
   CREDITS = promo.CREDITS
-  ANNOUNCEMENTS = site.ANNOUNCEMENTS
+  ANNOUNCEMENTS = announcements.ANNOUNCEMENTS
 }
 
 function insertUser(user: (typeof SEED_USERS)[number] | (typeof EXTRA_USERS)[number]): void {

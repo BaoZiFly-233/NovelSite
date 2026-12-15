@@ -21,8 +21,6 @@ COPY package.json ./
 COPY pnpm-lock.yaml ./
 RUN corepack enable && pnpm install --prod --frozen-lockfile --ignore-scripts
 COPY server ./server
-# 种子数据会读取前端 src/data / src/config（不运行前端，仅复用演示内容）
-COPY src ./src
 COPY shared ./shared
 
 RUN mkdir -p /app/server/data/uploads && chown -R node:node /app/server/data

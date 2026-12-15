@@ -1,5 +1,5 @@
-import type { Book } from '@/types'
-import { daysAgo, hoursAgo } from '@/config/site'
+import type { Book } from '../../src/types/index.ts'
+import { daysAgo, hoursAgo } from './helpers.ts'
 
 /**
  * 演示书库。全部为原创虚构书目，仅用于前端演示。

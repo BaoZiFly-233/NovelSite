@@ -1,5 +1,5 @@
-import type { User } from '@/types'
-import { daysAgo } from '@/config/site'
+import type { User } from '../../src/types/index.ts'
+import { daysAgo } from './helpers.ts'
 
 /**
  * 演示用户。exp 只用于展示等级图标，不带来任何权限。

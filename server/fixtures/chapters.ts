@@ -1,6 +1,6 @@
-import type { Chapter } from '@/types'
-import { countWords } from '@/lib/utils'
-import { daysAgo } from '@/config/site'
+import type { Chapter } from '../../src/types/index.ts'
+import { countWords } from './helpers.ts'
+import { daysAgo } from './helpers.ts'
 
 function ch(
   bookId: string,

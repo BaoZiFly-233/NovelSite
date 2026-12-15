@@ -1,6 +1,6 @@
-import type { Chapter, Comment, Danmaku } from '@/types'
-import { hashString, mulberry32 } from '@/lib/utils'
-import { hoursAgo } from '@/config/site'
+import type { Chapter, Comment, Danmaku } from '../../src/types/index.ts'
+import { hashString, mulberry32 } from './helpers.ts'
+import { hoursAgo } from './helpers.ts'
 
 /** 段评素材池（读者口吻） */
 export const PARA_COMMENTS = [

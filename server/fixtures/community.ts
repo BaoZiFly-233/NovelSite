@@ -1,5 +1,5 @@
-import type { BookList, Post, Review, Topic } from '@/types'
-import { daysAgo, hoursAgo } from '@/config/site'
+import type { BookList, Post, Review, Topic } from '../../src/types/index.ts'
+import { daysAgo, hoursAgo } from './helpers.ts'
 
 export const SEED_TOPICS: Topic[] = [
   { id: 't1', name: '新书推荐', desc: '刚开坑的好书都在这里', posts: 1284, heat: 96 },

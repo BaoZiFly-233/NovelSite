@@ -1,6 +1,6 @@
-import type { Book, Chapter } from '@/types'
-import { cnNum, countWords, hashString, mulberry32 } from '@/lib/utils'
-import { daysAgo } from '@/config/site'
+import type { Book, Chapter } from '../../src/types/index.ts'
+import { cnNum, countWords, hashString, mulberry32 } from './helpers.ts'
+import { daysAgo } from './helpers.ts'
 
 /**
  * 演示章节生成器。

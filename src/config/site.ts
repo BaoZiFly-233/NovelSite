@@ -10,15 +10,6 @@ export const SITE = {
   storagePrefix: 'zhiyuan',
 }
 
-/** 相对当前时间偏移的 ISO 时间字符串（小时） */
-export function hoursAgo(h: number): string {
-  return new Date(Date.now() - h * 3600_000).toISOString()
-}
-
-export function daysAgo(d: number): string {
-  return new Date(Date.now() - d * 86400_000).toISOString()
-}
-
 export interface NavItem {
   label: string
   href: string
@@ -76,11 +67,5 @@ export const SORT_OPTIONS = [
 
 export type SortId = (typeof SORT_OPTIONS)[number]['id']
 
-/** 站内公告（顶部轮播） */
-export const ANNOUNCEMENTS: { id: string; tag: string; text: string; href: string }[] = [
-  { id: 'a1', tag: '活动', text: '春季原创征集「山海之间」开始征稿，不设奖金，只为让好故事被看见', href: '/creator' },
-  { id: 'a2', tag: '更新', text: '阅读页上线「段评」：点击任意段落，即可看到虚线下的讨论', href: '/book/b1' },
-  { id: 'a4', tag: '共读', text: '第 12 期共读《深空回信》进行中，段评区见', href: '/book/b2' },
-]
 
 export const SEARCH_SUGGESTIONS = ['冒险', '成长', '治愈', '科幻', '奇幻']
