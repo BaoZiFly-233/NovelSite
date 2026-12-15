@@ -3,12 +3,11 @@ import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { excerpt, jsonArray, nowIso, splitParagraphs, uid } from '../lib/utils.ts'
 import { accountRole, type AuthUser, type BookRow, type ChapterRow, type CommentRow } from '../types.ts'
-import { assertBook, assertChapter, getChapter } from './catalog.service.ts'
+import { assertBook, assertChapter, coverThumbUrl, getChapter } from './catalog.service.ts'
 import { awardExp, completeGrowth, levelOf, rewardDaily } from './level.service.ts'
-import { notifyActor, pushNotification, getPrefs, inQuietHours, type NotificationDto } from './notification.service.ts'
-import { emit } from '../lib/sse.ts'
+import { emitNotificationBatch, notifyActor, pushNotifications, type PreparedNotification, type PushInput } from './notification.service.ts'
 import { logger } from '../lib/logger.ts'
-import { chapterContentError } from '../../../src/lib/content-rules.ts'
+import { chapterContentError } from '../../../shared/contracts/content-rules.ts'
 import { attachMedia, parseMedia } from './comment-media.service.ts'
 import { emailRequired, hasVerifiedEmail } from './email.service.ts'
 import { circleTopics, replyPreviewSize, stickerSlot, type CommentMedia, type CircleDiscussion, type DiscussionPage } from '../../../shared/contracts/comment.ts'
@@ -56,10 +55,10 @@ function authorBrief(id: string) {
 function bookBriefMap(ids: string[], supplied?: BookRow[]) {
   const unique = [...new Set(ids)]
   const rows = supplied ?? (unique.length ? all<BookRow>(`SELECT id, title, author, author_id, category, hue, cover_url FROM books WHERE id IN (${unique.map(() => '?').join(',')})`, ...unique) : [])
-  return new Map(rows.map((row) => [row.id, { id: row.id, title: row.title, author: row.author, authorId: row.author_id, category: row.category, hue: row.hue, coverUrl: row.cover_url }]))
+  return new Map(rows.map((row) => [row.id, { id: row.id, title: row.title, author: row.author, authorId: row.author_id, category: row.category, hue: row.hue, coverUrl: row.cover_url, coverThumbUrl: coverThumbUrl(row.cover_url) }]))
 }
 
-function likedIdSet(table: 'comment_likes' | 'review_likes' | 'booklist_likes' | 'booklist_saves', column: 'comment_id' | 'review_id' | 'list_id', ids: string[], viewerId?: string) {
+function likedIdSet(table: 'comment_likes' | 'post_likes' | 'review_likes' | 'booklist_likes' | 'booklist_saves', column: 'comment_id' | 'post_id' | 'review_id' | 'list_id', ids: string[], viewerId?: string) {
   if (!viewerId || !ids.length) return new Set<string>()
   return new Set(all<{ id: string }>(`SELECT ${column} AS id FROM ${table} WHERE user_id = ? AND ${column} IN (${ids.map(() => '?').join(',')})`, viewerId, ...ids).map((row) => row.id))
 }
@@ -67,7 +66,7 @@ function likedIdSet(table: 'comment_likes' | 'review_likes' | 'booklist_likes' |
 function bookBrief(id: string | null) {
   if (!id) return null
   const row = get<BookRow>('SELECT id, title, author, author_id, category, hue, cover_url FROM books WHERE id = ?', id)
-  return row ? { id: row.id, title: row.title, author: row.author, authorId: row.author_id, category: row.category, hue: row.hue, coverUrl: row.cover_url } : null
+  return row ? { id: row.id, title: row.title, author: row.author, authorId: row.author_id, category: row.category, hue: row.hue, coverUrl: row.cover_url, coverThumbUrl: coverThumbUrl(row.cover_url) } : null
 }
 
 /* ───────────────────────── 评论 ───────────────────────── */
@@ -929,7 +928,7 @@ export function toggleReviewLike(user: AuthUser, id: string) {
 
 /* ───────────────────────── 书单 ───────────────────────── */
 
-type ListBook = { id: string; title: string; author: string; category: string; hue: number; coverUrl: string | null; rating: number; recommendation: string }
+type ListBook = { id: string; title: string; author: string; category: string; hue: number; coverUrl: string | null; coverThumbUrl?: string | null; rating: number; recommendation: string }
 
 const listEntries = `SELECT i.list_id, i.recommendation, b.id, b.title, b.author, b.category, b.hue, b.cover_url AS coverUrl, b.rating
   FROM booklist_items i JOIN books b ON b.id = i.book_id WHERE b.visibility = 'public'`
@@ -948,7 +947,7 @@ function booklistDto(row: Record<string, unknown>, viewer?: AuthUser | null, bat
     creator: batch ? batch.authors.get(String(row.creator_id))! : authorBrief(String(row.creator_id)),
     bookIds: books.map((b) => b.id),
     recommendations: Object.fromEntries(books.filter(book => book.recommendation).map(book => [book.id, book.recommendation])),
-    books: books.map(({ id, title, author, category, hue, coverUrl, rating }) => ({ id, title, author, category, hue, coverUrl, rating })),
+    books: books.map(({ id, title, author, category, hue, coverUrl, rating }) => ({ id, title, author, category, hue, coverUrl, coverThumbUrl: coverThumbUrl(coverUrl), rating })),
     likes: Number(row.likes),
     saves: Number(row.saves),
     createdAt: row.created_at,
@@ -1000,7 +999,7 @@ export function listBooklists(opts: { q?: string; tag?: string; creatorId?: stri
   const entries = ids.length ? all<ListBook & { list_id: string }>(`${listEntries} AND i.list_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.position`, ...ids) : []
   for (const entry of entries) {
     const list = books.get(entry.list_id) ?? []
-    list.push(entry)
+    list.push({ ...entry, coverThumbUrl: coverThumbUrl(entry.coverUrl) })
     books.set(entry.list_id, list)
   }
   const batch = {
@@ -1027,16 +1026,26 @@ export function createBooklist(
   const ids = [...new Set(input.bookIds ?? [])]
   if (ids.length > 100) throw new HttpError(400, '书单最多收录 100 本', 'LIST_LIMIT')
   const notes = input.recommendations && typeof input.recommendations === 'object' ? input.recommendations as Record<string, unknown> : {}
+  const found = new Map(ids.length ? all<{ id: string; visibility: string }>(
+    `SELECT id, visibility FROM books WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids,
+  ).map(row => [row.id, row.visibility]) : [])
+  const items = ids.map((bookId, position) => {
+    if (!found.has(bookId)) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+    if (found.get(bookId) !== 'public') throw new HttpError(404, '作品未公开', 'BOOK_NOT_FOUND')
+    const note = Object.hasOwn(notes, bookId) ? notes[bookId] : ''
+    if (typeof note !== 'string' || note.length > 200) throw new HttpError(400, '推荐语最多 200 字', 'INVALID_RECOMMENDATION')
+    return { list_id: id, book_id: bookId, position, recommendation: note.trim() }
+  })
   transaction(() => {
     run(`INSERT INTO booklists(id, title, description, creator_id, likes, saves, created_at, updated_at, tags, status)
       VALUES(?, ?, ?, ?, 0, 0, ?, ?, ?, 'visible')`, id, title.slice(0, 60), String(input.description ?? '').slice(0, 500), user.id, now, now,
       JSON.stringify((input.tags ?? []).slice(0, 8).map(tag => String(tag).slice(0, 20))))
-    ids.forEach((bookId, position) => {
-      if (assertBook(bookId).visibility !== 'public') throw new HttpError(404, '作品未公开', 'BOOK_NOT_FOUND')
-      const note = Object.hasOwn(notes, bookId) ? notes[bookId] : ''
-      if (typeof note !== 'string' || note.length > 200) throw new HttpError(400, '推荐语最多 200 字', 'INVALID_RECOMMENDATION')
-      run('INSERT INTO booklist_items(list_id, book_id, position, recommendation) VALUES(?, ?, ?, ?)', id, bookId, position, note.trim())
-    })
+    if (items.length) {
+      run(`INSERT INTO booklist_items(list_id, book_id, position, recommendation)
+        SELECT json_extract(value, '$.list_id'), json_extract(value, '$.book_id'),
+               json_extract(value, '$.position'), json_extract(value, '$.recommendation')
+        FROM json_each(?)`, JSON.stringify(items))
+    }
   })
   completeGrowth(user.id, 'list')
   return getBooklist(id, user)
@@ -1255,83 +1264,83 @@ export function publishChapter(
   }
   if (!comic && input.pages !== undefined) throw new HttpError(400, '只有漫画可以按页发布', 'INVALID_FORMAT')
   const pages: unknown[] = Array.isArray(input.pages) ? input.pages : []
-  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, comic ? pages : input.content, input.index])).digest('hex')
-  const notifications: { userId: string; notification: NotificationDto }[] = []
-  const result = transaction(() => {
-  const liveAuthor = get<{ role: string; status: string }>('SELECT role, status FROM users WHERE id = ?', user.id)
-  if (!liveAuthor || !['author', 'admin'].includes(liveAuthor.role) || liveAuthor.status !== 'active') {
-    throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
-  }
-  const liveBook = assertBook(bookId)
-  if (liveBook.visibility === 'deleted' || (liveBook.author_id !== user.id && liveAuthor.role !== 'admin')) {
-    throw new HttpError(403, '作品已删除或作者已变更', 'FORBIDDEN')
-  }
-  if (manuscriptId) {
-    const manuscript = get<{ status: string; updated_at: string; scheduled_at: string | null }>('SELECT status, updated_at, scheduled_at FROM creator_manuscripts WHERE id = ? AND user_id = ?', manuscriptId, user.id)
-    if (!manuscript || !['draft', 'scheduled', 'failed', 'published'].includes(manuscript.status)) {
-      throw new HttpError(409, '存稿状态已变化', 'MANUSCRIPT_CONFLICT')
-    }
-    if (expectedSchedule && (manuscript.status !== 'scheduled' || manuscript.updated_at !== expectedSchedule.version || !manuscript.scheduled_at || manuscript.scheduled_at > expectedSchedule.dueAt)) {
-      throw new HttpError(409, '定时计划已取消或变更', 'MANUSCRIPT_CONFLICT')
-    }
-  }
-  if (requestId) {
-    const receipt = get<{ fingerprint: string; chapter_id: string }>(
-      'SELECT fingerprint, chapter_id FROM publication_receipts WHERE user_id = ? AND request_id = ?', user.id, requestId,
-    )
-    if (receipt) {
-      if (receipt.fingerprint !== fingerprint) throw new HttpError(409, '发布内容与原请求不一致', 'PUBLICATION_CONFLICT')
-      return { chapter: getChapter(receipt.chapter_id, user).chapter, replayed: true }
-    }
-  }
+  const pageUrls = pages.filter((value): value is string => typeof value === 'string')
+  const uploadedPages = pageUrls.length ? new Map(all<{ url: string; width: number; height: number }>(
+    `SELECT url, width, height FROM comic_uploads WHERE user_id = ? AND url IN (${pageUrls.map(() => '?').join(',')})`,
+    user.id, ...pageUrls,
+  ).map(row => [row.url, row])) : new Map<string, { url: string; width: number; height: number }>()
   const pictures = pages.map((url, anchor) => {
-    const image = typeof url === 'string' && get<{ width: number; height: number }>(
-      'SELECT width,height FROM comic_uploads WHERE user_id = ? AND url = ?', user.id, url,
-    )
+    const image = typeof url === 'string' ? uploadedPages.get(url) : undefined
     if (!image || typeof url !== 'string') throw new HttpError(400, `第 ${anchor + 1} 页未上传或已过期`, 'INVALID_PAGE')
-    return { url, anchor, ...image, position: 'after', sizePercent: 100, align: 'center', caption: '' }
+    return { anchor, ...image, position: 'after', sizePercent: 100, align: 'center', caption: '' }
   })
   const paragraphs = comic ? pictures.map(page => `第 ${page.anchor + 1} 页`) : splitParagraphs(String(input.content ?? ''))
   const contentMessage = !comic && chapterContentError(String(input.content ?? ''))
   if (contentMessage) throw new HttpError(400, contentMessage, 'EMPTY_CHAPTER')
-  const maxIndex = Number(
-    get<{ n: number }>('SELECT COALESCE(MAX(chapter_index), -1) AS n FROM chapters WHERE book_id = ?', bookId)?.n ?? -1,
-  )
-  if (input.index !== undefined && (!Number.isSafeInteger(input.index) || input.index < 0)) {
-    throw new HttpError(400, '章节序号不正确', 'INVALID_INDEX')
-  }
-  const index = input.index ?? maxIndex + 1
-  const existing = get<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', bookId, index)
-  if (existing) throw new HttpError(409, '该序号已有章节', 'CHAPTER_INDEX_TAKEN', { chapterId: existing.id })
-  const id = `${bookId}-u${uid('x').slice(-10)}`
-  const now = nowIso()
   const wordCount = comic ? 0 : paragraphs.join('').replace(/\s+/g, '').length
+  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, comic ? pages : input.content, input.index])).digest('hex')
+  const notificationInputs: PushInput[] = []
+  const preparedNotifications: PreparedNotification[] = []
+  const result = transaction(() => {
+    const liveAuthor = get<{ role: string; status: string }>('SELECT role, status FROM users WHERE id = ?', user.id)
+    if (!liveAuthor || !['author', 'admin'].includes(liveAuthor.role) || liveAuthor.status !== 'active') {
+      throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
+    }
+    const liveBook = assertBook(bookId)
+    if (liveBook.visibility === 'deleted' || (liveBook.author_id !== user.id && liveAuthor.role !== 'admin')) {
+      throw new HttpError(403, '作品已删除或作者已变更', 'FORBIDDEN')
+    }
+    if (manuscriptId) {
+      const manuscript = get<{ status: string; updated_at: string; scheduled_at: string | null }>('SELECT status, updated_at, scheduled_at FROM creator_manuscripts WHERE id = ? AND user_id = ?', manuscriptId, user.id)
+      if (!manuscript || !['draft', 'scheduled', 'failed', 'published'].includes(manuscript.status)) {
+        throw new HttpError(409, '存稿状态已变化', 'MANUSCRIPT_CONFLICT')
+      }
+      if (expectedSchedule && (manuscript.status !== 'scheduled' || manuscript.updated_at !== expectedSchedule.version || !manuscript.scheduled_at || manuscript.scheduled_at > expectedSchedule.dueAt)) {
+        throw new HttpError(409, '定时计划已取消或变更', 'MANUSCRIPT_CONFLICT')
+      }
+    }
+    if (requestId) {
+      const receipt = get<{ fingerprint: string; chapter_id: string }>(
+        'SELECT fingerprint, chapter_id FROM publication_receipts WHERE user_id = ? AND request_id = ?', user.id, requestId,
+      )
+      if (receipt) {
+        if (receipt.fingerprint !== fingerprint) throw new HttpError(409, '发布内容与原请求不一致', 'PUBLICATION_CONFLICT')
+        return { chapter: getChapter(receipt.chapter_id, user).chapter, replayed: true }
+      }
+    }
+    const maxIndex = Number(
+      get<{ n: number }>('SELECT COALESCE(MAX(chapter_index), -1) AS n FROM chapters WHERE book_id = ?', bookId)?.n ?? -1,
+    )
+    if (input.index !== undefined && (!Number.isSafeInteger(input.index) || input.index < 0)) {
+      throw new HttpError(400, '章节序号不正确', 'INVALID_INDEX')
+    }
+    const index = input.index ?? maxIndex + 1
+    const existing = get<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', bookId, index)
+    if (existing) throw new HttpError(409, '该序号已有章节', 'CHAPTER_INDEX_TAKEN', { chapterId: existing.id })
+    const id = `${bookId}-u${uid('x').slice(-10)}`
+    const now = nowIso()
+    const title = String(input.title ?? '').trim().slice(0, 80) || `第 ${index + 1} 章`
     run(
       `INSERT INTO chapters(id, book_id, chapter_index, title, word_count, published_at, updated_at, is_demo, status, page_count)
        VALUES(?, ?, ?, ?, ?, ?, ?, 0, 'published', ?)`,
-      id,
-      bookId,
-      index,
-      String(input.title ?? '').trim().slice(0, 80) || `第 ${index + 1} 章`,
-      wordCount,
-      now,
-      now,
-      pictures.length,
+      id, bookId, index, title, wordCount, now, now, pictures.length,
     )
     if (comic) {
       run('INSERT INTO chapter_art(chapter_id,pictures) VALUES(?,?)', id, JSON.stringify(pictures))
-      for (const picture of pictures) run('INSERT OR IGNORE INTO comic_assets(chapter_id,url) VALUES(?,?)', id, picture.url)
+      if (pictures.length) {
+        run(`INSERT OR IGNORE INTO comic_assets(chapter_id,url)
+          SELECT ?, json_extract(value, '$.url') FROM json_each(?)`, id, JSON.stringify(pictures))
+      }
       run('UPDATE books SET page_count = page_count + ? WHERE id = ?', pictures.length, bookId)
     }
-    paragraphs.forEach((content, i) => {
-      run('INSERT INTO paragraphs(chapter_id, para_index, content) VALUES(?, ?, ?)', id, i, content)
-    })
+    if (paragraphs.length) {
+      run(`INSERT INTO paragraphs(chapter_id, para_index, content)
+        SELECT ?, json_extract(value, '$.index'), json_extract(value, '$.content') FROM json_each(?)`,
+        id, JSON.stringify(paragraphs.map((content, paraIndex) => ({ index: paraIndex, content }))))
+    }
     run(
       "UPDATE books SET chapters_count = (SELECT COUNT(*) FROM chapters WHERE book_id = ? AND status = 'published'), word_count = ROUND((SELECT COALESCE(SUM(word_count), 0) FROM chapters WHERE book_id = ? AND status = 'published') / 10000.0, 2), updated_at = ? WHERE id = ?",
-      bookId,
-      bookId,
-      now,
-      bookId,
+      bookId, bookId, now, bookId,
     )
     if (requestId) {
       run('INSERT INTO publication_receipts(user_id, request_id, fingerprint, chapter_id) VALUES (?, ?, ?, ?)',
@@ -1340,40 +1349,39 @@ export function publishChapter(
     if (!manuscriptId) run('DELETE FROM drafts WHERE user_id = ? AND book_id = ? AND trim(title) = ? AND content = ?', user.id, bookId, input.title.trim(), input.content)
     if (manuscriptId) {
       run("UPDATE creator_manuscripts SET status = 'published', published_chapter_id = ?, last_error = NULL, updated_at = ? WHERE id = ?", id, now, manuscriptId)
-      notifications.push({ userId: user.id, notification: pushNotification({ userId: user.id, type: 'system', title: '存稿已发布', content: `《${book.title}》· ${input.title}`, link: `/read/${bookId}/${id}`, bookId, silent: true }) })
+      notificationInputs.push({ userId: user.id, type: 'system', title: '存稿已发布', content: `《${book.title}》· ${input.title}`, link: `/read/${bookId}/${id}`, bookId })
     }
-  const followers = all<{ user_id: string }>(
-    'SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?',
-    bookId,
-    book.author_id,
-  )
-  for (const f of followers) {
-    if (f.user_id === user.id) continue
-    notifications.push({ userId: f.user_id, notification: pushNotification({
-      userId: f.user_id,
-      actorId: user.id,
-      silent: true,
-      type: 'update',
-      title: `《${book.title}》更新了`,
-      content: `第 ${index + 1} 章 · ${String(input.title ?? '').trim() || '无题'}`,
-      link: `/read/${bookId}/${id}`,
-      bookId,
-    }) })
-  }
-  return { chapter: { id, bookId, index, title: input.title.trim(), paragraphs, wordCount, publishedAt: now, isDemo: false,
-    ...(comic && { illustrations: pictures, pageCount: pictures.length }) }, replayed: false }
+    const followers = all<{ user_id: string }>(
+      'SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?',
+      bookId, book.author_id,
+    )
+    for (const follower of followers) {
+      if (follower.user_id === user.id) continue
+      notificationInputs.push({
+        userId: follower.user_id,
+        actorId: user.id,
+        type: 'update',
+        title: `《${book.title}》更新了`,
+        content: `第 ${index + 1} 章 · ${String(input.title ?? '').trim() || '无题'}`,
+        link: `/read/${bookId}/${id}`,
+        bookId,
+      })
+    }
+    if (notificationInputs.length) {
+      const notifications = pushNotifications(notificationInputs, { emit: false })
+      notificationInputs.forEach((item, itemIndex) => preparedNotifications.push({ userId: item.userId, notification: notifications[itemIndex]! }))
+    }
+    return { chapter: { id, bookId, index, title: input.title.trim(), paragraphs, wordCount, publishedAt: now, isDemo: false,
+      ...(comic && { illustrations: pictures, pageCount: pictures.length }) }, replayed: false }
   })
   if (!result.replayed) {
     try {
       completeGrowth(user.id, 'publish')
       awardExp(user.id, '发布章节', 10)
     } catch (error) { logger.error('publication.reward.failed', { err: String(error) }) }
-    for (const { userId, notification } of notifications) {
-      try {
-        const prefs = getPrefs(userId)
-        if (prefs[notification.type] && !inQuietHours(prefs)) emit(userId, 'notification', notification)
-      } catch (error) { logger.error('publication.event.failed', { err: String(error) }) }
-    }
+    try {
+      emitNotificationBatch(preparedNotifications)
+    } catch (error) { logger.error('publication.event.failed', { err: String(error) }) }
   }
   return result
 }

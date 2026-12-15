@@ -4,7 +4,7 @@ import { nowIso, splitParagraphs, uid } from '../lib/utils.ts'
 import type { AuthUser, BookRow, ChapterRow } from '../types.ts'
 import { bookDto, bookDtos, chapterMetaDto, type BookDto } from './catalog.service.ts'
 import { awardExp, completeGrowth } from './level.service.ts'
-import { bookTitleError, synopsisError } from '../../../src/lib/content-rules.ts'
+import { bookTitleError, synopsisError } from '../../../shared/contracts/content-rules.ts'
 import { relocateParagraphComments } from './comment-anchors.service.ts'
 
 export const CATEGORIES = [
@@ -121,8 +121,10 @@ export function updateBook(
   }
   if (patch.tags !== undefined) {
     run('DELETE FROM book_tags WHERE book_id = ?', id)
-    for (const tag of [...new Set(Array.isArray(patch.tags) ? patch.tags : [])].slice(0, 8)) {
-      run('INSERT OR IGNORE INTO book_tags(book_id, tag) VALUES(?, ?)', id, String(tag).slice(0, 20))
+    const tags = [...new Set(Array.isArray(patch.tags) ? patch.tags : [])].slice(0, 8).map(tag => String(tag).slice(0, 20))
+    if (tags.length) {
+      run(`INSERT OR IGNORE INTO book_tags(book_id, tag)
+        SELECT ?, value FROM json_each(?)`, id, JSON.stringify(tags))
     }
   }
   return bookDto(get<BookRow>('SELECT * FROM books WHERE id = ?', id)!, user)
@@ -209,9 +211,11 @@ export function updateChapter(
       const wordCount = paragraphs.join('').replace(/\s+/g, '').length
       relocateParagraphComments(chapterId, current.content.split('\n'), paragraphs)
       run('DELETE FROM paragraphs WHERE chapter_id = ?', chapterId)
-      paragraphs.forEach((content, i) => {
-        run('INSERT INTO paragraphs(chapter_id, para_index, content) VALUES(?, ?, ?)', chapterId, i, content)
-      })
+      if (paragraphs.length) {
+        run(`INSERT INTO paragraphs(chapter_id, para_index, content)
+          SELECT ?, json_extract(value, '$.index'), json_extract(value, '$.content') FROM json_each(?)`,
+          chapterId, JSON.stringify(paragraphs.map((content, paraIndex) => ({ index: paraIndex, content }))))
+      }
       run('UPDATE chapters SET word_count = ?, updated_at = ? WHERE id = ?', wordCount, now, chapterId)
       const total = Number(
         get<{ n: number }>('SELECT COALESCE(SUM(word_count), 0) AS n FROM chapters WHERE book_id = ? AND status = ?', row.book_id, 'published')?.n ?? 0,
