@@ -1,10 +1,10 @@
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { audit } from '../lib/audit.ts'
 import { HttpError } from '../lib/http.ts'
-import { dayKey, jsonArray, nowIso, pageMeta, uid } from '../lib/utils.ts'
+import { dayKey, jsonArray, nowIso, uid } from '../lib/utils.ts'
 import { accountRole, type AuthUser, type DbUserRow } from '../types.ts'
 import { levelOf } from './level.service.ts'
-import { pushNotification } from './notification.service.ts'
+import { emitNotificationBatch, pushNotification, pushNotifications, type PreparedNotification } from './notification.service.ts'
 import type { CommentMedia } from '../../../shared/contracts/comment.ts'
 
 /* ───────────────────────── 概览 ───────────────────────── */
@@ -655,18 +655,21 @@ export function broadcast(
   const where = input.role ? 'role = ? AND status = ?' : 'status = ?'
   const params = input.role ? [input.role, 'active'] : ['active']
   const users = all<{ id: string }>(`SELECT id FROM users WHERE ${where}`, ...params)
-  transaction(() => {
-    for (const u of users) {
-      pushNotification({
+  const prepared: PreparedNotification[] = []
+  if (users.length) {
+    transaction(() => {
+      const notifications = pushNotifications(users.map(u => ({
         userId: u.id,
         type: 'system',
         title,
         content,
         actorId: actor.id,
         link: input.link ?? null,
-      })
-    }
-  })
+      })), { emit: false })
+      users.forEach((u, index) => prepared.push({ userId: u.id, notification: notifications[index]! }))
+    })
+    emitNotificationBatch(prepared)
+  }
   audit({ actorId: actor.id, action: 'admin.broadcast', detail: { title, recipients: users.length, role: input.role }, ip })
   return { recipients: users.length }
 }
@@ -775,7 +778,4 @@ export function schemaStatus() {
   return { tables, integrity: integrity?.integrity_check ?? 'unknown' }
 }
 
-export function paginate(page: { page: number; pageSize: number }, total: number) {
-  return pageMeta(page as never, total)
-}
 import { checkedName } from '../lib/account.ts'

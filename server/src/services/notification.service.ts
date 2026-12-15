@@ -1,4 +1,4 @@
-import { all, get, json, run } from '../db/client.ts'
+import { all, get, run } from '../db/client.ts'
 import { emit } from '../lib/sse.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
@@ -86,31 +86,23 @@ export function inQuietHours(prefs: NotificationPrefs): boolean {
   return start <= end ? cur >= start && cur < end : cur >= start || cur < end
 }
 
-export function getPrefs(userId: string): NotificationPrefs {
-  const row = get<{
-    like_enabled: number
-    comment_enabled: number
-    follow_enabled: number
-    update_enabled: number
-    system_enabled: number
-    level_enabled: number
-    mention_enabled: number
-    quiet: number
-    quiet_start: string
-    quiet_end: string
-    email_digest: number
-  }>('SELECT * FROM notification_prefs WHERE user_id = ?', userId)
-  if (!row) {
-    const at = nowIso()
-    run(
-      `INSERT INTO notification_prefs(user_id, quiet_start, quiet_end, updated_at) VALUES(?, ?, ?, ?)`,
-      userId,
-      DEFAULT_PREFS.quietStart,
-      DEFAULT_PREFS.quietEnd,
-      at,
-    )
-    return { ...DEFAULT_PREFS }
-  }
+export interface PrefRow {
+  user_id?: string
+  like_enabled: number
+  comment_enabled: number
+  follow_enabled: number
+  update_enabled: number
+  system_enabled: number
+  level_enabled: number
+  mention_enabled: number
+  quiet: number
+  quiet_start: string
+  quiet_end: string
+  email_digest: number
+}
+
+export function prefsFromRow(row: PrefRow | undefined): NotificationPrefs {
+  if (!row) return { ...DEFAULT_PREFS }
   return {
     like: !!row.like_enabled,
     comment: !!row.comment_enabled,
@@ -126,15 +118,36 @@ export function getPrefs(userId: string): NotificationPrefs {
   }
 }
 
+/** 通知偏好读取不落库；首次保存时再插入默认行。 */
+export function getPrefs(userId: string): NotificationPrefs {
+  return prefsFromRow(get<PrefRow>('SELECT * FROM notification_prefs WHERE user_id = ?', userId))
+}
+
+export function prefsForUsers(ids: string[]): Map<string, NotificationPrefs> {
+  const unique = [...new Set(ids)]
+  const result = new Map<string, NotificationPrefs>(unique.map(id => [id, { ...DEFAULT_PREFS }]))
+  if (!unique.length) return result
+  for (const row of all<PrefRow & { user_id: string }>(
+    `SELECT * FROM notification_prefs WHERE user_id IN (${unique.map(() => '?').join(',')})`, ...unique,
+  )) result.set(row.user_id, prefsFromRow(row))
+  return result
+}
+
 export function updatePrefs(userId: string, patch: Partial<NotificationPrefs>): NotificationPrefs {
   const cur = getPrefs(userId)
   const next = { ...cur, ...patch }
   run(
-    `UPDATE notification_prefs SET
-      like_enabled = ?, comment_enabled = ?, follow_enabled = ?, update_enabled = ?,
-      system_enabled = ?, level_enabled = ?, mention_enabled = ?,
-      quiet = ?, quiet_start = ?, quiet_end = ?, email_digest = ?, updated_at = ?
-     WHERE user_id = ?`,
+    `INSERT INTO notification_prefs(user_id, like_enabled, comment_enabled, follow_enabled, update_enabled,
+       system_enabled, level_enabled, mention_enabled, quiet, quiet_start, quiet_end, email_digest, updated_at)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       like_enabled = excluded.like_enabled, comment_enabled = excluded.comment_enabled,
+       follow_enabled = excluded.follow_enabled, update_enabled = excluded.update_enabled,
+       system_enabled = excluded.system_enabled, level_enabled = excluded.level_enabled,
+       mention_enabled = excluded.mention_enabled, quiet = excluded.quiet,
+       quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end,
+       email_digest = excluded.email_digest, updated_at = excluded.updated_at`,
+    userId,
     next.like ? 1 : 0,
     next.comment ? 1 : 0,
     next.follow ? 1 : 0,
@@ -147,7 +160,6 @@ export function updatePrefs(userId: string, patch: Partial<NotificationPrefs>): 
     next.quietEnd,
     next.emailDigest ? 1 : 0,
     nowIso(),
-    userId,
   )
   return next
 }
@@ -201,13 +213,61 @@ export function pushNotification(input: PushInput): NotificationDto {
   return serializeNotification(row)
 }
 
+export interface PreparedNotification {
+  userId: string
+  notification: NotificationDto
+}
+
+/** 批量落库（单条 SQL），在事务中调用时只写入不发送事件。 */
+export function pushNotifications(inputs: PushInput[], options: { emit?: boolean } = {}): NotificationDto[] {
+  if (!inputs.length) return []
+  const rows: NotificationRow[] = inputs.map(input => ({
+    id: uid('nt'),
+    user_id: input.userId,
+    type: input.type,
+    title: input.title,
+    content: input.content ?? '',
+    actor_id: input.actorId ?? null,
+    link: input.link ?? null,
+    book_id: input.bookId ?? null,
+    created_at: nowIso(),
+    is_read: 0,
+    read_at: null,
+  }))
+  run(
+    `INSERT INTO notifications(id, user_id, type, title, content, actor_id, link, book_id, created_at, is_read)
+     SELECT json_extract(value, '$.id'), json_extract(value, '$.user_id'), json_extract(value, '$.type'),
+            json_extract(value, '$.title'), json_extract(value, '$.content'), json_extract(value, '$.actor_id'),
+            json_extract(value, '$.link'), json_extract(value, '$.book_id'), json_extract(value, '$.created_at'), 0
+     FROM json_each(?)`,
+    JSON.stringify(rows),
+  )
+  const dtos = rows.map(serializeNotification)
+  if (options.emit !== false) {
+    const prepared = rows.flatMap((row, index) => inputs[index]?.silent ? [] : [{ userId: row.user_id, notification: dtos[index]! }])
+    emitNotificationBatch(prepared)
+  }
+  return dtos
+}
+
+/** 事务提交后统一读取偏好并推送 SSE，避免在写锁内查询。 */
+export function emitNotificationBatch(items: PreparedNotification[]): void {
+  if (!items.length) return
+  const prefs = prefsForUsers(items.map(item => item.userId))
+  for (const { userId, notification } of items) {
+    const pref = prefs.get(userId)!
+    if (pref[notification.type] && !inQuietHours(pref)) emit(userId, 'notification', notification)
+  }
+}
+
 export function notifyMany(
   userIds: string[],
   input: Omit<PushInput, 'userId'>,
   exclude?: string,
 ): number {
   const unique = [...new Set(userIds)].filter((id) => id && id !== exclude)
-  for (const id of unique) pushNotification({ ...input, userId: id })
+  if (!unique.length) return 0
+  pushNotifications(unique.map(id => ({ ...input, userId: id })))
   return unique.length
 }
 
@@ -272,8 +332,4 @@ export function notifyActor(
 ): void {
   if (!targetUserId || !user || targetUserId === user.id) return
   pushNotification({ ...input, userId: targetUserId, actorId: user.id })
-}
-
-export function prefsRowToDto(raw: unknown): NotificationPrefs {
-  return json<NotificationPrefs>(raw, DEFAULT_PREFS)
 }
