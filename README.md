@@ -1,6 +1,6 @@
 # 海风团
 
-[预览、开发与部署手册](docs/README.md)
+[文档中心](docs/README.md)
 
 ![首页](docs/screenshots/home.jpg)
 

@@ -1,0 +1,108 @@
+# UI、内容导览与素材
+
+## 1. 产品使用地图
+
+| 要去哪里 | 主要路径/入口 | 基本行为 |
+|---|---|---|
+| 首页发现作品 | `/` | 推荐、节展、最新更新、公开榜单与公告 |
+| 分类书库 | `/browse` | 分类、标签、状态、形式、词数、排序、关键词和分页 |
+| 排行榜与搜索 | `/ranking`、`/search` | 类型榜单、作品及书目搜索 |
+| 作品详情 | `/book/:id` | 图书信息、封面、目录、最近章节、导引、书评与互动 |
+| 小说/漫画阅读 | `/read/:bookId/:chapterId` | 正文/漫画、导航、纸张、字号、评论、进度和离线缓存 |
+| 同好与主题书目 | `/community`、`/circle` | 公开社区、书单与交流 |
+| 公告、公约与支持 | `/announcements`、`/standards`、`/support` | 站务信息、反馈及支持工单 |
+| 书架与个人 | `/shelf`、`/notifications`、`/settings`、`/u/:id` | 游客/登录书架、消息、主题与公开作者资料 |
+| 创作 | `/creator` | 创作计划、作品、章节和作者相关工具 |
+| 站务管理 | `/admin` | 审核、公告、站点展示和管理功能，仅授权角色 |
+| 登录与安全 | `/login`、`/forgot-password` | 账号入口、会话恢复和安全流程 |
+
+`/library` 与 `/studio` 等旧入口有重定向/兼容职责，不在新开发中继续扩散旧 URL；最终行为由 `app/routes/` 决定。
+
+## 2. UI 实现边界
+
+- AppShell、导航和全局对话框在 `src/components/layout/`。
+- COSS 和现有 UI primitives 分别在 `src/components/coss/`、`ui/`。相同场景先复用和补齐一个基础控件，不再新增同构第三套组件。
+- 现有 M3 expressive 组件和自定义 material 表现可继续使用，但不等于要求将对任务无关的全站控件一并替换。
+- `src/index.css`、`src/components/ui/*.css`、阅读器/组件局部 css 定义视觉 token。
+- 优化/minor修正不能破坏现有主题、动态正文排版和无障碍基础。
+
+## 3. 主题、颜色和字体
+
+- 站点主题和用户选择由 `color-themes.ts`、UI service、`theme-script.ts` 共同管理。
+- 站点展示可自定义站名文案、季节/节日主题、公告和轮播；它与个人主题、阅读纸张不是同一设置。
+- 主题 color tokens 需要对 light/dark 分别计算对比度；`test:contrast` 校验 foreground、muted、primary、success、warning、info、destructive、input/ring 等 token。
+- Reader paper 及 reader surface 有独立对比度组合，不能假设站点主题 AA 就必然阅读区 AA。
+- 字体资源和 SSR preload 必须去重；新增字体宁愿按内容/使用场景加载，也不增加完整中文包到每条路由。
+- 改变字体 display、fallback 或 subset 后，检查实际 SSR head 与浏览器网络，不只看 CSS 能否编译。
+
+## 4. 动效与对话交互
+
+`ViewTransitions`、`RouteLink`、`route-motion.ts` 负责应用级过渡；局部 expressive material 与 CSS surface 各自服务于已使用组件。
+
+1. 优先 opacity/transform 等低成本属性；无测量不要为每个页面重写 choreography。
+2. 阅读翻章只动目标内容，不闪动阅读器整个 chrome、设置或评论。
+3. 连续点击和返回不能留下重复 panel、卡死的过渡状态或旧请求蒙版。
+4. 动效关闭时同步停用 slideshow、viewer effects 和 JS choreography，而不仅 CSS duration。
+5. dialog/drawer/sheet 要有可见标题、focus 管理、Escape，以及关闭后目标恢复。
+6. 控件的主要文字可理解；图标按钮有 aria-label，不能只有 tooltip 而无键盘名字。
+7. 触摸、拖动和快捷键不能替代标准按钮与输入的键盘路径；复杂文字编辑需保留 text selection。
+
+## 5. 内容与图像
+
+- 首屏 hero/cover 要有尺寸、宽高比和优先加载，避免布局跳动；次要图片再 lazy-load。
+- 同图书的封面、作品标题链接目标一致，detail cover dialog 提供可靠的退出和当前页同步。
+- 漫画单页、缩略图、放大、内容段落/画廊使用同一当前章节状态，预览和图片 hash 问题不应静默显示其他内容。
+- loading/error/empty 都是真实 UI 状态，不做永久 skeleton，不将 API 503 和没有书评混成一个空列表。
+- 作品列表可选排序、筛选和标签达到限制需给可恢复反馈；URL 是公开可分享语义，避免仅本地临时 state。
+- 站内版权、作者字段引用源站公开数据时，不制造原站官方认证、官方身份或后端访问权限。
+
+## 6. 页面验收维度
+
+| 维度 | 检查 |
+|---|---|
+| 桌面/移动 | 首屏、长书名、长目录、阅读和互动操作，无横向溢出 |
+| light/dark | 背景、muted、border、焦点、错误/成功状态可辨 |
+| motion/reduced | 动画行为符合设置，过场不会阻塞操作 |
+| 屏幕阅读/键盘 | 语义、aria、focus、Escape、Tab 顺序和非鼠标路径 |
+| 网络 | 慢/断网/401/403/404/503，不白屏、不把错误伪装空数组 |
+| 读者设置 | 主题、paper、字号、导航、进度、图片在切换后保持 |
+| 性能 | route preload、bundle、图片、字体、没有明显重复 API 查询 |
+
+## 7. 截图画廊
+
+`docs/screenshots/` 是根 README 和本画廊共享的资源目录。截图只用于界面导览，不代表当前某个 API/流程已通过自动化验证。
+
+| 作品与阅读 | 同好与站务 |
+|---|---|
+| [首页](screenshots/home.jpg) | [同好广场](screenshots/circle.jpg) |
+| [分类书库](screenshots/browse.jpg) | [主题书单](screenshots/community.jpg) |
+| [排行榜](screenshots/ranking.jpg) | [站内公告](screenshots/announcements.jpg) |
+| [站内搜索](screenshots/search.jpg) | [作品公约](screenshots/standards.jpg) |
+| [作品详情](screenshots/book.jpg) | [帮助与反馈](screenshots/support.jpg) |
+| [小说阅读](screenshots/reader.jpg) | [通知中心](screenshots/notifications.jpg) |
+| [漫画阅读](screenshots/comic.jpg) | [通知预览](screenshots/bell.jpg) |
+| [封面大图](screenshots/zoom.jpg) | [页面未找到](screenshots/missing.jpg) |
+
+| 书架与账号 | 创作与管理 |
+|---|---|
+| [游客书架](screenshots/shelf.jpg) | [创作中心](screenshots/creator.jpg) |
+| [我的书架](screenshots/library.jpg) | [申请成为作者](screenshots/author-application.jpg) |
+| [账号菜单](screenshots/account-menu.jpg) | [作者工作台](screenshots/workspace.jpg) |
+| [登录](screenshots/login.jpg) | [管理工作台](screenshots/admin.jpg) |
+| [注册](screenshots/register.jpg) |  |
+| [找回密码](screenshots/reset.jpg) |  |
+| [个人主页](screenshots/profile.jpg) |  |
+| [设置](screenshots/settings.jpg) |  |
+
+移动端：[首页](screenshots/mobile-home.jpg) · [分类书库](screenshots/mobile-browse.jpg) · [阅读器](screenshots/mobile-reader.jpg)。
+
+更新截图时使用明确的隔离公开/测试数据，不提交个人账号、邮件、未公开作品、管理 token 或审核私有材料。文件名被 root README 引用，不要一并重命名旧资源。
+
+## 8. 素材与许可
+
+- 页面截图使用公开文库与临时预览身份；测试身份不能解读为正式用户或生产授权。
+- 作品正文、插画、封面与标识的权利归各自权利人所有。
+- 霞鹜臻楷随附 [OFL 许可](../public/brand/LXGWZhenKai-OFL.txt)。
+- 贴吧表情由 [Waline Emojis](https://github.com/walinejs/emojis/tree/main/tieba) 整理；版权归对应权利人，许可说明见 [GPL-3.0 资源许可](../public/tieba/LICENSE)。
+
+添加字体、emoji、图片或设计素材时，同时记录来源、授权和分发文件。不要从源站抓图就推定获得任意再分发授权。
