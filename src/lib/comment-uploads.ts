@@ -1,49 +1,108 @@
-import Uppy from '@uppy/core'
-import XHRUpload from '@uppy/xhr-upload'
 import { apiUrl, getApiToken, setApiToken } from './api'
 
+interface Task {
+  file: File
+  signal: AbortSignal
+  progress: (percent: number) => void
+  resolve: (url: string) => void
+  reject: (error: Error) => void
+  xhr?: XMLHttpRequest
+  abort?: () => void
+  done?: boolean
+}
+
+/** 轻量上传器：multipart、双并发、进度、取消、超时与 401 处理，替代大型 Uppy 依赖。 */
 export function commentUploads(session: string) {
-  const queue = new Uppy({ autoProceed: true, restrictions: { maxFileSize: 4 * 1024 * 1024, allowedFileTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] } })
-  queue.use(XHRUpload, {
-    endpoint: apiUrl('/api/v1/uploads'), fieldName: 'file', allowedMetaFields: false, limit: 2,
-    withCredentials: true, timeout: 60_000, shouldRetry: () => false,
-    headers: { 'x-session-mode': 'cookie', 'x-session-id': session },
-    onBeforeRequest() {
-      if (session !== getApiToken()) throw new Error('登录账号已更改')
-    },
-    onAfterResponse(xhr) {
+  const queue: Task[] = []
+  const active = new Set<Task>()
+  let destroyed = false
+
+  const finish = (task: Task, error?: Error, url?: string) => {
+    if (task.done) return
+    task.done = true
+    active.delete(task)
+    if (task.abort) task.signal.removeEventListener('abort', task.abort)
+    if (error) task.reject(error)
+    else task.resolve(url!)
+    pump()
+  }
+
+  const start = (task: Task) => {
+    active.add(task)
+    const xhr = new XMLHttpRequest()
+    task.xhr = xhr
+    const abort = () => {
+      xhr.abort()
+      finish(task, task.signal.reason instanceof Error ? task.signal.reason : new Error('上传已取消'))
+    }
+    task.abort = abort
+    task.signal.addEventListener('abort', abort, { once: true })
+    if (task.signal.aborted) { abort(); return }
+    xhr.open('POST', apiUrl('/api/v1/uploads'))
+    xhr.withCredentials = true
+    xhr.timeout = 60_000
+    xhr.setRequestHeader('x-session-mode', 'cookie')
+    xhr.setRequestHeader('x-session-id', session)
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) task.progress(Math.min(99, Math.round(event.loaded * 100 / event.total)))
+    }
+    xhr.onload = () => {
       if (xhr.status === 401 && getApiToken() === session) setApiToken(null)
-    },
-  })
-  const tasks = new Map<string, { progress: (percent: number) => void; resolve: (url: string) => void; reject: (error: Error) => void }>()
-  queue.on('upload-progress', (file, progress) => {
-    if (file && progress.bytesTotal) tasks.get(file.id)?.progress(Math.min(99, Math.round(progress.bytesUploaded * 100 / progress.bytesTotal)))
-  })
-  queue.on('upload-success', (file, response) => {
-    if (!file) return
-    const task = tasks.get(file.id)
-    const url = (response.body?.data as { url?: string } | undefined)?.url
-    if (typeof url === 'string' && url && session === getApiToken()) task?.resolve(url)
-    else task?.reject(new Error('上传结果无效，请重试'))
-  })
-  queue.on('upload-error', (file, error, response) => {
-    const message = (response?.body?.error as { message?: string } | undefined)?.message
-    if (file) tasks.get(file.id)?.reject(new Error(message || error.message || '上传失败'))
-  })
-  return {
-    async upload(file: File, signal: AbortSignal, progress: (percent: number) => void) {
-      signal.throwIfAborted()
-      const id = queue.addFile({ name: `${crypto.randomUUID()}-${file.name}`, data: file, type: file.type })
-      const cancel = () => tasks.get(id)?.reject(signal.reason)
-      signal.addEventListener('abort', cancel, { once: true })
-      try {
-        return await new Promise<string>((resolve, reject) => tasks.set(id, { progress, resolve, reject }))
-      } finally {
-        signal.removeEventListener('abort', cancel)
-        tasks.delete(id)
-        if (queue.getFile(id)) queue.removeFile(id)
+      if (xhr.status < 200 || xhr.status >= 300) {
+        let message = '上传失败'
+        try {
+          const payload = JSON.parse(xhr.responseText) as { error?: { message?: string } }
+          if (payload.error?.message) message = payload.error.message
+        } catch { /* 保留默认错误 */ }
+        finish(task, new Error(message))
+        return
       }
+      let url: string | undefined
+      try {
+        url = (JSON.parse(xhr.responseText) as { data?: { url?: string } }).data?.url
+      } catch { /* 下方统一校验 */ }
+      if (typeof url === 'string' && url && session === getApiToken()) finish(task, undefined, url)
+      else finish(task, new Error(session !== getApiToken() ? '登录账号已更改' : '上传结果无效，请重试'))
+    }
+    xhr.onerror = () => finish(task, new Error('上传失败，请检查网络后重试'))
+    xhr.ontimeout = () => finish(task, new Error('上传超时，请稍后重试'))
+    xhr.onabort = () => finish(task, new Error('上传已取消'))
+    const form = new FormData()
+    form.append('file', task.file, `${crypto.randomUUID()}-${task.file.name}`)
+    xhr.send(form)
+  }
+
+  function pump() {
+    while (!destroyed && active.size < 2 && queue.length) {
+      const task = queue.shift()!
+      if (task.signal.aborted) {
+        task.reject(task.signal.reason instanceof Error ? task.signal.reason : new Error('上传已取消'))
+        continue
+      }
+      start(task)
+    }
+  }
+
+  return {
+    upload(file: File, signal: AbortSignal, progress: (percent: number) => void) {
+      signal.throwIfAborted()
+      return new Promise<string>((resolve, reject) => {
+        const task: Task = { file, signal, progress, resolve, reject }
+        queue.push(task)
+        pump()
+      })
     },
-    destroy() { queue.destroy() },
+    destroy() {
+      if (destroyed) return
+      destroyed = true
+      for (const task of [...active]) task.abort?.()
+      for (const task of queue) {
+        if (task.done) continue
+        task.done = true
+        task.reject(new Error('上传已取消'))
+      }
+      active.clear()
+      queue.length = 0
+    },
   }
 }

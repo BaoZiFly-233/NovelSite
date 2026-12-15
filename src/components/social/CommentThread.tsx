@@ -178,6 +178,32 @@ function Branch(props: BranchProps) {
     try {
       const cache = tree.pages.current.get(node.id) ?? new Map<number, string[]>()
       tree.pages.current.set(node.id, cache)
+      if (batch && jump === undefined) {
+        const pages: number[] = []
+        for (let page = 1; page <= pageCount && pages.length < 5; page++) if (!cache.has(page)) pages.push(page)
+        let stopped = false
+        for (let start = 0; start < pages.length && !stopped; start += 2) {
+          const group = pages.slice(start, start + 2)
+          const settled = await Promise.allSettled(group.map(page =>
+            loadDiscussion(node, page, replyPageSize, controller.signal, { parent: node.id })))
+          if (controller.signal.aborted) return
+          let failed = false
+          let hasMore = true
+          for (let offset = 0; offset < group.length; offset++) {
+            const entry = settled[offset]!
+            const page = group[offset]!
+            if (entry.status === 'rejected') { failed = true; continue }
+            const result = entry.value
+            append(node.id, result)
+            cache.set(page, result.items.map(item => item.id))
+            if (!result.hasMore) hasMore = false
+          }
+          if (failed) { setStatus('error'); return }
+          if (!hasMore) stopped = true
+        }
+        setStatus('idle')
+        return
+      }
       let fetched = 0
       for (let page = jump ?? 1; page <= pageCount; page++) {
         if (cache.has(page)) {
@@ -214,7 +240,7 @@ function Branch(props: BranchProps) {
   const parentUser = useUser(node.replyToUserId)
   const parentName = parentUser?.name ?? (parent?.authorId === node.replyToUserId ? parent?.author?.name : undefined)
   const avatar = author ? { ...author, avatarUrl: author.avatarUrl ? assetUrl(author.avatarUrl) : undefined } : undefined
-  const { text, stickers, images } = inlineComment(node.content, node.media)
+  const { text, stickers, images } = useMemo(() => inlineComment(node.content, node.media), [node.content, node.media])
   return <Collapsible open={expanded} onOpenChange={open => tree.toggle(node.id, open)} className="comment-branch" data-depth={depth}
     style={!depth ? { '--tree-levels': tree.levels } as CSSProperties : undefined}>
     <div ref={row} className="comment-row" data-comment={node.id} data-focused={node.id === focus} data-compact={compact}>

@@ -39,6 +39,34 @@ export function CommentTreeMenu({ drawer }: { drawer: boolean }) {
   </Popover>
 }
 
+type LayoutTask = {
+  measure: () => unknown | null
+  paint: (layout: any) => void
+}
+const layoutQueue = new Set<LayoutTask>()
+let layoutFrame = 0
+function flushCommentLayout() {
+  layoutFrame = 0
+  const tasks = [...layoutQueue]
+  layoutQueue.clear()
+  const measured: Array<{ task: LayoutTask; layout: unknown }> = []
+  for (const task of tasks) {
+    try {
+      const layout = task.measure()
+      if (layout != null) measured.push({ task, layout })
+    } catch { /* 元素已卸载或暂时不可测量 */ }
+  }
+  for (const { task, layout } of measured) {
+    try { task.paint(layout) } catch { /* 忽略失效节点 */ }
+  }
+}
+function scheduleCommentLayout(measure: LayoutTask['measure'], paint: LayoutTask['paint']) {
+  const task = { measure, paint }
+  layoutQueue.add(task)
+  if (!layoutFrame) layoutFrame = window.requestAnimationFrame(flushCommentLayout)
+  return () => { layoutQueue.delete(task) }
+}
+
 export function CommentGuide({ name, expanded, compact, childrenIds, hidden, onTail }: {
   name: string; expanded: boolean; compact: boolean; childrenIds: string[]; hidden: number; onTail: (id?: string) => void
 }) {
@@ -54,7 +82,9 @@ export function CommentGuide({ name, expanded, compact, childrenIds, hidden, onT
     const face = avatar.parentElement!
     const toggles = face.querySelectorAll<HTMLButtonElement>('.comment-tail')
     const anchors = Array.from(children, child => child.querySelector('.comment-avatar')!)
-    const draw = () => {
+    let cancelled = false
+    const measure = () => {
+      if (cancelled || !path.isConnected) return null
       const origin = path.ownerSVGElement!.getBoundingClientRect()
       const top = avatar.getBoundingClientRect().bottom - origin.top
       const forks: string[] = []
@@ -73,24 +103,37 @@ export function CommentGuide({ name, expanded, compact, childrenIds, hidden, onT
         forks.push(`M12 ${bottom} a${radius} ${radius} 0 0 0 ${radius} ${radius} h${reach - radius}`)
       }
       const offset = origin.top - face.getBoundingClientRect().top
-      toggles.forEach((toggle, index) => {
+      const positions: Array<string | null> = []
+      toggles.forEach((_, index) => {
         const positionIndex = hidden ? centers.length - 1 : index
         const center = centers[positionIndex]
-        if (center == null) return
+        if (center == null) { positions.push(null); return }
         const next = centers[positionIndex + 1]
         const row = anchors[positionIndex]!.closest('.comment-row')!.getBoundingClientRect()
         const position = next == null ? Math.max(center + 26, row.bottom - origin.top - 14) : (center + next) / 2
         if (next == null) bottom = position
-        toggle.style.top = `${position + offset - 12}px`
+        positions.push(`${position + offset - 12}px`)
       })
-      path.setAttribute('d', `M12 ${top} V${bottom} ${forks.join(' ')}`)
+      return { top, bottom, forks, positions }
     }
-    draw()
-    const observer = new ResizeObserver(draw)
+    const paint = (layout: { top: number; bottom: number; forks: string[]; positions: Array<string | null> }) => {
+      if (cancelled || !path.isConnected) return
+      path.setAttribute('d', `M12 ${layout.top} V${layout.bottom} ${layout.forks.join(' ')}`)
+      toggles.forEach((toggle, index) => {
+        const position = layout.positions[index]
+        if (position == null) return
+        toggle.style.top = position
+      })
+    }
+    let cancelScheduled: (() => void) | undefined
+    const schedule = () => {
+      cancelScheduled?.()
+      cancelScheduled = scheduleCommentLayout(measure, paint)
+    }
+    schedule()
+    const observer = new ResizeObserver(schedule)
     observer.observe(branch)
-    observer.observe(avatar.closest('.comment-row')!)
-    children.forEach(child => observer.observe(child))
-    return () => observer.disconnect()
+    return () => { cancelled = true; cancelScheduled?.(); observer.disconnect() }
   }, [expanded, compact, childKey, hidden])
 
   const label = `${expanded ? '折叠' : '展开'}${name}的回复`
