@@ -29,6 +29,7 @@ server/data/uploads/
 server/data/backups/
 
 # Local secrets
+.haifeng/
 .env
 .env.*
 !.env.example
