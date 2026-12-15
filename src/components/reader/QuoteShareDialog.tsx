@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import QRCode from 'qrcode'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -44,6 +43,7 @@ export function QuoteShareDialog({ quote, bookTitle, chapterTitle, author, onClo
     if (!quote) return
     let cancelled = false
     const draw = async () => {
+      const { default: QRCode } = await import('qrcode')
       const qr = await QRCode.toDataURL(quoteLink(quote.paraIndex), { width: 160, margin: 1, errorCorrectionLevel: 'M' })
       const image = new Image()
       image.src = qr

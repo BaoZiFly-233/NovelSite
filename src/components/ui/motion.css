@@ -89,7 +89,7 @@
 ::view-transition-group(site-header), ::view-transition-group(site-tabs) {
   animation-duration: 160ms;
 }
-:root:has(.reader-root)::view-transition-new(root) {
+:root[data-reader]::view-transition-new(root) {
   animation-name: ui-fade-in;
 }
 @keyframes page-in {

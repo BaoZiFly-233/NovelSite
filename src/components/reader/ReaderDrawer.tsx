@@ -28,6 +28,10 @@ export function ReaderDrawer({ panel, open, onOpenChange, children }: ReaderDraw
         data-paper={theme}
         data-theme={theme}
         className="reader-root reader-drawer overflow-hidden"
+        onPointerDownOutside={event => {
+          const target = event.target instanceof Element ? event.target : null
+          if (target?.closest('[data-reader-panel], [data-vaul-no-drag]')) event.preventDefault()
+        }}
         onCloseAutoFocus={event => { if (alongside) event.preventDefault() }}
       >
         {children}

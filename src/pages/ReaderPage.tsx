@@ -15,7 +15,7 @@ import {
   Square,
   Sun,
 } from 'lucide-react'
-import { type CSSProperties, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, Fragment, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { assetUrl } from '@/lib/api'
 import { splitChapterTitle } from '@/lib/chapter-title'
 import { RouteLink as Link } from '@/lib/RouteLink'
@@ -28,10 +28,7 @@ import { ParaCommentPanel } from '@/components/reader/ParaCommentPanel'
 import { ChapterComments } from '@/components/reader/ChapterComments'
 import { ComicNavigator, ComicPages } from '@/components/reader/ComicPages'
 import { DanmakuLayer } from '@/components/reader/DanmakuLayer'
-import { ReaderSettingsPanel } from '@/components/reader/ReaderSettingsPanel'
 import { SelectionToolbar } from '@/components/reader/SelectionToolbar'
-import { QuoteShareDialog } from '@/components/reader/QuoteShareDialog'
-import { TocSheet } from '@/components/reader/TocSheet'
 import { Button } from '@/components/ui/button'
 import { MaterialButton, MaterialRipple } from '@/components/ui/material-button'
 import { DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
@@ -40,6 +37,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { useOpened } from '@/hooks/use-opened'
 import { useChapterGallery } from '@/hooks/use-chapter-gallery'
 import { useReaderPaper } from '@/hooks/use-reader-paper'
 import { isNightPaper } from '@/lib/reader-paper'
@@ -49,13 +47,17 @@ import { findFont, loadReaderFont } from '@/lib/fonts'
 import { cn } from '@/lib/utils'
 import { useBook, useChapter } from '@/services/book.service'
 import { useContentSnapshot } from '@/lib/content-context'
-import { useReadingPosition } from '@/hooks/use-reading-position'
-import { useReaderService } from '@/services/reader.service'
+import { useReadingPercent, useReadingPosition, type ReadingProgressSource } from '@/hooks/use-reading-position'
+import { loadBookContext, loadBookProgress, useReaderService } from '@/services/reader.service'
 import { useParaStats } from '@/services/social.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { Note } from '@/types'
 import { fetchChapter } from '@/lib/chapter-cache'
 import '@/components/reader/reader.css'
+
+const TocSheet = lazy(() => import('@/components/reader/TocSheet').then(module => ({ default: module.TocSheet })))
+const ReaderSettingsPanel = lazy(() => import('@/components/reader/ReaderSettingsPanel').then(module => ({ default: module.ReaderSettingsPanel })))
+const QuoteShareDialog = lazy(() => import('@/components/reader/QuoteShareDialog').then(module => ({ default: module.QuoteShareDialog })))
 
 /** 把划线笔记渲染成 <mark> */
 function renderMarks(text: string, notes: Note[], from = 0, to = text.length) {
@@ -120,6 +122,16 @@ export default function ReaderPage() {
   }, [comic, chapter?.illustrations, openGallery])
   const me = useCurrentUser()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const [bookContextReady, setBookContextReady] = useState(!me)
+  useEffect(() => {
+    if (!me || !bookId) { setBookContextReady(true); return }
+    let cancelled = false
+    setBookContextReady(false)
+    void Promise.allSettled([loadBookProgress(bookId), loadBookContext(bookId)]).then(() => {
+      if (!cancelled) setBookContextReady(true)
+    })
+    return () => { cancelled = true }
+  }, [me?.id, bookId])
 
   const settings = useReaderService((s) => s.settings)
   const setSetting = useReaderService((s) => s.setSetting)
@@ -141,13 +153,16 @@ export default function ReaderPage() {
   }, [setActivePara])
   const paged = comic ? settings.comicMode === 'single' : settings.readingMode === 'page'
   const positionTarget = target ?? (searchParams.get('entry') === 'start' ? 'start' : null)
-  const { percent, barVisible, page, seek } = useReadingPosition(chapter, positionTarget, comic ? settings.comicMode : undefined)
+  const { progress: readingProgress, barVisible, page, seek } = useReadingPosition(chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady)
   const pageCount = chapter?.illustrations?.length ?? 0
   const seekPage = useCallback((index: number) => {
     seek.current(index)
     setActivePara(null)
   }, [seek, setActivePara])
   const [share, setShare] = useState<{ paraIndex: number; text: string } | null>(null)
+  const tocMounted = useOpened(tool === 'toc')
+  const settingsMounted = useOpened(tool === 'settings')
+  const quoteMounted = useOpened(share !== null)
   const [dmText, setDmText] = useState('')
   const contentRef = useRef<HTMLElement>(null)
   const swipe = useRef<{ x: number; y: number } | null>(null)
@@ -169,7 +184,9 @@ export default function ReaderPage() {
     const timer = window.setTimeout(load, 15_000)
     return () => { window.clearTimeout(timer); prefetch.current = () => {} }
   }, [nextId])
-  useEffect(() => { if (percent >= 70) prefetch.current() }, [percent])
+  useEffect(() => readingProgress.subscribe(() => {
+    if (readingProgress.get() >= 70) prefetch.current()
+  }), [readingProgress])
   const font = findFont(settings.fontId, customFonts)
   useEffect(() => {
     void loadReaderFont(settings.fontId).catch(() => toast.error('字体加载失败，将使用系统字体'))
@@ -328,9 +345,7 @@ export default function ReaderPage() {
   return (
     <div className="reader-root relative min-h-svh" data-theme={paper} data-quiet={quiet || undefined}>
       {/* 阅读进度 */}
-      <div className="fixed inset-x-0 top-0 z-50 h-0.5" role="progressbar" aria-label={comic ? '本话阅读进度' : '本章阅读进度'} aria-valuenow={Math.round(percent)}>
-        <div className="h-full origin-left bg-primary transition-transform duration-150" style={{ transform: `scaleX(${percent / 100})` }} />
-      </div>
+      <ReadingProgressBar progress={readingProgress} comic={comic} />
 
       <div className="reader-layout" data-single={comic && paged || undefined} style={{ '--page-width': `${settings.pageWidth}px` } as CSSProperties}>
       {/* 顶栏 */}
@@ -353,7 +368,7 @@ export default function ReaderPage() {
           <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {chapter.volume && <span className="max-w-[35%] truncate" title={chapter.volume}>{chapter.volume}</span>}
             <span className="truncate">{chapter.title}</span>
-            <span className="shrink-0">· {comic ? `${page + 1}/${pageCount} 页` : `${Math.round(percent)}%`}</span>
+            <span className="shrink-0">· {comic ? `${page + 1}/${pageCount} 页` : <ReadingPercent progress={readingProgress} suffix="%" />}</span>
           </p>
         </div>
 
@@ -553,14 +568,14 @@ export default function ReaderPage() {
 
       <DiscussionDrawer key={chapter.id} comic={comic} index={activePara} onClose={() => setActivePara(null)} renderPanel={panel} />
 
-      <QuoteShareDialog quote={share} bookTitle={book.title} chapterTitle={chapter.title} author={book.author} onClose={() => setShare(null)} />
+      {quoteMounted && <Suspense fallback={null}><QuoteShareDialog quote={share} bookTitle={book.title} chapterTitle={chapter.title} author={book.author} onClose={() => setShare(null)} /></Suspense>}
       {!comic && paged && (isDesktop || activePara === null) && <nav aria-label="整屏翻页" className="reader-page-nav fixed inset-x-0 bottom-0 z-30 flex items-center justify-center gap-4 border-t bg-background/95 px-4 py-2 pb-[max(8px,env(safe-area-inset-bottom))] backdrop-blur-md">
         <Button variant="outline" size="sm" onClick={() => turnPage(-1)}><ChevronLeft className="size-4" />上一页</Button>
-        <button className="text-xs tabular-nums text-muted-foreground" onClick={() => openTool('settings')}>整屏翻页 · {Math.round(percent)}%</button>
+        <button className="text-xs tabular-nums text-muted-foreground" onClick={() => openTool('settings')}>整屏翻页 · <ReadingPercent progress={readingProgress} suffix="%" /></button>
         <Button variant="outline" size="sm" onClick={() => turnPage(1)}>下一页<ChevronRight className="size-4" /></Button>
       </nav>}
 
-      <TocSheet
+      {tocMounted && <Suspense fallback={null}><TocSheet
         comic={comic}
         key={`${book.id}:${chapter.id}`}
         open={tool === 'toc'}
@@ -570,8 +585,8 @@ export default function ReaderPage() {
         total={navigation?.total ?? 0}
         currentIndex={chapter.index}
         currentId={chapter.id}
-      />
-      <ReaderSettingsPanel comic={comic} open={tool === 'settings'} onOpenChange={open => setTool(open ? 'settings' : null)} tts={comic ? undefined : tts} />
+      /></Suspense>}
+      {settingsMounted && <Suspense fallback={null}><ReaderSettingsPanel comic={comic} open={tool === 'settings'} onOpenChange={open => setTool(open ? 'settings' : null)} tts={comic ? undefined : tts} /></Suspense>}
       <DanmakuLayer chapter={chapter} page={comic ? page : undefined} enabled={!quiet && motion === 'full' && settings.danmaku} opacity={settings.danmakuOpacity} />
       {!comic && <SelectionToolbar
         containerRef={contentRef}
@@ -660,6 +675,20 @@ const Paragraph = memo(function Paragraph({ index, text, count, active, notes, s
           </span>
         )}
       </p>
+    </div>
+  )
+})
+
+function ReadingPercent({ progress, suffix }: { progress: ReadingProgressSource; suffix?: string }) {
+  const percent = useReadingPercent(progress)
+  return <>{Math.round(percent)}{suffix}</>
+}
+
+const ReadingProgressBar = memo(function ReadingProgressBar({ progress, comic }: { progress: ReadingProgressSource; comic: boolean }) {
+  const percent = useReadingPercent(progress)
+  return (
+    <div className="fixed inset-x-0 top-0 z-50 h-0.5" role="progressbar" aria-label={comic ? '本话阅读进度' : '本章阅读进度'} aria-valuenow={Math.round(percent)}>
+      <div className="h-full origin-left bg-primary transition-transform duration-150" style={{ transform: `scaleX(${percent / 100})` }} />
     </div>
   )
 })
