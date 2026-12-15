@@ -40,7 +40,7 @@ const proxy = createServer((incoming, outgoing) => {
 })
 await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
 const apiUrl = `http://127.0.0.1:${proxy.address().port}`
-const env = { ...process.env, NODE_ENV: 'production', PORT: String(port), HOST: '127.0.0.1', API_URL: apiUrl }
+const env = { ...process.env, NODE_ENV: 'production', PORT: String(port), HOST: '127.0.0.1', API_URL: apiUrl, ANON_CACHE_SECRET: 'ssr-smoke-anon-cache-secret' }
 const log = []
 const api = spawn(process.execPath, ['--import', './server/seed-loader.mjs', './server/src/index.ts'], {
   cwd: root,
@@ -150,6 +150,20 @@ try {
   const pendingLogout = await fetch(base + '/settings', { headers: { cookie: cookie + '; novelsite-logout=' + session.sessionId } })
   assert.ok(!(await pendingLogout.text()).includes('aria-label="账号菜单"'))
   await check('/browse', ['<title>', '分类书库', 'breeze-coast', '默认封面', '/brand/default-cover.jpg', 'haifeng-wordmark', '在书库中搜索', '作品分类'], ['/brand/default-cover.svg'])
+  // 匿名公共 .data：同一路径响应体与 ETag 稳定，带 If-None-Match 二次请求命中 304。
+  const dataFirst = await fetch(`${base}/browse.data`)
+  assert.equal(dataFirst.status, 200)
+  assert.match(dataFirst.headers.get('cache-control') ?? '', /public/)
+  const dataEtag = dataFirst.headers.get('etag')
+  assert.ok(dataEtag, 'browse.data 缺少 ETag')
+  const dataBody = await dataFirst.text()
+  const dataSecond = await fetch(`${base}/browse.data`)
+  assert.equal(dataSecond.status, 200)
+  assert.equal(dataSecond.headers.get('etag'), dataEtag)
+  assert.equal(await dataSecond.text(), dataBody)
+  const dataCached = await fetch(`${base}/browse.data`, { headers: { 'if-none-match': dataEtag } })
+  assert.equal(dataCached.status, 304)
+  console.log('✓ 匿名 .data ETag 稳定且 304 复用')
   requestPaths.length = 0
   await check('/browse?format=comic', ['作品形式', '漫画'], ['data-book-id="b1"'])
   assert.equal(new URL(requestPaths[0], apiUrl).searchParams.get('format'), 'comic')
