@@ -18,11 +18,11 @@ function apiError(status: number, requestId: string): Response {
   })
 }
 
-async function apiEnvelope<T>(path: string): Promise<T> {
+async function apiEnvelope<T>(path: string, extraHeaders: Record<string, string> = {}): Promise<T> {
   const requestId = requestIds.getStore() ?? randomUUID()
   try {
     const res = await fetch(`${API_URL}${path}`, {
-      headers: { accept: 'application/json', 'x-request-id': requestId },
+      headers: { accept: 'application/json', 'x-request-id': requestId, ...extraHeaders },
       signal: AbortSignal.timeout(4000),
     })
     if (!res.ok) throw apiError(res.status === 404 ? 404 : 503, requestId)
@@ -59,6 +59,6 @@ export async function apiGetPaged<T>(path: string): Promise<PageEnvelope<T>> {
   return payload
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
-  return (await apiEnvelope<{ data: T }>(path)).data
+export async function apiGet<T>(path: string, extraHeaders?: Record<string, string>): Promise<T> {
+  return (await apiEnvelope<{ data: T }>(path, extraHeaders)).data
 }

@@ -1,5 +1,5 @@
 import { ArrowRight, ArrowUpRight, ChevronRight, Clock3, RefreshCw, Sparkles, Trophy } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router'
 import { HeroCarousel } from '@/components/book/HeroCarousel'
 import { BookCard } from '@/components/book/BookCard'
@@ -14,14 +14,38 @@ import { usePublicBooks } from '@/hooks/use-public-books'
 import { useContentSnapshot } from '@/lib/content-context'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { formatCount, formatLength } from '@/lib/utils'
+import { useBooks } from '@/services/book.service'
+import type { Book } from '@/types'
 
 const collections = { featured: '热门连载', fresh: '新书速递', done: '完本佳作' }
 type Selection = { collection: keyof typeof collections; category: string; start: number }
 const selections = new Map<string, Selection>()
+function useHomeSections() {
+  const snapshot = useContentSnapshot()
+  const books = useBooks()
+  return useMemo(() => {
+    if (snapshot?.homeSections) return snapshot.homeSections
+    const layout = snapshot?.homeLayout
+    if (!layout) return undefined
+    const byId = new Map(books.map(book => [book.id, book]))
+    const pick = (ids: string[]) => ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
+    const pickRanked = (refs: Array<{ id: string; rank: number }>) => refs.flatMap(ref => byId.has(ref.id) ? [{ ...byId.get(ref.id)!, rank: ref.rank }] : [])
+    const rankings: Record<string, Book[]> = {}
+    for (const [key, refs] of Object.entries(layout.rankings)) rankings[key] = pickRanked(refs)
+    return {
+      featured: pick(layout.featured),
+      fresh: pick(layout.fresh),
+      updated: pick(layout.updated),
+      done: pickRanked(layout.done),
+      rankings,
+    }
+  }, [snapshot, books])
+}
+
 
 function Discovery() {
   const snapshot = useContentSnapshot()
-  const sections = snapshot?.homeSections
+  const sections = useHomeSections()
   const { key, search } = useLocation()
   const [selection, select] = useState<Selection>(() => {
     const params = new URLSearchParams(search)
@@ -70,7 +94,7 @@ function Discovery() {
 }
 
 function ReadingLists() {
-  const sections = useContentSnapshot()?.homeSections
+  const sections = useHomeSections()
   return (
     <div className="breeze-columns">
       <section className="breeze-paper" data-cover-area="updates">

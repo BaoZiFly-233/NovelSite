@@ -16,6 +16,13 @@ export interface ContentSnapshot {
   chapterPages?: Record<string, { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }>
   recentChaptersByBook?: Record<string, ChapterMeta[]>
   homeSections?: { featured: Book[]; fresh: Book[]; updated: Book[]; done: Book[]; rankings: Record<string, Book[]> }
+  homeLayout?: {
+    featured: string[]
+    fresh: string[]
+    updated: string[]
+    done: Array<{ id: string; rank: number }>
+    rankings: Record<string, Array<{ id: string; rank: number }>>
+  }
   unavailableSections?: string[]
   navigation?: { prev: ChapterMeta | null; next: ChapterMeta | null; total: number }
   rating?: import('@/services/reader.service').ChapterRating

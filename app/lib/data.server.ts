@@ -35,18 +35,14 @@ export async function loadHome(): Promise<ContentSnapshot> {
   const home = await apiGet<{
     display?: SiteDisplay
     hero: Promo[]
-    heroBooks?: ApiBook[]
     categories: ContentSnapshot['categories']
     promos: Promo[]
-    featured: ApiBook[]
-    fresh: ApiBook[]
-    updated: ApiBook[]
-    done: ApiBook[]
-    rankings: Record<string, ApiBook[]>
     announcements: NonNullable<ContentSnapshot['announcements']>
-  }>('/api/v1/home')
-  const books = uniqueBooks([...home.featured, ...home.fresh, ...home.updated, ...home.done, ...Object.values(home.rankings).flat(), ...(home.heroBooks ?? [])])
+    entities: { books: ApiBook[]; users: User[] }
+    sections: NonNullable<ContentSnapshot['homeLayout']>
+  }>('/api/v1/home', { 'x-home-format': 'normalized' })
   const display = home.display ?? defaultDisplay
+  const books = home.entities.books
   const intro: Promo = { id: 'library-intro', kind: 'notice', badge: '海风团 · 中文小说', title: display.title, subtitle: display.subtitle, cta: '按喜好找书', href: '/browse?filters=1', icon: 'BookOpen' }
   const customIntro = display.title !== defaultDisplay.title || display.subtitle !== defaultDisplay.subtitle || display.theme !== 'coast'
   const hero: Promo[] = home.hero.length ? (customIntro ? [intro, ...home.hero] : home.hero) : [
@@ -57,13 +53,10 @@ export async function loadHome(): Promise<ContentSnapshot> {
       subtitle: (book.tagline || book.synopsis).slice(0, 90), cta: '查看作品',
     })),
   ]
-  const heroIds = new Set(hero.map(slide => slide.bookId).filter(Boolean))
   return {
-    books: books.filter(book => heroIds.has(book.id)),
-    homeSections: {
-      featured: home.featured.slice(0, 12), fresh: home.fresh.slice(0, 12), done: home.done.slice(0, 12),
-      updated: home.updated.slice(0, 7), rankings: { hot: home.rankings.hot.slice(0, 7) },
-    },
+    books,
+    users: Object.fromEntries(home.entities.users.map(user => [user.id, user])),
+    homeLayout: home.sections,
     categories: home.categories, hero, display, promos: home.promos, announcements: home.announcements,
   }
 }
