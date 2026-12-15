@@ -11,6 +11,7 @@ import { recordRequest } from './lib/metrics.ts'
 import { setDocsRouter } from './routes/misc.routes.ts'
 import { createRouter } from './routes/index.ts'
 
+let accessCounter = 0
 const router = createRouter()
 setDocsRouter(router)
 
@@ -19,12 +20,15 @@ const handler = createRequestHandler({
   onStatic: (ctx: Context) => {
     if (ctx.url.pathname.startsWith('/uploads/')) {
       const relative = ctx.url.pathname.slice('/uploads/'.length)
-      return serveStatic(ctx.res, config.uploadDir, relative)
+      if (relative === 'private' || relative.startsWith('private/')) return false
+      return serveStatic(ctx.req, ctx.res, config.uploadDir, relative)
     }
     return false
   },
   onRequest: (ctx, status, ms, route) => {
     recordRequest(ctx.method, route, status, ms)
+    // 错误始终记录；生产环境普通访问默认由 warn 阈值过滤，显式开启 info 时抽样 5%。
+    if (status < 400 && config.env === 'production' && ++accessCounter % 20 !== 0) return
     const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info'
     logger[level]('http.request', {
       requestId: ctx.requestId,

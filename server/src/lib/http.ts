@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, statSync } from 'node:fs'
 import path from 'node:path'
 import { isIP } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -240,17 +240,78 @@ const MIME: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
 }
 
-export function serveStatic(res: ServerResponse, root: string, relative: string): boolean {
-  const safe = path.normalize(relative).replace(/^(\.\.[/\\])+/, '')
-  const file = path.join(root, safe)
-  if (!file.startsWith(path.resolve(root)) || !existsSync(file) || !statSync(file).isFile()) return false
-  const stat = statSync(file)
+const CONTENT_HASHED_IMAGE = /^[0-9a-f]{64}(?:-480)?\.webp$/i
+const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
+const STATIC_CACHE = 'public, max-age=3600'
+
+/** 静态文件：单次 stat，支持 ETag / Last-Modified / 304 / HEAD，内容哈希图片长期 immutable。 */
+export function serveStatic(req: IncomingMessage, res: ServerResponse, root: string, relative: string): boolean {
+  const method = (req.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') return false
+  const resolvedRoot = path.resolve(root)
+  let file: string
+  try {
+    const safe = path.normalize(relative).replace(/^(\.\.[/\\])+/, '')
+    file = path.resolve(resolvedRoot, safe)
+  } catch {
+    return false
+  }
+  if (file === resolvedRoot || !file.startsWith(resolvedRoot + path.sep)) return false
+  let stat
+  try {
+    stat = statSync(file)
+  } catch {
+    return false
+  }
+  if (!stat.isFile()) return false
+  const basename = path.basename(file)
+  const hashed = CONTENT_HASHED_IMAGE.test(basename)
+  const cacheControl = hashed ? IMMUTABLE_CACHE : STATIC_CACHE
+  const etag = hashed
+    ? `"${basename.slice(0, -'.webp'.length)}"`
+    : `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
+  const lastModified = stat.mtime.toUTCString()
+  const baseHeaders = {
+    'cache-control': cacheControl,
+    etag,
+    'last-modified': lastModified,
+  }
+  const incomingMatch = req.headers['if-none-match']
+  const matchHeader = Array.isArray(incomingMatch) ? incomingMatch.join(',') : incomingMatch
+  let notModified = false
+  if (matchHeader) {
+    const tokens = matchHeader.split(',').map((tag) => tag.trim()).filter(Boolean)
+    notModified = tokens.includes('*') || tokens.some((tag) => tag.replace(/^W\//, '') === etag)
+  } else {
+    const incomingSince = req.headers['if-modified-since']
+    const sinceHeader = Array.isArray(incomingSince) ? incomingSince[0] : incomingSince
+    if (sinceHeader) {
+      const since = Date.parse(sinceHeader)
+      if (Number.isFinite(since) && Math.floor(stat.mtimeMs / 1000) <= Math.floor(since / 1000)) notModified = true
+    }
+  }
+  if (notModified) {
+    res.writeHead(304, baseHeaders)
+    res.end()
+    return true
+  }
   res.writeHead(200, {
     'content-type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
     'content-length': stat.size,
-    'cache-control': 'public, max-age=3600',
+    ...baseHeaders,
   })
-  createReadStream(file).pipe(res)
+  if (method === 'HEAD') {
+    res.end()
+    return true
+  }
+  const stream = createReadStream(file)
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('Not found')
+    } else res.destroy()
+  })
+  stream.pipe(res)
   return true
 }
 
