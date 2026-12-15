@@ -1,1 +1,1 @@
-@node "%~dp0scripts\start-haifeng.mjs" || pause
+@node "%~dp0scripts\hf-cli.mjs" || pause
