@@ -7,25 +7,24 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SITE } from '@/config/site'
 import { THEME_SCRIPT } from './lib/theme-script'
-import { apiRequest, getApiToken, restoreApiSession, setApiToken, SESSION_KEY, TOKEN_KEY } from '@/lib/api'
+import { getApiToken, restoreApiSession, setApiToken, SESSION_KEY, TOKEN_KEY } from '@/lib/api'
 import { toast } from 'sonner'
-import type { NotificationPrefs } from '@/types'
 import { NativeRouteMotion, useNativeMotion } from '@/lib/route-motion'
 import { resolveDark, useUIStore } from '@/services/ui.service'
 import { loadLibrary, resetLibrary, useBookService } from '@/services/book.service'
 import { useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
-import { useSocialService } from '@/services/social.service'
+import { resetSocialInteractions, useSocialService } from '@/services/social.service'
 import { InitialUser, useUserService } from '@/services/user.service'
-import { loadSession } from './lib/session.server'
+import { loadSession, resolveRequestNonce } from './lib/session.server'
 import { useCrossTabSync } from '@/hooks/use-cross-tab-sync'
 import { useReaderOffline } from '@/hooks/use-reader-offline'
 
 import '../src/index.css'
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const { randomBytes } = await import('node:crypto')
-  return { nonce: randomBytes(18).toString('base64'), ...await loadSession(request) }
+  const session = await loadSession(request)
+  return { nonce: resolveRequestNonce(request, session), ...session }
 }
 
 export function shouldRevalidate() { return false }
@@ -45,8 +44,8 @@ function HydrateStores() {
       if (!cancelled) useUIStore.getState().setHydrated(true)
     })
     const switchAccount = (id: string | null) => {
-      const session = getApiToken()
       resetLibrary()
+      resetSocialInteractions()
       useNotificationService.setState(useNotificationService.getInitialState())
       useSocialService.setState(useSocialService.getInitialState())
       if (!id) {
@@ -59,12 +58,6 @@ function HydrateStores() {
         return
       }
       void loadLibrary()
-      void useNotificationService.getState().refresh()
-      void apiRequest<NotificationPrefs>('notifications/prefs').then((prefs) => {
-        if (session === getApiToken()) useNotificationService.setState({ prefs: { ...prefs, demoRealtime: false } })
-      }).catch(() => {})
-      type Interactions = Pick<ReturnType<typeof useSocialService.getState>, 'following' | 'likedComments' | 'likedReviews' | 'likedLists' | 'savedLists'>
-      void apiRequest<Interactions>('me/interactions').then((data) => { if (session === getApiToken()) useSocialService.setState(data) }).catch(() => {})
     }
     const unsubscribe = useUserService.subscribe((state, previous) => {
       if (state.currentUserId !== previous.currentUserId) switchAccount(state.currentUserId)

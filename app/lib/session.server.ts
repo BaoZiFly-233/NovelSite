@@ -1,4 +1,37 @@
+import { createHmac, randomBytes } from 'node:crypto'
 import type { User } from '@/types'
+
+const fallbackSecret = randomBytes(32).toString('hex')
+const anonCacheSecret = (process.env.ANON_CACHE_SECRET ?? '').trim() || fallbackSecret
+const PRIVATE_PAGE_PATHS = /^\/(?:shelf|creator|settings|notifications|admin|u)(?:\/|\.|$)/
+
+export function createNonce(): string {
+  return randomBytes(18).toString('base64')
+}
+
+export function hasAuthCookie(request: Request): boolean {
+  return /(?:^|;\s*)novelsite-(?:session|logout)=/.test(request.headers.get('cookie') ?? '')
+}
+
+/**
+ * 匿名公开页面使用基于规范化 URL 的稳定 HMAC nonce，
+ * 让同一路径的 SSR HTML / .data 响应体保持一致，便于 ETag、SWR 与 CDN 复用；
+ * 私有路由、登录态请求与错误页仍由调用方使用随机 nonce。
+ */
+export function resolveRequestNonce(request: Request, session: { user: User | null; sessionId: string | null }): string {
+  const method = request.method.toUpperCase()
+  const url = new URL(request.url)
+  const anonymousPublic = (method === 'GET' || method === 'HEAD')
+    && !PRIVATE_PAGE_PATHS.test(url.pathname)
+    && !hasAuthCookie(request)
+    && !session.user
+    && !session.sessionId
+  if (!anonymousPublic) return createNonce()
+  return createHmac('sha256', anonCacheSecret)
+    .update(`${url.pathname}${url.search}`)
+    .digest('base64url')
+    .slice(0, 24)
+}
 
 export async function loadSession(request: Request): Promise<{ user: User | null; sessionId: string | null }> {
   if (request.headers.get('cookie')?.split(';').some((part) => part.trim().startsWith('novelsite-logout='))) return { user: null, sessionId: null }
