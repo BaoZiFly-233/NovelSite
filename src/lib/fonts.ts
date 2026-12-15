@@ -1,22 +1,12 @@
 import type { ReaderFont } from '@/types'
 
-const fontLoaders: Record<string, () => Promise<unknown>> = {
-  serif: () => import('@fontsource/noto-serif-sc/400.css'),
-  xiaowei: () => import('@fontsource/zcool-xiaowei/400.css'),
-  mashan: () => import('@fontsource/ma-shan-zheng/400.css'),
-  longcang: () => import('@fontsource/long-cang/400.css'),
-  huangyou: () => import('@fontsource/zcool-qingke-huangyou/400.css'),
-}
-const loadedFonts = new Map<string, Promise<unknown>>()
+const lazyFonts = new Set(['serif', 'xiaowei', 'mashan', 'longcang', 'huangyou'])
 
-export function loadReaderFont(id: string): Promise<unknown> {
-  const loader = fontLoaders[id]
-  if (!loader) return Promise.resolve()
-  const existing = loadedFonts.get(id)
-  if (existing) return existing
-  const request = loader().catch((error) => { loadedFonts.delete(id); throw error })
-  loadedFonts.set(id, request)
-  return request
+/** 共享模块只保留元数据；字体 CSS 仅在客户端按需加载，避免 SSR 构建重复产出字体文件。 */
+export async function loadReaderFont(id: string): Promise<unknown> {
+  if (import.meta.env.SSR || !lazyFonts.has(id)) return
+  const { loadClientFont } = await import('./font-loaders')
+  return loadClientFont(id)
 }
 
 /**
@@ -42,7 +32,7 @@ export const READER_FONTS: ReaderFont[] = [
     id: 'sans',
     name: '思源黑体',
     desc: 'Noto Sans SC · 清晰利落',
-    family: '"Noto Sans SC", "PingFang SC", sans-serif',
+    family: '"Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", sans-serif',
     sample: '山中一日世上千年',
     license: 'SIL OFL 1.1',
   },
@@ -82,7 +72,7 @@ export const READER_FONTS: ReaderFont[] = [
     id: 'huangyou',
     name: '庆科黄油体',
     desc: 'ZCOOL QingKe HuangYou · 圆润醒目',
-    family: '"ZCOOL QingKe HuangYou", "Noto Sans SC", sans-serif',
+    family: '"ZCOOL QingKe HuangYou", "Noto Sans SC Variable", "Noto Sans SC", sans-serif',
     sample: '山中一日世上千年',
     license: 'SIL OFL 1.1',
   },

@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "overlayscrollbars/overlayscrollbars.css";
 @import "./components/ui/material.css";
@@ -7,18 +6,16 @@
 @import "./components/ui/motion.css";
 
 /* ── 字体 ───────────────────────────────────────────────────────────────
-   UI：思源黑体 / Noto Sans SC
+   UI：思源黑体 / Noto Sans SC（可变字体 100–900 字重）
    阅读字体：思源宋体 / 霞鹜文楷 / 站酷小薇 / 马善政楷书 / 龙藏体 / 庆科黄油体
    UI 与默认文楷全局加载，其余阅读字体由 fonts.ts 动态导入 */
-@import "@fontsource/noto-sans-sc/400.css";
-@import "@fontsource/noto-sans-sc/500.css";
-@import "@fontsource/noto-sans-sc/700.css";
+@import "@fontsource-variable/noto-sans-sc/index.css";
 @import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Source Han Sans SC", "思源黑体", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-sans: "Source Han Sans SC", "思源黑体", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-serif: "Noto Serif SC", "Songti SC", "SimSun", serif;
   --font-heading: var(--font-sans);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -300,7 +297,7 @@
   --scroll-hover: color-mix(in oklab, var(--scroll-ink) 68%, transparent);
 }
 
-:root:has(.reader-layout) {
+:root[data-reader] {
   --scroll-ink: color-mix(in oklab, var(--reader-fg) 65%, var(--reader-primary));
 }
 
@@ -352,7 +349,7 @@
   --reader-on-primary: #ffffff;
 }
 
-body:has(.reader-layout), .reader-root {
+body[data-reader], .reader-root {
   background-color: var(--reader-bg);
   color: var(--reader-fg);
 
