@@ -13,7 +13,7 @@ export type CoverSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 const WIDTH: Record<CoverSize, number> = { xs: 36, sm: 56, md: 88, lg: 132, xl: 180 }
 
 interface BookCoverProps {
-  book: Pick<Book, 'id' | 'title' | 'author'> & { coverUrl?: string | null; category?: Book['category'] }
+  book: Pick<Book, 'id' | 'title' | 'author'> & { coverUrl?: string | null; coverThumbUrl?: string | null; category?: Book['category'] }
   size?: CoverSize
   className?: string
   /** 是否链接到书籍详情页 */
@@ -25,13 +25,18 @@ interface BookCoverProps {
   onImageError?: () => void
   priority?: boolean
   zoom?: boolean
+  /** 响应式排版提示，用于选择 480/960 封面候选 */
+  sizes?: string
 }
 
-export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false, zoom = false }: BookCoverProps) {
+export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false, zoom = false, sizes }: BookCoverProps) {
   const width = WIDTH[size]
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [thumbFailed, setThumbFailed] = useState(false)
   const src = book.coverUrl ? assetUrl(book.coverUrl) : ''
+  const thumbSrc = book.coverThumbUrl && !thumbFailed ? assetUrl(book.coverThumbUrl) : ''
   const showImage = !!src && failedUrl !== book.coverUrl
+  const imageSizes = sizes ?? (fluid ? '(min-width: 1280px) 190px, (min-width: 1024px) 160px, (min-width: 640px) 130px, 30vw' : `${width}px`)
   const style = { width: fluid ? '100%' : width, viewTransitionName: shared ? 'book-cover' : undefined } as React.CSSProperties
   const frame = cn(
     'aspect-[2/3] shrink-0 overflow-hidden rounded-md bg-muted ring-1 ring-inset ring-black/5 dark:ring-white/10',
@@ -43,6 +48,8 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
   const cover = showImage ? (
     <img
       src={src}
+      srcSet={thumbSrc ? `${thumbSrc} 480w, ${src} 960w` : undefined}
+      sizes={thumbSrc ? imageSizes : undefined}
       alt={`${book.title} 封面`}
       width={fluid ? undefined : width}
       height={fluid ? undefined : Math.round(width * 1.5)}
@@ -52,8 +59,13 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
       draggable={false}
       data-book-id={book.id}
       data-detail-cover={shared ? '' : undefined}
+      data-original-src={src}
       style={style}
       onError={() => {
+        if (thumbSrc) {
+          setThumbFailed(true)
+          return
+        }
         setFailedUrl(book.coverUrl ?? null)
         onImageError?.()
       }}

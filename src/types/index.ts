@@ -61,6 +61,8 @@ export interface Book {
   tagline?: string
   /** 封面图片地址（作者或管理员上传）；没有时显示统一占位块 */
   coverUrl?: string | null
+  /** 上传封面生成的 480×720 缩略图地址 */
+  coverThumbUrl?: string | null
   /** 自动生成演示章节时使用的占位设定 */
   hero?: string
   place?: string

@@ -12,8 +12,9 @@ export function ImageZoom({ label, children, className }: { label: string; child
     try {
       const [{ createViewer }] = await Promise.all([import('@/lib/photo-viewer'), image.decode()])
       if (!image.isConnected) return
-      const src = image.currentSrc || image.src
-      const gallery = createViewer([{ element: trigger, src, msrc: src, thumbCropped: getComputedStyle(image).objectFit === 'cover', alt: label, width: image.naturalWidth, height: image.naturalHeight }], 0)
+      const src = image.dataset.originalSrc || image.currentSrc || image.src
+      const preview = image.currentSrc || image.src
+      const gallery = createViewer([{ element: trigger, src, msrc: preview || src, thumbCropped: getComputedStyle(image).objectFit === 'cover', alt: label, width: image.naturalWidth, height: image.naturalHeight }], 0)
       viewer.current = gallery
       gallery.on('destroy', () => { viewer.current = null })
       gallery.init()
