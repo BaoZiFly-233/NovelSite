@@ -1,21 +1,30 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import { all, run } from '../db/client.ts'
+import { all, db, run } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { storage } from '../lib/storage.ts'
 
 export async function processImage(buffer: Buffer, ownerId: string, purpose: string) {
   let processed: Buffer
   let thumbnail: Buffer | undefined
+  let comicSize: { width: number; height: number } | undefined
   try {
     const image = sharp(buffer, { limitInputPixels: 40_000_000, failOn: 'warning' }).rotate()
     if (purpose === 'avatar') processed = await image.resize(256, 256, { fit: 'cover' }).webp({ quality: 82 }).toBuffer()
     else if (purpose === 'banner') processed = await image.resize(2160, 1080, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 86 }).toBuffer()
     else if (purpose === 'cover') {
-      processed = await image.clone().resize(960, 1440, { fit: 'cover' }).webp({ quality: 85 }).toBuffer()
-      thumbnail = await image.resize(480, 720, { fit: 'cover' }).webp({ quality: 82 }).toBuffer()
-    } else if (purpose === 'comic') processed = await image.resize(2560, 8192, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 92 }).toBuffer()
-    else processed = await image.resize(1920, 1920, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()
+      // 主图与缩略图共享同一输入管线，并发生成但不重复从 Buffer 解码。
+      const [main, thumb] = await Promise.all([
+        image.clone().resize(960, 1440, { fit: 'cover' }).webp({ quality: 85 }).toBuffer(),
+        image.clone().resize(480, 720, { fit: 'cover' }).webp({ quality: 82 }).toBuffer(),
+      ])
+      processed = main
+      thumbnail = thumb
+    } else if (purpose === 'comic') {
+      const result = await image.resize(2560, 8192, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 92 }).toBuffer({ resolveWithObject: true })
+      processed = result.data
+      comicSize = { width: result.info.width, height: result.info.height }
+    } else processed = await image.resize(1920, 1920, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()
   } catch { throw new HttpError(400, '图片无法解码或尺寸过大', 'INVALID_IMAGE') }
   const hash = createHash('sha256').update(processed).digest('hex')
   const key = `${hash.slice(0, 2)}/${hash}.webp`
@@ -28,29 +37,89 @@ export async function processImage(buffer: Buffer, ownerId: string, purpose: str
   hash, key, url, ownerId, processed.length, purpose, uploadedAt, uploadedAt)
   if (purpose === 'image') run('INSERT OR IGNORE INTO comment_uploads(user_id, url) VALUES(?, ?)', ownerId, url)
   if (purpose === 'comic') {
-    const { width, height } = await sharp(processed).metadata()
-    run('INSERT OR IGNORE INTO comic_uploads(user_id,url,width,height) VALUES(?,?,?,?)', ownerId, url, width, height)
+    run('INSERT OR IGNORE INTO comic_uploads(user_id,url,width,height) VALUES(?,?,?,?)', ownerId, url, comicSize?.width, comicSize?.height)
   }
   if (purpose === 'banner') run('INSERT INTO profile_banners(user_id, url) VALUES(?, ?) ON CONFLICT(user_id) DO UPDATE SET url = excluded.url', ownerId, url)
   return { url, thumbnailUrl, size: processed.length, mimeType: 'image/webp', ownerId, uploadedAt }
 }
 
+const REFERENCE_BATCH = 500
+
+function collectReferenceUrls(): Set<string> {
+  const urls = new Set<string>()
+  const addUrl = (raw: string) => {
+    const value = raw.trim()
+    if (!value) return
+    const pathOnly = value.split(/[?#]/, 1)[0]!
+    if (pathOnly.startsWith('/uploads/')) {
+      urls.add(pathOnly)
+      if (pathOnly.endsWith('-480.webp')) urls.add(pathOnly.replace(/-480\.webp$/, '.webp'))
+    }
+  }
+  const addValue = (value: unknown) => {
+    if (typeof value !== 'string' || !value.includes('/uploads/')) return
+    if (value.trim().startsWith('/uploads/')) addUrl(value)
+    for (const match of value.matchAll(/\/uploads\/[A-Za-z0-9_./%-]+/g)) addUrl(match[0])
+  }
+  const scan = (sql: string, rowidColumn = 'rowid') => {
+    let cursor = 0
+    for (;;) {
+      const separator = sql.includes(' WHERE ') ? 'AND' : 'WHERE'
+      const rows = all<{ rowid: number; value: string | null }>(
+        `${sql} ${separator} ${rowidColumn} > ? ORDER BY ${rowidColumn} LIMIT ?`,
+        cursor,
+        REFERENCE_BATCH,
+      )
+      if (!rows.length) break
+      for (const row of rows) addValue(row.value)
+      cursor = Number(rows[rows.length - 1]!.rowid)
+      if (rows.length < REFERENCE_BATCH) break
+    }
+  }
+  scan('SELECT rowid, avatar_url AS value FROM users WHERE avatar_url IS NOT NULL')
+  scan('SELECT rowid, cover_url AS value FROM books WHERE cover_url IS NOT NULL')
+  scan('SELECT rowid, image AS value FROM promos WHERE image IS NOT NULL')
+  scan('SELECT rowid, url AS value FROM profile_banners')
+  scan('SELECT rowid, url AS value FROM comic_assets')
+  scan('SELECT rowid, url AS value FROM comment_uploads WHERE saved_at IS NOT NULL')
+  scan('SELECT m.rowid AS rowid, m.url AS value FROM comment_media m JOIN comments c ON c.id = m.comment_id WHERE c.status = \'visible\'', 'm.rowid')
+  return urls
+}
+
 export async function cleanupUploads(now = new Date()): Promise<number> {
   const timestamp = now.toISOString()
-  const referenced = `EXISTS(SELECT 1 FROM users WHERE avatar_url = upload_assets.url OR avatar_url LIKE '%' || upload_assets.url)
-    OR EXISTS(SELECT 1 FROM books WHERE cover_url = upload_assets.url OR cover_url LIKE '%' || upload_assets.url OR cover_url LIKE '%' || replace(upload_assets.url, '.webp', '-480.webp'))
-    OR EXISTS(SELECT 1 FROM promos WHERE image = upload_assets.url OR image LIKE '%' || upload_assets.url)
-    OR EXISTS(SELECT 1 FROM profile_banners WHERE url = upload_assets.url)
-    OR EXISTS(SELECT 1 FROM comic_assets WHERE url = upload_assets.url)
-    OR EXISTS(SELECT 1 FROM comment_uploads WHERE url = upload_assets.url AND saved_at IS NOT NULL)
-    OR EXISTS(SELECT 1 FROM comment_media m JOIN comments c ON c.id = m.comment_id WHERE m.url = upload_assets.url AND c.status = 'visible')`
-  run(`UPDATE upload_assets SET unreferenced_since = NULL WHERE ${referenced}`)
-  run(`UPDATE upload_assets SET unreferenced_since = ? WHERE unreferenced_since IS NULL AND NOT (${referenced})`, timestamp)
-  const expired = all<{ hash: string; storage_key: string; purpose: string }>('SELECT hash, storage_key, purpose FROM upload_assets WHERE unreferenced_since < ? LIMIT 100', new Date(now.getTime() - 7 * 86_400_000).toISOString())
-  for (const asset of expired) {
-    await storage.remove(asset.storage_key)
-    await storage.remove(asset.storage_key.replace('.webp', '-480.webp'))
-    run('DELETE FROM upload_assets WHERE hash = ?', asset.hash)
+  const references = collectReferenceUrls()
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS reference_url(url TEXT PRIMARY KEY) WITHOUT ROWID')
+  db.exec('DELETE FROM reference_url')
+  const values = [...references]
+  for (let index = 0; index < values.length; index += REFERENCE_BATCH) {
+    const chunk = values.slice(index, index + REFERENCE_BATCH)
+    run(`INSERT OR IGNORE INTO reference_url(url) VALUES ${chunk.map(() => '(?)').join(',')}`, ...chunk)
   }
-  return expired.length
+  // 一次 set-based 更新 referenced 状态，避免每个资产重复 7 次 EXISTS 及 LIKE 扫描。
+  run(`UPDATE upload_assets
+    SET unreferenced_since = CASE WHEN ref.ref_url IS NOT NULL THEN NULL ELSE COALESCE(upload_assets.unreferenced_since, ?) END
+    FROM (
+      SELECT a.url AS asset_url, r.url AS ref_url
+      FROM upload_assets a LEFT JOIN reference_url r ON r.url = a.url
+    ) AS ref
+    WHERE upload_assets.url = ref.asset_url`, timestamp)
+  const cutoff = new Date(now.getTime() - 7 * 86_400_000).toISOString()
+  let removed = 0
+  for (;;) {
+    const expired = all<{ hash: string; storage_key: string }>(
+      'SELECT hash, storage_key FROM upload_assets WHERE unreferenced_since IS NOT NULL AND unreferenced_since < ? ORDER BY unreferenced_since LIMIT 100',
+      cutoff,
+    )
+    if (!expired.length) break
+    for (const asset of expired) {
+      await storage.remove(asset.storage_key)
+      await storage.remove(asset.storage_key.replace('.webp', '-480.webp'))
+      run('DELETE FROM upload_assets WHERE hash = ?', asset.hash)
+    }
+    removed += expired.length
+    if (expired.length < 100) break
+  }
+  db.exec('DELETE FROM reference_url')
+  return removed
 }
