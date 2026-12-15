@@ -1,15 +1,39 @@
 import { createHash } from 'node:crypto'
 
 import { cache } from './cache.ts'
+import { logger } from './logger.ts'
 import type { Context } from './http.ts'
 import { ok } from './http.ts'
 
-export function cachedResponse<T>(ctx: Context, key: string, factory: () => T, personalize?: (value: T) => T): void {
-  const shared = cache.getOrSet(key, () => {
+function round(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+export function cachedResponse<T>(
+  ctx: Context,
+  key: string,
+  factory: () => T,
+  personalize?: (value: T) => T,
+  options: { ttlMs?: number } = {},
+): void {
+  const cached = cache.get<{ data: T; etag: string }>(key)
+  let shared = cached
+  if (!shared) {
+    const factoryStarted = performance.now()
     const data = factory()
+    const factoryMs = performance.now() - factoryStarted
+    const serializeStarted = performance.now()
     const etag = `"${createHash('sha256').update(JSON.stringify({ data })).digest('base64url')}"`
-    return { data, etag }
-  })
+    const serializeMs = performance.now() - serializeStarted
+    shared = cache.set(key, { data, etag }, options.ttlMs)
+    logger.debug('cache.miss', {
+      cacheKey: key,
+      cacheHit: false,
+      factoryMs: round(factoryMs),
+      serializeMs: round(serializeMs),
+      ttlMs: options.ttlMs ?? 15_000,
+    })
+  }
   if (ctx.user) {
     ctx.res.setHeader('cache-control', 'private, no-store')
     ok(ctx.res, personalize ? personalize(shared.data) : shared.data)

@@ -28,6 +28,6 @@ export function saveSiteDisplay(actor: AuthUser, input: Record<string, unknown>,
     audit({ actorId: actor.id, action: 'admin.display.update', targetType: 'site', targetId: key, detail: next, ip })
     return next
   })
-  cache.invalidate('home:')
+  cache.invalidate('home:', 'site-display')
   return saved
 }

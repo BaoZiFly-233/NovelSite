@@ -72,6 +72,8 @@ function prepare(sql: string): StatementSync {
 
 function measure<T>(sql: string, execute: () => T): T {
   incr('dbQueries')
+  if (sql.includes('FROM users WHERE id IN')) incr('dbBatchUsers')
+  else if (sql.includes('FROM book_tags WHERE book_id IN')) incr('dbBatchTags')
   const started = performance.now()
   try { return execute() } catch (error) {
     if (String(error).includes('SQLITE_BUSY') || String(error).includes('database is locked')) incr('sqliteBusy')
@@ -100,22 +102,35 @@ export function get<T = Row>(sql: string, ...params: unknown[]): T | undefined {
   return measure(sql, () => prepare(sql).get(...(params as never[])) as T | undefined)
 }
 
-/** 写入，返回受影响行数与自增 id */
+function write(sql: string, ...params: unknown[]) {
+  return measure(sql, () => prepare(sql).run(...(params as never[])))
+}
+
+/** 写入，返回受影响行数与自增 id；正文/互动等常规写入立即失效相关公共缓存。 */
 export function run(sql: string, ...params: unknown[]) {
-  const result = measure(sql, () => prepare(sql).run(...(params as never[])))
+  const result = write(sql, ...params)
   if (Number(result.changes) > 0) {
     const table = /^\s*(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+(\w+)/i.exec(sql)?.[1]?.toLowerCase()
-    if (table === 'reading_guides' || table === 'guide_characters') cache.invalidate('book:')
+    const reason = `write:${table ?? 'unknown'}`
+    if (table === 'reading_guides' || table === 'guide_characters') cache.invalidate('book:', reason)
     if (table && ['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items', 'promos', 'announcements'].includes(table)) {
-      cache.invalidate('home:')
-      cache.invalidate('site:')
-      cache.invalidate('seo:')
-      if (['books', 'book_tags', 'users', 'reviews'].includes(table)) cache.invalidate('rankings:')
-      if (['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items'].includes(table)) cache.invalidate('book:')
-      if (table === 'books' || table === 'book_tags') cache.invalidate('categories:')
+      cache.invalidate('home:', reason)
+      cache.invalidate('site:', reason)
+      cache.invalidate('seo:', reason)
+      if (['books', 'book_tags', 'users', 'reviews'].includes(table)) cache.invalidate('rankings:', reason)
+      if (['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items'].includes(table)) cache.invalidate('book:', reason)
+      if (table === 'books' || table === 'book_tags') cache.invalidate('categories:', reason)
+    }
+    if (table && ['books', 'book_tags', 'chapters', 'paragraphs', 'users', 'comments', 'chapter_ratings', 'chapter_rating_votes', 'chapter_art', 'danmaku'].includes(table)) {
+      cache.invalidate('chapter:', reason)
     }
   }
   return result
+}
+
+/** 可延迟失效的低精度写入（例如浏览量批量刷盘），不逐条触发公共缓存失效。 */
+export function runDeferred(sql: string, ...params: unknown[]) {
+  return write(sql, ...params)
 }
 
 /** 事务：回调内抛错自动回滚 */

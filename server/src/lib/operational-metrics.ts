@@ -28,5 +28,25 @@ export function prometheusMetrics(): string {
     ['sse_connections', 'gauge', snapshot.sseConnections],
     ['process_resident_memory_bytes', 'gauge', snapshot.memory.rss],
   ]
-  return values.map(([name, type, value]) => `# TYPE novelsite_${name} ${type}\nnovelsite_${name} ${value}\n`).join('') + routeMetrics()
+  const cacheGroupLines = (() => {
+    const groups = Object.entries(snapshot.cache.groups ?? {})
+    const lines: string[] = []
+    if (groups.length) {
+      lines.push('# TYPE novelsite_cache_group_hits_total counter')
+      for (const [group, stats] of groups) lines.push(`novelsite_cache_group_hits_total{group="${group}"} ${stats.hits}`)
+      lines.push('# TYPE novelsite_cache_group_misses_total counter')
+      for (const [group, stats] of groups) lines.push(`novelsite_cache_group_misses_total{group="${group}"} ${stats.misses}`)
+      lines.push('# TYPE novelsite_cache_group_hit_ratio gauge')
+      for (const [group, stats] of groups) lines.push(`novelsite_cache_group_hit_ratio{group="${group}"} ${stats.hitRate / 100}`)
+      lines.push('# TYPE novelsite_cache_invalidations_total counter')
+      for (const [group, stats] of groups) {
+        for (const [reason, count] of Object.entries(stats.invalidationReasons)) {
+          const safeReason = reason.replace(/[^a-zA-Z0-9_-]/g, '_')
+          lines.push(`novelsite_cache_invalidations_total{group="${group}",reason="${safeReason}"} ${count}`)
+        }
+      }
+    }
+    return lines.length ? lines.join('\n') + '\n' : ''
+  })()
+  return values.map(([name, type, value]) => `# TYPE novelsite_${name} ${type}\nnovelsite_${name} ${value}\n`).join('') + cacheGroupLines + routeMetrics()
 }
