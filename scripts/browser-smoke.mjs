@@ -158,9 +158,10 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       await click(increase ? '[aria-label="减小字号"]' : '[aria-label="增大字号"]')
       await click('loc=role:tab[name="外观"]')
     }
-    const toggle = '.settings-dialog select[aria-label="界面动效"]'
-    const currentMotion = await page.evaluate(selector => document.querySelector(selector).value, toggle)
-    if (currentMotion !== mode) {
+    const motionLabel = { system: '跟随系统', full: '完整动效', off: '关闭动效' }[mode]
+    const currentMotion = await page.evaluate(() => [...document.querySelectorAll('.settings-dialog .settings-motion [role="radio"]')]
+      .find(button => button.getAttribute('aria-checked') === 'true')?.textContent?.trim())
+    if (currentMotion !== motionLabel) {
       await page.evaluate(() => {
         window.replayed = false
         const record = event => {
@@ -169,12 +170,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
         document.addEventListener('transitionrun', record)
         document.addEventListener('animationstart', record)
       })
-      await page.evaluate(({ selector, value }) => {
-        const select = document.querySelector(selector)
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
-        setter.call(select, value)
-        select.dispatchEvent(new Event('change', { bubbles: true }))
-      }, { selector: toggle, value: mode })
+      await click(`loc=role:radio[name="${motionLabel}"]`)
       await motion(mode)
       assert.equal(await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.replayed))))), false)
     }
@@ -186,7 +182,8 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     await ready()
     await motion(mode)
     await openSettings(page)
-    await wait((expected) => document.querySelector('.settings-dialog select[aria-label="界面动效"]')?.value === expected, mode)
+    await wait((expected) => [...document.querySelectorAll('.settings-dialog .settings-motion [role="radio"]')]
+      .find(button => button.getAttribute('aria-checked') === 'true')?.textContent?.trim() === expected, motionLabel)
     await click('[aria-label="关闭设置"]')
     await wait(() => !document.querySelector('[role="dialog"]'))
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -227,6 +224,8 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       const slide = document.querySelector('[data-cover-area="hero-h3"][data-active="true"]')
       return slide && Math.abs(slide.getBoundingClientRect().left - slide.closest('[data-slot="carousel"]').getBoundingClientRect().left) < 2
     })
+    await wait(() => !document.querySelector('.hero-track')?.hasAttribute('data-travelling'))
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-track')).scrollSnapType), 'x mandatory')
     // Native smooth scrolling may legally resolve in one frame under
     // headless/reduced-motion, so assert arrival and no re-entry rather than
     // requiring a synthetic rAF frame count.
@@ -242,9 +241,13 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
         }
       })
       observer.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['data-cover-return'] })
+      window.coverFlightImages = []
       const animate = Element.prototype.animate
       Element.prototype.animate = function (frames, options) {
-        if (this.hasAttribute('data-cover-flight')) window.coverFlights.push([this.dataset.coverFlight, options.duration])
+        if (this.hasAttribute('data-cover-flight')) {
+          window.coverFlights.push([this.dataset.coverFlight, options.duration])
+          window.coverFlightImages.push({ srcset: this.hasAttribute('srcset'), ok: this.complete && this.naturalWidth > 0, src: (this.currentSrc || this.src || '') })
+        }
         return animate.call(this, frames, options)
       }
     })
@@ -265,8 +268,10 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     })
     assert.equal(result.id, 'b2')
     assert.equal(result.visible, true)
-    if (fallback) assert.deepEqual(result.flights, [['detail', 320], ['hero-h3', 320]])
-    else assert.deepEqual(result.returns, ['hero-h3'])
+    if (fallback) {
+      assert.deepEqual(result.flights, [['detail', 320], ['hero-h3', 320]])
+      assert.ok(await page.evaluate(() => window.coverFlightImages.every(image => !image.srcset && image.ok)), '后备封面飞行必须使用已加载的图片')
+    } else assert.deepEqual(result.returns, ['hero-h3'])
     console.log('首页布局、第三张往返和暂停状态', result)
     await click('[aria-label="连载分类"]')
     await click('loc=role:option[name="科幻"]')
