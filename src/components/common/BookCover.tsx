@@ -63,8 +63,15 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
       data-detail-cover={shared ? '' : undefined}
       data-original-src={src}
       style={style}
-      onError={() => {
+      onError={(event) => {
         if (thumbSrc) {
+          // Drop the broken candidate immediately and retry the full image so
+          // a missing -480 file does not leave the cover blank until React
+          // re-renders.
+          const image = event.currentTarget
+          image.removeAttribute('srcset')
+          image.removeAttribute('sizes')
+          image.src = src
           setThumbFailed(true)
           return
         }

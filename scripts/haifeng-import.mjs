@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { readFileSync, mkdirSync, copyFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync, mkdirSync, copyFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import sharp from 'sharp'
 import { SCHEMA } from '../server/src/db/schema.ts'
 
 const args = process.argv.slice(2)
@@ -19,6 +20,19 @@ const directory = outDir ? path.resolve(outDir) : mkdtempSync(path.join(tmpdir()
 if (outDir) mkdirSync(directory, { recursive: true })
 const db = new DatabaseSync(path.join(directory, 'library.db'))
 db.exec(SCHEMA)
+
+// 封面缩略图必须和全图一起进入快照；封面 DTO 的 coverThumbUrl 依赖
+// <hash>-480.webp 存在，否则客户端会先请求 404 再回退，转场快照也会空白。
+for (const url of new Set(books.flatMap(book => book.cover?.url ? [book.cover.url] : []))) {
+  const match = /^\/uploads\/([a-f0-9]{2})\/([a-f0-9]{64})\.webp$/.exec(url)
+  assert.ok(match && match[2].startsWith(match[1]))
+  const bytes = readFileSync(path.join(source, url))
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), match[2])
+  const thumbnail = await sharp(bytes, { limitInputPixels: 60000000 }).rotate()
+    .resize({ width: 480, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()
+  mkdirSync(path.join(directory, 'uploads', match[1]), { recursive: true })
+  writeFileSync(path.join(directory, url.replace(/\.webp$/, '-480.webp')), thumbnail)
+}
 const authors = new Map()
 const photos = new Set()
 const insert = (sql, ...args) => db.prepare(sql).run(...args)

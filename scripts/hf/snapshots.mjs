@@ -189,6 +189,8 @@ function validateSnapshotDir(dir, options = {}) {
   let integrity = 'unknown'
   let librarySha256 = null
   const missingImages = []
+  const missingThumbnails = []
+  const invalidThumbnails = []
   const hashMismatches = []
   const dimensionMismatches = []
   const imageDimensionErrors = []
@@ -291,6 +293,25 @@ function validateSnapshotDir(dir, options = {}) {
       } catch { unresolvedParagraphs = 0 }
       imageRefs = collectImageReferences(db)
       for (const [url] of expectedDimensions) if (!imageRefs.includes(url)) imageRefs.push(url)
+      const coverUrls = []
+      try {
+        for (const row of db.prepare('SELECT cover_url AS coverUrl FROM books WHERE cover_url IS NOT NULL').all()) {
+          if (typeof row.coverUrl === 'string' && row.coverUrl.includes('/uploads/') && row.coverUrl.endsWith('.webp') && !row.coverUrl.endsWith('-480.webp')) coverUrls.push(row.coverUrl)
+        }
+      } catch { /* 旧库缺少 cover_url 时跳过 */ }
+      for (const coverUrl of coverUrls) {
+        const thumbnail = coverUrl.replace(/\.webp$/, '-480.webp')
+        const relative = thumbnail.replace(/^\/+/, '').replace(/^uploads\//, '')
+        const file = path.join(uploadsDir, relative)
+        if (!relative || relative.includes('..') || !existsSync(file) || !uploadsSet.has(relative)) {
+          missingThumbnails.push(thumbnail)
+          continue
+        }
+        let buffer = null
+        try { buffer = readFileSync(file) } catch { invalidThumbnails.push(thumbnail); continue }
+        const dims = imageDimensions(buffer)
+        if (!dims || !dims.width || !dims.height) invalidThumbnails.push(thumbnail)
+      }
       for (const url of imageRefs) {
         const relative = url.replace(/^\/+/, '').replace(/^uploads\//, '')
         const file = path.join(uploadsDir, relative)
@@ -322,6 +343,8 @@ function validateSnapshotDir(dir, options = {}) {
       for (const message of comicErrors) errors.push(message)
       for (const message of privacyErrors) errors.push(message)
       if (missingImages.length) errors.push(`缺失 ${missingImages.length} 张引用图片`)
+      if (missingThumbnails.length) errors.push(`缺失 ${missingThumbnails.length} 张封面缩略图`)
+      if (invalidThumbnails.length) errors.push(`${invalidThumbnails.length} 张封面缩略图无法读取`)
       if (hashMismatches.length) errors.push(`${hashMismatches.length} 张图片 hash 不匹配`)
       if (imageDimensionErrors.length) errors.push(`${imageDimensionErrors.length} 张图片尺寸无法读取`)
       if (dimensionMismatches.length) errors.push(`${dimensionMismatches.length} 张图片尺寸与声明不一致`)

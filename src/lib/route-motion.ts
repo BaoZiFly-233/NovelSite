@@ -29,7 +29,7 @@ export function useNativeMotion() {
 }
 
 let sourceCover: HTMLElement | null = null
-type Origin = { id: string; area: string; index: number; rect: DOMRect }
+type Origin = { id: string; area: string; index: number; rect: DOMRect; image?: string }
 const origins = new Map<string, Origin>()
 
 function areaOf(cover: HTMLElement) {
@@ -45,30 +45,42 @@ function visible(rect: DOMRect) {
   return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth
 }
 
-function flyCover(cover: HTMLElement, start: DOMRect, end: DOMRect) {
-  if (!cover.animate || !visible(start) || !visible(end)) return
+function coverImage(cover: HTMLElement | null | undefined): string | undefined {
+  const image = cover instanceof HTMLImageElement ? cover : cover?.querySelector('img')
+  if (!image) return undefined
+  return image.currentSrc || image.src || undefined
+}
+
+function flyCover(cover: HTMLElement, from: DOMRect, end: DOMRect, imageSrc?: string) {
+  if (!cover.animate || !visible(from) || !visible(end)) return
   const layer = cover.cloneNode(true) as HTMLElement
   layer.removeAttribute('data-book-id')
   layer.removeAttribute('data-detail-cover')
   layer.removeAttribute('data-cover-return')
   layer.removeAttribute('data-cover-transition')
   layer.removeAttribute('data-cover-target')
+  layer.removeAttribute('data-original-src')
   layer.setAttribute('aria-hidden', 'true')
   layer.dataset.coverFlight = cover.hasAttribute('data-detail-cover') ? 'detail' : areaOf(cover)
-  if (layer instanceof HTMLImageElement) layer.loading = 'eager'
+  const cloneImage = layer instanceof HTMLImageElement ? layer : layer.querySelector('img')
+  if (cloneImage) {
+    const resolved = imageSrc || coverImage(cover) || cover.getAttribute('src') || ''
+    cloneImage.removeAttribute('srcset')
+    cloneImage.removeAttribute('sizes')
+    if (resolved) cloneImage.src = resolved
+    cloneImage.loading = 'eager'
+    cloneImage.decoding = 'sync'
+  }
   Object.assign(layer.style, {
     position: 'fixed', left: `${end.left}px`, top: `${end.top}px`, width: `${end.width}px`, height: `${end.height}px`,
     transformOrigin: '0 0', viewTransitionName: 'none', pointerEvents: 'none', zIndex: '45', transition: 'none',
   })
-  document.body.append(layer)
-  const animation = layer.animate([
-    { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width}, ${start.height / end.height})` },
-    { transform: 'none' },
-  ], { duration: motionTokens.duration.flight * 1000, easing: 'cubic-bezier(.22, 1, .36, 1)' })
   const visibility = cover.style.visibility
-  cover.style.visibility = 'hidden'
+  let animation: Animation | undefined
+  let released = false
   const release = () => {
-    if (!layer.isConnected) return
+    if (released) return
+    released = true
     layer.remove()
     cover.style.visibility = visibility
     window.removeEventListener('resize', cancel)
@@ -76,13 +88,20 @@ function flyCover(cover: HTMLElement, start: DOMRect, end: DOMRect) {
     window.removeEventListener('pointerdown', cancel, true)
   }
   const cancel = () => {
-    animation.cancel()
+    if (released) return
+    animation?.cancel()
     release()
   }
+  document.body.append(layer)
+  cover.style.visibility = 'hidden'
+  animation = layer.animate([
+    { transform: `translate(${from.left - end.left}px, ${from.top - end.top}px) scale(${from.width / end.width}, ${from.height / end.height})` },
+    { transform: 'none' },
+  ], { duration: motionTokens.duration.flight * 1000, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+  void animation.finished.then(release, release)
   window.addEventListener('resize', cancel)
   window.addEventListener('wheel', cancel, { passive: true })
   window.addEventListener('pointerdown', cancel, true)
-  void animation.finished.then(release, release)
   return cancel
 }
 
@@ -105,7 +124,7 @@ export function markCoverTransition(cover: HTMLElement | null, key: string) {
   const index = candidates(id, area).indexOf(cover)
   const rect = cover.getBoundingClientRect()
   if (index < 0 || !visible(rect)) return
-  origins.set(key, { id, area, index, rect })
+  origins.set(key, { id, area, index, rect, image: coverImage(cover) })
   if (origins.size > 32) origins.delete(origins.keys().next().value!)
   sourceCover = cover
   cover.setAttribute('data-cover-transition', '')
@@ -132,6 +151,7 @@ export function usePageMotion(pathname: string) {
   const { key } = useLocation()
   const previous = useRef({ pathname, key })
   const detailRect = useRef<DOMRect | undefined>(undefined)
+  const detailImage = useRef<string | undefined>(undefined)
   const chapter = useRef<number | undefined>(undefined)
   const mode = useMotionMode()
   const action = useNavigationType()
@@ -146,12 +166,15 @@ export function usePageMotion(pathname: string) {
     const destination = action === 'POP' ? origins.get(key) : undefined
     let cover: HTMLElement | undefined
     let startRect: DOMRect | undefined
+    let startImage: string | undefined
     if (origin && pathname === `/book/${encodeURIComponent(origin.id)}`) {
       cover = target.querySelector<HTMLElement>('[data-detail-cover]') ?? undefined
       startRect = origin.rect
+      startImage = origin.image
     } else if (destination && from === `/book/${encodeURIComponent(destination.id)}`) {
       cover = candidates(destination.id, destination.area)[destination.index]
       startRect = detailRect.current
+      startImage = detailImage.current
       if (cover?.closest('[inert]') || !startRect || !visible(startRect)) cover = undefined
     }
     const direction = previousChapter !== undefined && Number(target.dataset.chapterIndex) < previousChapter ? -1 : 1
@@ -163,7 +186,7 @@ export function usePageMotion(pathname: string) {
     let cancelled = false
     const enter = () => {
       if (cancelled || animation || !target.isConnected) return
-      if (cover && startRect) cancelFlight = flyCover(cover, startRect, cover.getBoundingClientRect())
+      if (cover && startRect) cancelFlight = flyCover(cover, startRect, cover.getBoundingClientRect(), startImage)
       const start: Keyframe = { opacity: 0.18 }
       if (!cancelFlight) start.transform = turning ? `translateX(${direction * 8}px)` : `translateY(${distance}px)`
       animation = target.animate?.([start, { opacity: 1, transform: 'none' }], {
@@ -235,6 +258,7 @@ export function usePageMotion(pathname: string) {
       const cover = ref.current?.querySelector<HTMLElement>('[data-detail-cover]')
       if (!cover) return
       detailRect.current = cover.getBoundingClientRect()
+      detailImage.current = coverImage(cover)
       // A POP back from a detail page has no RouteLink click to mark the old
       // cover. Mark it before the navigation commits so a native transition can
       // pair it with the returning card; it is removed again on cleanup.
