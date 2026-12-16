@@ -200,9 +200,18 @@ export function usePageMotion(pathname: string) {
       cover?.removeAttribute('data-cover-return')
       cover?.removeAttribute('data-cover-target')
     }
+    let retries = 0
     const startMotion = () => {
       if (cancelled || !target.isConnected) return
       if (cover && !visible(cover.getBoundingClientRect())) {
+        // Returning to a carousel can restore its selected slide in a layout
+        // frame after commit. Wait briefly for the destination cover to enter
+        // the viewport before deciding the fallback flight has no target.
+        if (!transitioning && retries < 4) {
+          retries += 1
+          frame = requestAnimationFrame(startMotion)
+          return
+        }
         cover.removeAttribute('data-cover-return')
         cover.removeAttribute('data-cover-target')
         cover = undefined
