@@ -66,7 +66,7 @@ hf refresh --agent
        → manifest.json → latest.json 原子发布
 ```
 
-验证包含 SQLite `integrity_check`、`foreign_key_check`、schema/来源信息、UUID 与归属和顺序、作品/章节/图片计数、漫画页/插图关联和未解析段落、图片存在与 hash，以及受管快照 seed/fixture/demo 章节标记检查。完整实现以 `scripts/hf/snapshots.mjs` 为准。
+验证包含 SQLite `integrity_check`、`foreign_key_check`、schema/来源信息、UUID 与归属和顺序、作品/章节/图片计数、漫画页/插图关联和未解析段落、引用图片存在与 hash、封面 `-480.webp` 缩略图存在与可读，以及受管快照 seed/fixture/demo 章节标记检查。完整实现以 `scripts/hf/snapshots.mjs` 为准。
 
 _managed snapshot_ 具有额外 manifest 和 `librarySha256` 等一致性信息。之前的迁移文库可能没有完整 manifest，工具会显示 legacy 状态并降级检查能力；不假装旧文件已经完成了同样的严格生成流程。`latest.json` 用于当前指针，文件 mtime 不能代替已验证发布语义。
 
