@@ -67,7 +67,8 @@
 }
 .breeze-setting .tabular-nums { padding: 3px 9px; border-radius: 18px; background: color-mix(in srgb,var(--popover) 85%,transparent); font-size: 12px; }
 .settings-motion { min-height: 44px; gap: 16px; }
-.settings-motion-select { min-height: 36px; padding: 6px 28px 6px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--input); color: var(--foreground); font: inherit; font-size: 13px; }
+.settings-motion-group { flex: none; }
+@media (max-width: 639px) { .settings-motion { flex-direction: column; align-items: stretch; gap: 10px; } .settings-motion-group { width: 100%; } }
 .settings-layout .expressive-group .theme-choice { height: 44px; }
 @media (max-width: 639px) { .settings-layout .expressive-group .theme-choice { height: 60px; } }
 :root[data-motion='full'] .settings-layout :is(.theme-choice svg,.settings-sections svg) { transition: transform 280ms var(--shape-ease), color 180ms, background-color 180ms; }

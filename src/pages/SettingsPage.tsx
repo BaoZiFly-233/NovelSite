@@ -24,6 +24,7 @@ import { TiebaVerification } from './TiebaVerification'
 import { findFont, loadReaderFont, READER_FONTS } from '@/lib/fonts'
 import './settings.css'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
+import { MaterialSegmentedButton } from '@/components/ui/material-segmented-button'
 import { useReaderService } from '@/services/reader.service'
 import { PaperPicker } from '@/components/reader/PaperPicker'
 import { type MotionPreference, type SettingsTab, type ThemeMode, useUIStore } from '@/services/ui.service'
@@ -204,14 +205,20 @@ function SettingsPanel({ initialTab, me }: { initialTab?: SettingsTab; me: Accou
             <div className="relative mb-3 flex items-center justify-between gap-2"><strong>春日海岸</strong><span className="text-sm tabular-nums">背景浓度 {previewBackdrop ?? backdrop}%</span></div>
             <Slider value={backdrop} label="背景浓度" onPreview={setPreviewBackdrop} onValueChange={setBackdrop} step={5} />
           </div>
-          <label className="settings-motion flex cursor-pointer items-center justify-between gap-3">
-            <span className="grid gap-1"><strong>界面动效</strong><span className="text-xs text-muted-foreground">页面切换、翻章与控件动画</span></span>
-            <select className="settings-motion-select" aria-label="界面动效" value={motion} onChange={event => setMotion(event.target.value as MotionPreference)}>
-              <option value="system">跟随系统</option>
-              <option value="full">完整动效</option>
-              <option value="off">关闭动效</option>
-            </select>
-          </label>
+          <div className="settings-motion flex items-center justify-between gap-3">
+            <span className="grid gap-1" id="settings-motion-label"><strong>界面动效</strong><span className="text-xs text-muted-foreground">页面切换、翻章与控件动画</span></span>
+            <MaterialSegmentedButton
+              aria-label="界面动效"
+              className="breeze-m3 settings-motion-group"
+              value={motion}
+              options={[
+                { value: 'system', label: '跟随系统' },
+                { value: 'full', label: '完整动效' },
+                { value: 'off', label: '关闭动效' },
+              ]}
+              onChange={(_, value) => setMotion(value as MotionPreference)}
+            />
+          </div>
           <div className="border-t pt-4">
             <h3 className="font-bold">站点主题</h3>
             <SegmentedControl size="lg" className="expressive-group mt-3 w-full" role="group" aria-label="明暗模式">
