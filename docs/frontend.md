@@ -95,10 +95,13 @@ app/routes/xxx.tsx
 
 ## 7. 动效、交互和可访问性
 
-`RouteLink`、`ViewTransitions`、`route-motion.ts` 负责路由/视图过场；浏览器原生 API 不可用时按现有实现补充。资源加载和前置跳转不要阻塞连续点击。
+`RouteLink`、`ViewTransitions`、`route-motion.ts` 负责路由/视图过场；浏览器原生 API 不可用时按现有实现补充。资源加载和前置跳转不要阻塞连续点击。`src/motion/` 提供语义时长、WAAPI 动画所有权和按需加载的 Motion 视觉组件。
 
-- 尊重 `prefers-reduced-motion` 及站内动效设置。
+- 动效偏好为 `system` / `full` / `off`；`system` 跟随 `prefers-reduced-motion`，设置页由 `useMotionMode()` 和根节点 `data-motion` 统一解析。
 - 禁用动效不是“只把 transition-duration 改成 0”，还要关闭连续播放 slideshow、viewer 噪声动画和 JS 级转场。
+- 同一导航只有一个过场 owner：原生 View Transition 有快照时不再叠加手工进入动画；封面共享元素只在导航期间设置标记，结束后清理。
+- 首页轮播的自动播放必须以操作 serial 失效旧回调，用户操作前先取消旧计时；轮播移动交给原生 smooth scroll，不用 rAF 逐帧写 scrollLeft。
+- Motion 只在需要的路由/组件按需加载（首页视觉层、精选卡片），不放进 root 公共包，不提高逐路由首屏预算。
 - dialog/drawer/tabs/menu 键盘、focus、escape、aria 和滚动管理由现有基础控件统一处理。
 - 不使用 window.confirm 替代可访问的应用对话框。
 - 所有图标按钮需要可理解名称；图片/占位与错误 fallback 要保持稳定尺寸。
@@ -119,7 +122,7 @@ app/routes/xxx.tsx
 
 - route/数据变更：`pnpm typecheck`、`pnpm build`、`pnpm test:ssr`。
 - UI 控件：两种主题、桌面/移动、鼠标和键盘、内容 loading/error/empty。
-- 动效：full 与 reduced 两种模式，背景切换/连续操作不重复重叠。
+- 动效：system/full/off 三态与系统 reduced-motion，背景切换/连续操作不重复重叠。
 - 阅读：上下章、目录跳转、页码、当前位置、图片加载、真实离线缓存。
 - 会话：登录/登出、多个 tab、旧请求返回、401，确认没有跨账号数据。
 - bundle/字体：检查构建 manifest 和 network，而不仅看包管理器的依赖树。

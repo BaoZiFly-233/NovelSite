@@ -37,15 +37,16 @@
 
 ## 4. 动效与对话交互
 
-`ViewTransitions`、`RouteLink`、`route-motion.ts` 负责应用级过渡；局部 expressive material 与 CSS surface 各自服务于已使用组件。
+`ViewTransitions`、`RouteLink`、`route-motion.ts` 负责应用级过渡；局部 expressive material 与 CSS surface 各自服务于已使用组件。`src/motion/` 集中语义时长、元素级动画所有权和按需加载的 Motion 视觉层。
 
-1. 优先 opacity/transform 等低成本属性；无测量不要为每个页面重写 choreography。
-2. 阅读翻章只动目标内容，不闪动阅读器整个 chrome、设置或评论。
-3. 连续点击和返回不能留下重复 panel、卡死的过渡状态或旧请求蒙版。
-4. 动效关闭时同步停用 slideshow、viewer effects 和 JS choreography，而不仅 CSS duration。
-5. dialog/drawer/sheet 要有可见标题、focus 管理、Escape，以及关闭后目标恢复。
-6. 控件的主要文字可理解；图标按钮有 aria-label，不能只有 tooltip 而无键盘名字。
-7. 触摸、拖动和快捷键不能替代标准按钮与输入的键盘路径；复杂文字编辑需保留 text selection。
+1. 动效偏好是 `system` / `full` / `off` 三态；`system` 跟随 `prefers-reduced-motion`。CSS 读取根节点的 `data-motion`，JS 统一通过 `useMotionMode()` 解析。
+2. 优先 opacity/transform 等低成本属性；无测量不要为每个页面重写 choreography。
+3. 同一元素、同一通道只允许一个动画 owner；新的操作先取消旧动画，旧完成回调不得覆盖新目标。首页轮播使用原生 scroll-snap + 单次 smooth scroll，自动播放按操作 serial 失效。
+4. 阅读翻章只动目标内容，不闪动阅读器整个 chrome、设置或评论。一次导航只有一个过场 owner：有原生 View Transition 快照时只走原生，没有快照时才走手工 fallback；封面共享元素只在导航期间标记。
+5. 动效关闭时同步停用 slideshow、viewer effects 和 JS choreography，而不仅 CSS duration。Motion 只在需要的页面按需加载，不提高逐路由 bundle 预算。
+6. dialog/drawer/sheet 要有可见标题、focus 管理、Escape，以及关闭后目标恢复。阅读目录在 Drawer 稳定后再定位章节，只滚动目录容器。
+7. 控件的主要文字可理解；图标按钮有 aria-label，不能只有 tooltip 而无键盘名字。
+8. 触摸、拖动和快捷键不能替代标准按钮与输入的键盘路径；复杂文字编辑需保留 text selection。
 
 ## 5. 内容与图像
 
