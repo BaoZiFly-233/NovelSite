@@ -33,7 +33,7 @@ export function toggleVolume(event: MouseEvent<HTMLElement>) {
   }
 }
 
-export function revealChapter(element: HTMLAnchorElement) {
+export function revealChapter(element: HTMLAnchorElement, scrollRoot?: HTMLElement | null) {
   const volume = element.closest('details')
   if (volume) {
     const animation = transitions.get(volume)
@@ -44,6 +44,13 @@ export function revealChapter(element: HTMLAnchorElement) {
     }
     volume.removeAttribute('data-closing')
     volume.open = true
+  }
+  if (scrollRoot) {
+    const rootRect = scrollRoot.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    const top = scrollRoot.scrollTop + rect.top - rootRect.top - (scrollRoot.clientHeight - rect.height) / 2
+    scrollRoot.scrollTo({ top: Math.max(0, top), behavior: 'instant' })
+    return
   }
   element.scrollIntoView({ block: 'center' })
 }

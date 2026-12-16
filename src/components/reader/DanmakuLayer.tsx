@@ -36,18 +36,42 @@ function FlyingDanmaku({ list, opacity }: { list: Danmaku[]; opacity: number }) 
   const [items, setItems] = useState<Flying[]>([])
   useEffect(() => {
     let i = 0
-    const push = () => {
+    let timer = 0
+    let first = 0
+    let stopped = false
+    const schedule = (delay: number) => {
+      timer = window.setTimeout(push, delay)
+    }
+    function push() {
+      timer = 0
+      if (stopped || document.hidden) return
       const d = list[i]
-      if (!d) return
+      if (!d) {
+        stopped = true
+        timer = 0
+        return
+      }
       i += 1
       setItems((prev) => [
         ...prev.slice(-22),
         { key: `${d.id}-${++flySeq}`, text: d.text, lane: Math.floor(Math.random() * LANES), duration: 9 + Math.random() * 5 },
       ])
+      schedule(1700)
     }
-    const first = window.setTimeout(push, 0)
-    const timer = window.setInterval(push, 1700)
-    return () => { window.clearTimeout(first); window.clearInterval(timer) }
+    const onVisibility = () => {
+      if (document.hidden) {
+        window.clearTimeout(timer)
+        timer = 0
+      } else if (!stopped && !timer) schedule(1700)
+    }
+    first = window.setTimeout(push, 0)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stopped = true
+      window.clearTimeout(first)
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [list])
 
   if (items.length === 0) return null

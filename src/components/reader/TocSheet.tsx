@@ -31,13 +31,31 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
   const list = result.value?.data ?? []
 
   function locateCurrent() {
-    if (currentRef.current) revealChapter(currentRef.current)
+    const element = currentRef.current
+    if (!element) return
+    const panel = element.closest<HTMLElement>('[data-reader-panel]')
+    const viewport = panel?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    revealChapter(element, viewport ?? panel)
   }
 
   useEffect(() => {
-    if (!open || q.trim() || !result.value) return
-    const frame = requestAnimationFrame(locateCurrent)
-    return () => cancelAnimationFrame(frame)
+    if (!open || q.trim() || !result.value || !currentRef.current) return
+    let cancelled = false
+    let frame = 0
+    const panel = currentRef.current.closest<HTMLElement>('[data-reader-panel]')
+    const animations = panel?.getAnimations().filter(animation => animation.playState === 'running') ?? []
+    // Vaul slides the panel in; measure only after that motion settles so the
+    // target position is not computed from a moving container.
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (cancelled) return
+      frame = requestAnimationFrame(() => {
+        if (!cancelled) locateCurrent()
+      })
+    })
+    return () => {
+      cancelled = true
+      if (frame) cancelAnimationFrame(frame)
+    }
   }, [open, q, result.value])
 
   return (
