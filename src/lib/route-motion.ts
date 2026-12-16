@@ -1,19 +1,30 @@
 import { createContext, useCallback, useContext, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigate, useNavigationType, useViewTransitionState, type NavigateOptions, type To } from 'react-router'
 
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useUIStore } from '@/services/ui.service'
+import { motionTokens } from '@/motion/tokens'
 
 export const NativeRouteMotion = createContext(false)
 
-export function useMotionMode() {
-  return useUIStore(state => state.motion)
+export type ResolvedMotion = 'full' | 'off'
+
+/** Resolve system reduced-motion once for CSS and imperative controllers. */
+export function useMotionMode(): ResolvedMotion {
+  const preference = useUIStore(state => state.motion)
+  const systemReduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+  if (preference === 'off') return 'off'
+  if (preference === 'system' && systemReduced) return 'off'
+  return 'full'
 }
 
 export function useNativeMotion() {
+  const preference = useUIStore(state => state.motion)
   const mode = useMotionMode()
   useLayoutEffect(() => {
     document.documentElement.dataset.motion = mode
-  }, [mode])
+    document.documentElement.dataset.motionPreference = preference
+  }, [mode, preference])
   return mode === 'full' && typeof document !== 'undefined' && typeof document.startViewTransition === 'function'
 }
 
@@ -41,6 +52,7 @@ function flyCover(cover: HTMLElement, start: DOMRect, end: DOMRect) {
   layer.removeAttribute('data-detail-cover')
   layer.removeAttribute('data-cover-return')
   layer.removeAttribute('data-cover-transition')
+  layer.removeAttribute('data-cover-target')
   layer.setAttribute('aria-hidden', 'true')
   layer.dataset.coverFlight = cover.hasAttribute('data-detail-cover') ? 'detail' : areaOf(cover)
   if (layer instanceof HTMLImageElement) layer.loading = 'eager'
@@ -52,7 +64,7 @@ function flyCover(cover: HTMLElement, start: DOMRect, end: DOMRect) {
   const animation = layer.animate([
     { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width}, ${start.height / end.height})` },
     { transform: 'none' },
-  ], { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+  ], { duration: motionTokens.duration.flight * 1000, easing: 'cubic-bezier(.22, 1, .36, 1)' })
   const visibility = cover.style.visibility
   cover.style.visibility = 'hidden'
   const release = () => {
@@ -77,11 +89,15 @@ function flyCover(cover: HTMLElement, start: DOMRect, end: DOMRect) {
 export function clearCoverTransition() {
   sourceCover?.removeAttribute('data-cover-transition')
   sourceCover = null
+  document.querySelectorAll('main [data-cover-transition]').forEach(element => element.removeAttribute('data-cover-transition'))
 }
 
 export function markCoverTransition(cover: HTMLElement | null, key: string) {
   clearCoverTransition()
-  document.querySelector('[data-cover-return]')?.removeAttribute('data-cover-return')
+  document.querySelectorAll('[data-cover-return], [data-cover-target]').forEach(element => {
+    element.removeAttribute('data-cover-return')
+    element.removeAttribute('data-cover-target')
+  })
   origins.delete(key)
   const id = cover?.dataset.bookId
   if (!cover || !id) return
@@ -157,29 +173,48 @@ export function usePageMotion(pathname: string) {
     }
 
     // Capability alone does not mean this particular navigation got a snapshot.
-    const release = () => cover?.removeAttribute('data-cover-return')
+    const release = () => {
+      cover?.removeAttribute('data-cover-return')
+      cover?.removeAttribute('data-cover-target')
+    }
     const startMotion = () => {
       if (cancelled || !target.isConnected) return
-      if (cover && !visible(cover.getBoundingClientRect())) cover = undefined
-      const active = (document as Document & { activeViewTransition?: ViewTransition | null }).activeViewTransition
-      if (!transitioning || active === null) {
+      if (cover && !visible(cover.getBoundingClientRect())) {
+        cover.removeAttribute('data-cover-return')
+        cover.removeAttribute('data-cover-target')
+        cover = undefined
+      }
+      if (!transitioning) {
         enter()
         return
       }
-      if (cover && destination) cover.setAttribute('data-cover-return', '')
+      const active = (document as Document & { activeViewTransition?: ViewTransition | null }).activeViewTransition
       if (active) {
         void active.ready.catch(enter)
         void active.finished.then(release, release)
         return
       }
+      // ViewTransition objects are not exposed everywhere; wait one frame and
+      // let the real pseudo-element snapshots decide whether native owns this
+      // navigation. Without snapshots the manual enter is the only fallback.
       frame = requestAnimationFrame(() => {
+        if (cancelled) return
         const snapshots = document.getAnimations().filter(item => (item.effect as KeyframeEffect | null)?.pseudoElement?.startsWith('::view-transition'))
-        if (!snapshots.length) enter()
+        if (!snapshots.length) {
+          release()
+          enter()
+          return
+        }
         void Promise.allSettled(snapshots.map(item => item.finished)).then(release)
       })
     }
-    if (cover) queueMicrotask(startMotion)
-    else startMotion()
+    if (cover) {
+      // The destination marker must exist before the browser captures the new
+      // snapshot; only set it for a navigation that actually requested a view
+      // transition. Source and destination markers share one CSS name.
+      if (transitioning) cover.setAttribute(destination ? 'data-cover-return' : 'data-cover-target', '')
+      queueMicrotask(startMotion)
+    } else startMotion()
     return () => {
       cancelled = true
       if (frame !== undefined) cancelAnimationFrame(frame)
@@ -197,7 +232,13 @@ export function usePageMotion(pathname: string) {
     chapter.current = article?.dataset.chapterIndex ? Number(article.dataset.chapterIndex) : undefined
     const cleanup = from.pathname !== pathname ? onCommit(from.pathname, from.key, previousChapter) : undefined
     const capture = () => {
-      detailRect.current = ref.current?.querySelector('[data-detail-cover]')?.getBoundingClientRect()
+      const cover = ref.current?.querySelector<HTMLElement>('[data-detail-cover]')
+      if (!cover) return
+      detailRect.current = cover.getBoundingClientRect()
+      // A POP back from a detail page has no RouteLink click to mark the old
+      // cover. Mark it before the navigation commits so a native transition can
+      // pair it with the returning card; it is removed again on cleanup.
+      cover.setAttribute('data-cover-transition', '')
     }
     if (pathname.startsWith('/book/')) window.addEventListener('popstate', capture, true)
     return () => {

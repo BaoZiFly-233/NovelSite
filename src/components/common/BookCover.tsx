@@ -37,7 +37,9 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
   const thumbSrc = book.coverThumbUrl && !thumbFailed ? assetUrl(book.coverThumbUrl) : ''
   const showImage = !!src && failedUrl !== book.coverUrl
   const imageSizes = sizes ?? (fluid ? '(min-width: 1280px) 190px, (min-width: 1024px) 160px, (min-width: 640px) 130px, 30vw' : `${width}px`)
-  const style = { width: fluid ? '100%' : width, viewTransitionName: shared ? 'book-cover' : undefined } as React.CSSProperties
+  // Named only by the active navigation coordinator. A live cover is not a
+  // permanent shared element across unrelated routes.
+  const style = { width: fluid ? '100%' : width } as React.CSSProperties
   const frame = cn(
     'aspect-[2/3] shrink-0 overflow-hidden rounded-md bg-muted ring-1 ring-inset ring-black/5 dark:ring-white/10',
     'transition-transform duration-200',

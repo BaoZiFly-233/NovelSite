@@ -72,7 +72,7 @@
 }
 
 
-:root[data-motion="full"] :is([data-cover-transition], [data-cover-return]) { view-transition-name: book-cover; }
+:root[data-motion="full"] :is([data-cover-transition], [data-cover-return], [data-cover-target]) { view-transition-name: book-cover; }
 :root[data-motion="full"] [data-site-header] { view-transition-name: site-header; }
 :root[data-motion="full"] [data-site-tabs] { view-transition-name: site-tabs; }
 
