@@ -45,11 +45,11 @@ export function useCrossTabSync() {
       try {
         if (data.type === 'theme') {
           const value = data.value
-          if (!value || !['light', 'dark', 'system'].includes(value.theme) || !['system', 'full', 'light', 'off'].includes(value.motion)) return
+          if (!value || !['light', 'dark', 'system'].includes(value.theme) || !['system', 'full', 'off'].includes(value.motion)) return
           useUIStore.setState({
             theme: value.theme,
             colorTheme: isColorTheme(value.colorTheme) ? value.colorTheme : useUIStore.getState().colorTheme,
-            motion: value.motion === 'off' ? 'off' : 'full',
+            motion: value.motion === 'off' || value.motion === 'system' ? value.motion : 'full',
           })
         } else if (data.type === 'paper' && data.value && typeof data.value === 'object') {
           useReaderService.setState(state => ({ settings: { ...state.settings, ...paperPreferences(data.value) } }))

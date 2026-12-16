@@ -5,7 +5,7 @@ import { persistStorage } from '@/lib/persist-storage'
 import { defaultColorTheme, isColorTheme, type ColorTheme } from '@/lib/color-themes'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
-export type MotionPreference = 'full' | 'off'
+export type MotionPreference = 'system' | 'full' | 'off'
 export type CommentTreeMode = 'keep' | 'compact' | 'indent'
 export type SettingsTab = 'profile' | 'appearance' | 'reading' | 'notify' | 'display'
 
@@ -58,7 +58,7 @@ export const useUIStore = create<UIState>()(
       theme: 'light',
       colorTheme: defaultColorTheme,
       setColorTheme: (colorTheme) => set({ colorTheme }),
-      motion: 'full',
+      motion: 'system',
       setMotion: (motion) => set({ motion }),
       commentTree: 'keep',
       setCommentTree: (commentTree) => set({ commentTree }),
@@ -94,7 +94,7 @@ export const useUIStore = create<UIState>()(
         return {
           ...state,
           colorTheme: isColorTheme(state.colorTheme) ? state.colorTheme : defaultColorTheme,
-          motion: state.motion === 'off' ? 'off' : 'full',
+          motion: state.motion === 'full' || state.motion === 'off' || state.motion === 'system' ? state.motion : 'system',
         }
       },
       storage: persistStorage,

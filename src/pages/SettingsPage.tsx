@@ -26,7 +26,7 @@ import './settings.css'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { useReaderService } from '@/services/reader.service'
 import { PaperPicker } from '@/components/reader/PaperPicker'
-import { type SettingsTab, type ThemeMode, useUIStore } from '@/services/ui.service'
+import { type MotionPreference, type SettingsTab, type ThemeMode, useUIStore } from '@/services/ui.service'
 import { useCurrentUser, useUserService } from '@/services/user.service'
 import type { User as AccountUser } from '@/types'
 
@@ -206,7 +206,11 @@ function SettingsPanel({ initialTab, me }: { initialTab?: SettingsTab; me: Accou
           </div>
           <label className="settings-motion flex cursor-pointer items-center justify-between gap-3">
             <span className="grid gap-1"><strong>界面动效</strong><span className="text-xs text-muted-foreground">页面切换、翻章与控件动画</span></span>
-            <Switch aria-label="界面动效" checked={motion === 'full'} onCheckedChange={enabled => setMotion(enabled ? 'full' : 'off')} />
+            <select className="settings-motion-select" aria-label="界面动效" value={motion} onChange={event => setMotion(event.target.value as MotionPreference)}>
+              <option value="system">跟随系统</option>
+              <option value="full">完整动效</option>
+              <option value="off">关闭动效</option>
+            </select>
           </label>
           <div className="border-t pt-4">
             <h3 className="font-bold">站点主题</h3>

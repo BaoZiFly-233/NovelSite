@@ -12,7 +12,9 @@ export const THEME_SCRIPT = `(function(){
   var dark=state.theme==='dark'||(state.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
   var paper=(${paperPreferences.toString()})(read('zhiyuan-reader').settings);
   var root=document.documentElement;
-  root.dataset.motion=state.motion==='off'?'off':'full';
+  var motionPreference=['system','full','off'].includes(state.motion)?state.motion:'system';
+  root.dataset.motion=motionPreference==='off'||(motionPreference==='system'&&matchMedia('(prefers-reduced-motion: reduce)').matches)?'off':'full';
+  root.dataset.motionPreference=motionPreference;
   root.classList.toggle('dark',dark);
   root.dataset.theme=${JSON.stringify(colorThemes.map(option => option.id))}.includes(state.colorTheme)?state.colorTheme:'${defaultColorTheme}';
   root.dataset.paper=dark?paper.nightPaper:paper.dayPaper;
