@@ -154,16 +154,17 @@ export function useCarouselMotion({
     const token = serial.current
     waitForTravel.current?.()
     waitForTravel.current = null
+    // Always clear both the ref and React state before starting or cancelling
+    // a travel; otherwise a finished/interrupted transition leaves the track
+    // permanently marked as travelling and pauses autoplay forever.
+    travelling.current = false
+    setIsTravelling(false)
     // Invalidate autoplay before choosing the new destination. An older clock
     // must never be allowed to override a user's selection after travel ends.
     cancelClock()
     setRevision(value => value + 1)
     const target = requested < 0 ? positions.length - 1 : requested % positions.length
     const left = positions[target]!
-    if (travelling.current) {
-      travelling.current = false
-      setIsTravelling(false)
-    }
     if (!motionEnabled || Math.abs(element.scrollLeft - left) < 1) {
       element.scrollTo({ left, behavior: 'instant' })
       select(target)
@@ -182,11 +183,13 @@ export function useCarouselMotion({
       if (token !== serial.current) return
       travelling.current = false
       waitForTravel.current = null
+      setIsTravelling(false)
       select(target)
     }
     const timeout = window.setTimeout(settle, motionTokens.carousel.scrollTimeoutMs)
     element.addEventListener('scrollend', settle, { once: true })
     waitForTravel.current = () => {
+      if (finished) return
       finished = true
       clearTimeout(timeout)
       element.removeEventListener('scrollend', settle)
@@ -200,12 +203,10 @@ export function useCarouselMotion({
     serial.current += 1
     waitForTravel.current?.()
     waitForTravel.current = null
+    travelling.current = false
+    setIsTravelling(false)
     cancelClock()
     setRevision(value => value + 1)
-    if (travelling.current) {
-      travelling.current = false
-      setIsTravelling(false)
-    }
   }, [cancelClock])
 
   const settleDrag = useCallback((left: number, origin: number) => {
@@ -243,7 +244,11 @@ export function useCarouselMotion({
   useEffect(() => () => {
     serial.current += 1
     waitForTravel.current?.()
+    waitForTravel.current = null
+    travelling.current = false
+    if (clock.current) clock.current.onfinish = null
     clock.current?.cancel()
+    clock.current = null
   }, [])
 
   return {
