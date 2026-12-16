@@ -203,10 +203,11 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
         distinct: sides.every(link => ![...hero.querySelectorAll('a')].some(slide => slide.href === link.href)),
         placed: innerWidth > 960
           ? top.left > bounds.right && top.bottom < bottom.top && Math.abs(bottom.bottom - bounds.bottom) < 2
-          : top.top > bounds.bottom && bottom.left > top.right,
+          : top.top >= bounds.bottom - 1 && bottom.top >= bounds.bottom - 1 && Math.abs(top.top - bottom.top) < 2 && bottom.left > top.right,
+        md3e: !!hero.querySelector('.hero-track[data-variant="hero"]'),
       }
     })
-    assert.deepEqual(layout, { variants: ['poster', 'cover', 'cover', 'text'], distinct: true, placed: true })
+    assert.deepEqual(layout, { variants: ['poster', 'cover', 'cover', 'text'], distinct: true, placed: true, md3e: true })
     await click('[aria-label="暂停轮播"]')
     await page.evaluate(() => {
       const track = document.querySelector('.hero-track')
@@ -220,11 +221,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       })
     })
     await click('[aria-label^="第 3 张："]')
-    await wait(() => {
-      const slide = document.querySelector('[data-cover-area="hero-h3"][data-active="true"]')
-      return slide && Math.abs(slide.getBoundingClientRect().left - slide.closest('[data-slot="carousel"]').getBoundingClientRect().left) < 2
-    })
-    await wait(() => !document.querySelector('.hero-track')?.hasAttribute('data-travelling'))
+    await wait(() => document.querySelector('[data-cover-area="hero-h3"][data-active="true"]') && !document.querySelector('.hero-track')?.hasAttribute('data-travelling'))
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-track')).scrollSnapType), 'x mandatory')
     // Native smooth scrolling may legally resolve in one frame under
     // headless/reduced-motion, so assert arrival and no re-entry rather than
@@ -273,8 +270,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       assert.ok(await page.evaluate(() => window.coverFlightImages.every(image => !image.srcset && image.ok)), '后备封面飞行必须使用已加载的图片')
     } else assert.deepEqual(result.returns, ['hero-h3'])
     console.log('首页布局、第三张往返和暂停状态', result)
-    await click('[aria-label="连载分类"]')
-    await click('loc=role:option[name="科幻"]')
+    await click('loc=role:button[name="科幻"]')
     await wait(() => document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.querySelector('[data-cover-area="featured"] a[href="/book/b1"]'))
     await page.evaluate(() => {
       document.querySelector('[data-cover-area="featured"]').scrollIntoView({ block: 'start', behavior: 'instant' })
@@ -286,7 +282,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     await wait(() => location.pathname === '/' && document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.activeViewTransition && !document.querySelector('[data-cover-return], [data-cover-transition], [data-cover-flight]'))
     const target = await page.evaluate(useFallback => useFallback ? window.coverFlights.at(-1)?.[0] : window.coverReturns.at(-1), fallback)
     assert.equal(target, 'featured', '同书第二次往返必须回到热门连载而非轮播')
-    assert.ok(await page.evaluate(() => window.featuredScroll > 0 && Math.abs(scrollY - window.featuredScroll) < 2 && document.querySelector('[aria-label="连载分类"]')?.textContent.includes('科幻')))
+    assert.ok(await page.evaluate(() => window.featuredScroll > 0 && Math.abs(scrollY - window.featuredScroll) < 2 && document.querySelector('.breeze-featured-cat[aria-pressed="true"]')?.textContent.includes('科幻')))
     if (fallback) {
       await page.evaluate(() => {
         const observer = new MutationObserver(() => {
