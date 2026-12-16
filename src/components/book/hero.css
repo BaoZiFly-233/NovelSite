@@ -17,10 +17,8 @@
   scroll-snap-type: x mandatory; user-select: none; isolation: isolate;
 }
 .hero-track:is([data-dragging],[data-travelling]) { scroll-snap-type: none; }
-.breeze-hero :is([data-slot=carousel-item],.hero-progress button) {
-  --offset: clamp(-1, calc(var(--index) - var(--page, 0)), 1);
-  --fold: max(var(--offset), calc(-1 * var(--offset)));
-}
+.hero-progress button { --expanded: 0; }
+.hero-progress button[aria-current=true] { --expanded: 1; }
 .hero-track [data-slot=carousel-item] {
   flex: 0 0 100%; container-type: size; overflow: hidden; border-radius: 28px;
   scroll-snap-align: start; scroll-snap-stop: always;
@@ -56,14 +54,6 @@
 [data-hero-layout=intro] .hero-cta { color: var(--hero-accent); background: white; }
 .hero-track[data-dragging] * { cursor: grabbing; }
 [data-hero-layout=intro] .hero-glimpse { object-position: 72% center; }
-:root[data-motion=full] .hero-track .hero-copy {
-  opacity: clamp(0, 1 - var(--fold) * 2.8, 1);
-  transform: translate3d(calc(var(--offset) * -30%), calc(var(--fold) * 22px), 0);
-}
-:root[data-motion=full] .hero-track .hero-jacket {
-  transform: translateX(calc(var(--offset) * -35%)) scale(calc(1 - var(--fold) * .28));
-}
-:root[data-motion=full] .hero-track .hero-scene { transform: translateX(calc(var(--offset) * -8%)) scale(calc(1 + var(--fold) * .18)); }
 :root[data-motion=full] .hero-track [data-hero-layout=intro] .hero-scene { animation: hero-tide 8s ease-in-out infinite alternate; transform-origin: 70% 50%; }
 @keyframes hero-tide { from { scale: 1; } to { scale: 1.09; } }
 .hero-petals { position: absolute; inset: 0; pointer-events: none; }
@@ -89,12 +79,13 @@
 .hero-progress button { padding-inline: 5px; height: 40px; cursor: pointer; }
 .hero-progress span {
   display: block; overflow: hidden; height: var(--dot); border-radius: 12px;
-  width: calc(var(--length) - (var(--length) - var(--dot)) * var(--fold));
+  width: calc(var(--dot) + (var(--length) - var(--dot)) * var(--expanded));
+  transition: width 220ms var(--motion-enter);
   background: color-mix(in srgb, var(--sea) 32%, var(--paper));
 }
 .hero-progress span { display: flex; }
-.hero-progress span::before { content: ''; flex: 0 0 var(--dot); background: var(--sea); opacity: calc(1 - var(--fold)); }
-.hero-progress i { flex: 1; background: var(--sea); transform-origin: left; opacity: calc(1 - var(--fold)); }
+.hero-progress span::before { content: ''; flex: 0 0 var(--dot); background: var(--sea); opacity: calc(1 - var(--expanded)); }
+.hero-progress i { flex: 1; background: var(--sea); transform-origin: left; opacity: var(--expanded); }
 .hero-progress button[aria-current=false] i { transform: scaleX(0); }
 .hero-controls svg { width: 18px; height: 18px; }
 .dark .hero-track [data-hero-layout]:not([data-hero-layout=intro]) { background: color-mix(in srgb,var(--hero-accent) 30%,#172127); color: #f9fbfe; }
