@@ -8,7 +8,6 @@ import { BookCover } from '@/components/common/BookCover'
 import { CategoryIcon } from '@/components/common/CategoryIcon'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { AnnouncementBar } from '@/components/layout/AnnouncementBar'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { categoryIcon, SITE } from '@/config/site'
 import { usePublicBooks } from '@/hooks/use-public-books'
@@ -87,17 +86,15 @@ function Discovery() {
           </TabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-3">
-          {collection === 'featured' && <Select value={category} onValueChange={value => select({ ...selection, category: value, start: 0 })}>
-            <SelectTrigger size="sm" aria-label="连载分类" className="border-transparent bg-transparent shadow-none"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="全部">全部分类</SelectItem>
-              {snapshot?.categories?.map(item => <SelectItem key={item.id} value={item.id}>{item.parent && `${item.parent} / `}{item.id}</SelectItem>)}
-            </SelectContent>
-          </Select>}
           {books.length > 6 ? <button className="breeze-more" onClick={() => select({ ...selection, start: start ? 0 : 6 })}><RefreshCw size={14} />换一批</button> :
             <Link to="/browse" className="breeze-more">书库<ChevronRight size={14} /></Link>}
         </div>
       </div>
+      {collection === 'featured' && <div className="breeze-featured-cats no-scrollbar" role="group" aria-label="连载分类">
+        {['全部', ...(snapshot?.categories?.filter(item => !item.parent).map(item => item.id) ?? [])].map(value => (
+          <button key={value} type="button" className="breeze-featured-cat" aria-pressed={category === value} onClick={() => select({ ...selection, category: value, start: 0 })}>{value === '全部' ? '全部分类' : value}</button>
+        ))}
+      </div>}
       <FeaturedGrid books={books.slice(start, start + 6)} loading={loading} />
       {!loading && !books.length && <Link to="/browse" className="py-6 text-sm">{error ?? '暂无作品，去书库看看'}</Link>}
     </section>

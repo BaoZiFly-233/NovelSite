@@ -500,3 +500,8 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
   .detail-actions > :first-child { flex-basis: 100%; }
   .detail-actions > :nth-child(2) { flex: 1; }
 }
+
+.breeze-featured-cats { display: flex; gap: 6px; overflow-x: auto; margin: -6px 0 14px; padding: 2px 0; }
+.breeze-featured-cat { flex: none; padding: 6px 13px; border-radius: 999px; font-size: 12px; color: var(--quiet); background: color-mix(in srgb, var(--sea) 7%, transparent); transition: background-color 180ms, color 180ms, border-radius 260ms var(--shape-ease), scale 180ms var(--shape-ease); }
+.breeze-featured-cat[aria-pressed=true] { color: var(--sea); background: color-mix(in srgb, var(--sea) 16%, transparent); font-weight: 600; }
+.breeze-featured-cat:active { scale: .96; }
