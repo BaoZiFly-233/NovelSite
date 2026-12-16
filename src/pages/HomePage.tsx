@@ -1,6 +1,7 @@
 import { ArrowRight, ArrowUpRight, ChevronRight, Clock3, RefreshCw, Sparkles, Trophy } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router'
+
 import { HeroCarousel } from '@/components/book/HeroCarousel'
 import { BookCard } from '@/components/book/BookCard'
 import { BookCover } from '@/components/common/BookCover'
@@ -13,6 +14,7 @@ import { categoryIcon, SITE } from '@/config/site'
 import { usePublicBooks } from '@/hooks/use-public-books'
 import { useContentSnapshot } from '@/lib/content-context'
 import { RouteLink as Link } from '@/lib/RouteLink'
+import { useMotionMode } from '@/lib/route-motion'
 import { formatCount, formatLength } from '@/lib/utils'
 import { useBooks } from '@/services/book.service'
 import type { Book } from '@/types'
@@ -42,6 +44,18 @@ function useHomeSections() {
   }, [snapshot, books])
 }
 
+
+const MotionFeaturedGrid = lazy(() => import('@/motion/FeaturedGrid'))
+
+function FeaturedGrid({ books, loading }: { books: Book[]; loading: boolean }) {
+  const enabled = useMotionMode() === 'full'
+  const fallback = <div className="breeze-books" aria-busy={loading}>
+    {books.map(book => <div key={book.id}><BookCard book={book} openDetail /></div>)}
+    {loading && Array.from({ length: 6 }, (_, index) => <div className="aspect-[2/3] rounded-xl bg-muted" key={index} />)}
+  </div>
+  if (!enabled) return fallback
+  return <Suspense fallback={fallback}><MotionFeaturedGrid books={books} loading={loading} /></Suspense>
+}
 
 function Discovery() {
   const snapshot = useContentSnapshot()
@@ -84,10 +98,7 @@ function Discovery() {
             <Link to="/browse" className="breeze-more">书库<ChevronRight size={14} /></Link>}
         </div>
       </div>
-      <div key={`${collection}-${category}-${start}`} className="breeze-books" aria-busy={loading}>
-        {books.slice(start, start + 6).map(book => <BookCard key={book.id} book={book} openDetail />)}
-        {loading && Array.from({ length: 6 }, (_, index) => <div className="aspect-[2/3] animate-pulse rounded-xl bg-muted" key={index} />)}
-      </div>
+      <FeaturedGrid books={books.slice(start, start + 6)} loading={loading} />
       {!loading && !books.length && <Link to="/browse" className="py-6 text-sm">{error ?? '暂无作品，去书库看看'}</Link>}
     </section>
   )

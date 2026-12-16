@@ -399,15 +399,10 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 .breeze-rank:nth-of-type(-n+3) b { color: #e48b2b; }
 .breeze-rank:first-of-type b { color: #e45f7c; }
 .breeze footer { color: var(--quiet); }
-.breeze-books > div, .catalog-results { transition: translate 340ms var(--motion-enter), opacity 210ms ease-out; }
-.breeze-books > div:nth-child(2) { transition-delay: 24ms; }
-.breeze-books > div:nth-child(3) { transition-delay: 48ms; }
-.breeze-books > div:nth-child(4) { transition-delay: 72ms; }
-.breeze-books > div:nth-child(5) { transition-delay: 96ms; }
-.breeze-books > div:nth-child(6) { transition-delay: 120ms; }
-@starting-style {
-  .breeze-books > div, .catalog-results { translate: 0 9px; opacity: .35; }
-}
+/* Featured cards use one scoped Motion lifecycle. Other catalog routes retain
+   the cheap CSS enter transition, never stacked on a Motion-controlled grid. */
+.catalog-results { transition: translate 340ms var(--motion-enter), opacity 210ms ease-out; }
+@starting-style { .catalog-results { translate: 0 9px; opacity: .35; } }
 :root[data-motion='full'] :is(.breeze-categories a,.breeze-lead aside a,.breeze-more,.catalog-format a) { transition: scale 280ms var(--shape-ease), color 160ms, background-color 180ms; }
 :root[data-motion='full'] :is(.breeze-categories a,.breeze-lead aside a,.breeze-more,.catalog-format a):active { scale: .96; transition-duration: 85ms; }
 :root[data-motion='full'] .library-book:active .library-art { transform: scale(.965); transition-duration: 95ms; }
