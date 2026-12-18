@@ -41,6 +41,20 @@ interface GeometryBlock {
 
 const GEOMETRY_BLOCK_SIZE = 40
 
+function matchesChapter(progress: ReadProgress | undefined, chapter: Chapter) {
+  return progress?.chapterId ? progress.chapterId === chapter.id : progress?.chapterIndex === chapter.index
+}
+
+function linkedIndex(target: string | null, count: number) {
+  if (target === 'end') return count - 1
+  const index = target && /^\d+$/.test(target) ? Number(target) : -1
+  return index < count ? index : -1
+}
+
+function validIndex(index: number | null | undefined, count: number) {
+  return index != null && Number.isInteger(index) && index >= 0 && index < count ? index : -1
+}
+
 export function useReadingPosition(chapter: Chapter | undefined, target: string | null, comicMode?: 'strip' | 'single', enabled = true) {
   const userId = useUserService((state) => state.currentUserId)
   const ready = useBookService((state) => state.status === 'ready')
@@ -63,18 +77,25 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
   const lastVisit = useRef('')
   const lastTarget = useRef('')
   const [comicPage, setComicPage] = useState<{ chapterId: string; index: number }>()
-  const lastPage = Math.max(0, (chapter?.illustrations?.length ?? 0) - 1)
+  const pageCount = chapter?.illustrations?.length ?? 0
+  const requestedPage = linkedIndex(target, pageCount)
+  const savedPage = useReaderService(state => {
+    if (!comicMode || !chapter || target === 'start' || requestedPage >= 0) return -1
+    const saved = state.progress[chapter.bookId]
+    return matchesChapter(saved, chapter) ? validIndex(saved?.paraIndex, pageCount) : -1
+  })
   const page = comicPage && comicPage.chapterId === chapter?.id
-    ? Math.min(comicPage.index, lastPage)
-    : target === 'end' ? lastPage : 0
+    ? Math.max(0, Math.min(comicPage.index, pageCount - 1))
+    : Math.max(0, requestedPage, savedPage)
   const seek = useRef<(index: number) => void>(() => {})
 
   useEffect(() => {
+    publishPercent(0)
     if (!chapter || !ready || !enabled) return
     const token = getApiToken()
     if (!!token !== !!userId) return
     const { bookId, id } = chapter
-    const paragraphs = Array.from(document.querySelectorAll<HTMLElement>('article [data-para]'))
+    const paragraphs = Array.from(document.querySelectorAll<HTMLElement>('[data-reading-body] .reader-paragraph, [data-reading-body] figure[data-para]'))
     const readingBody = paragraphs[0]?.closest<HTMLElement>('[data-reading-body]') ?? null
     // 按块缓存段落坐标：content-visibility:auto 或局部排版变化只重建受影响块，
     // 后续块仅平移 block.top/bottom，滚动时不再整章读取布局。
@@ -141,13 +162,6 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       }
       return { blocks: blocks!, range }
     }
-    const paragraphAt = (index: number) => {
-      const current = ensureGeometry().blocks
-      const block = current[Math.floor(index / GEOMETRY_BLOCK_SIZE)]
-      if (!block || index < block.start || index >= block.end) return undefined
-      const entry = block.entries[index - block.start]!
-      return { top: block.top + entry.top, bottom: block.top + entry.bottom, height: entry.height }
-    }
     const locateParagraph = (threshold: number, includeEqual: boolean) => {
       const current = ensureGeometry().blocks
       if (!current.length) return null
@@ -194,12 +208,11 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     const progress = useReaderService.getState().progress[bookId]
     const targetKey = `${userId}:${id}:${target}`
     const resume = target !== 'start' || lastTarget.current === targetKey
-    const saved = resume && (progress?.chapterId === id || (!progress?.chapterId && progress?.chapterIndex === chapter.index)) ? progress : undefined
-    const linked = comicMode && lastTarget.current === targetKey ? undefined : target === 'end' ? paragraphs.at(-1) : target !== null && /^\d+$/.test(target) ? paragraphs[Number(target)] : undefined
-    const anchorIndex = saved?.paraIndex == null ? -1 : saved.paraIndex
-    const linkedIndex = linked ? paragraphs.indexOf(linked) : -1
-    const anchorIndexValid = anchorIndex >= 0 && anchorIndex < paragraphs.length ? anchorIndex : -1
-    let currentPage = Math.max(0, linkedIndex >= 0 ? linkedIndex : anchorIndexValid >= 0 ? anchorIndexValid : paragraphs.length ? 0 : 0)
+    const saved = resume && matchesChapter(progress, chapter) ? progress : undefined
+    const destination = comicMode && lastTarget.current === targetKey ? -1 : linkedIndex(target, paragraphs.length)
+    const linked = paragraphs[destination]
+    const anchorIndexValid = validIndex(saved?.paraIndex, paragraphs.length)
+    let currentPage = destination >= 0 ? destination : Math.max(0, anchorIndexValid)
     const visit = `${userId}:${id}`
     if (lastVisit.current !== visit) {
       lastVisit.current = visit
@@ -209,7 +222,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
           await apiRequest(path, 'POST')
           if (token !== getApiToken() || userId !== useUserService.getState().currentUserId) return
           const item = { bookId, chapterId: id, chapterIndex: chapter.index, chapterTitle: chapter.title, at: new Date().toISOString() }
-          useBookService.setState((state) => ({ history: [item, ...state.history.filter((entry) => entry.bookId !== bookId)].slice(0, 60) }))
+          useBookService.setState((state) => ({ history: [item, ...state.history.filter((entry) => entry.bookId !== bookId)].slice(0, 60), detailsStatus: 'idle' }))
         })
       } else void publicRequest(path, 'POST').catch(() => {})
     }
@@ -219,8 +232,18 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     let previous = 0
     // 首次恢复阅读位置时浏览器可能延迟触发 scroll，先同步 previous，避免误判为向下滚动而藏起顶栏。
     let suppressBar = true
+    const anchor = comicMode ? undefined : linked ?? paragraphs[anchorIndexValid]
+    anchor?.setAttribute('data-read-anchor', '')
+    const alignAnchor = () => {
+      if (!anchor) return
+      const rect = anchor.getBoundingClientRect()
+      const delta = linked ? rect.top + (rect.height - window.innerHeight) / 2
+        : rect.top + rect.height * (saved?.paraOffset ?? 0) - 64
+      if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, behavior: 'instant' })
+    }
     const releaseBar = () => { suppressBar = false }
     const barTimer = window.setTimeout(releaseBar, 900)
+    window.addEventListener('pointerdown', releaseBar, { passive: true, once: true })
     window.addEventListener('wheel', releaseBar, { passive: true, once: true })
     window.addEventListener('touchmove', releaseBar, { passive: true, once: true })
     window.addEventListener('keydown', releaseBar, { once: true })
@@ -244,6 +267,10 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
           return
         }
         dirtyBlocks.add(blockIndex)
+      }
+      if (pending && suppressBar && anchor) {
+        alignAnchor()
+        scroll()
       }
     })
     if (observer) {
@@ -299,7 +326,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       if (!item) return
       currentPage = index
       if (comicMode === 'single') {
-        if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' })
+        if (initial && window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' })
         item.querySelector('.comic-image')?.scrollTo({ left: 0, top: 0, behavior: 'instant' })
       } else {
         const top = initial && index === 0 && !linked ? 0 : window.scrollY + item.getBoundingClientRect().top - 70
@@ -307,21 +334,15 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       }
       snappedAt = window.scrollY
       markAllDirty()
-      scroll()
+      if (!initial && comicMode === 'single') measure()
+      else scroll()
     }
     seek.current = seekPage
     const frame = window.requestAnimationFrame(() => {
       lastTarget.current = targetKey
       if (comicMode) seekPage(currentPage, true)
-      else if (linked) linked.scrollIntoView({ block: 'center', behavior: 'instant' })
-      else {
-        const cache = ensureGeometry()
-        const anchorGeometry = anchorIndexValid >= 0 ? paragraphAt(anchorIndexValid) : undefined
-        const top = anchorGeometry
-          ? anchorGeometry.top + (saved?.paraOffset ?? 0) * anchorGeometry.height - 64
-          : (saved?.percent ?? 0) / 100 * cache.range
-        window.scrollTo({ top, behavior: 'instant' })
-      }
+      else if (anchor) alignAnchor()
+      else window.scrollTo({ top: (saved?.percent ?? 0) / 100 * ensureGeometry().range, behavior: 'instant' })
       previous = window.scrollY
       setBarVisible(true)
       measure()
@@ -331,9 +352,11 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     document.addEventListener('visibilitychange', hide)
     window.addEventListener('pagehide', flush)
     return () => {
+      anchor?.removeAttribute('data-read-anchor')
       seek.current = () => {}
       observer?.disconnect()
       window.clearTimeout(barTimer)
+      window.removeEventListener('pointerdown', releaseBar)
       window.removeEventListener('wheel', releaseBar)
       window.removeEventListener('touchmove', releaseBar)
       window.removeEventListener('keydown', releaseBar)

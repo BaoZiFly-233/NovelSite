@@ -1,11 +1,14 @@
 import { Images, MessageCircle } from 'lucide-react'
-import useEmblaCarousel from 'embla-carousel-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type Ref, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Slider } from '@/components/ui/slider'
 import { assetUrl } from '@/lib/api'
-import { useMotionMode } from '@/lib/route-motion'
+import { galleryIntent } from '@/hooks/use-chapter-gallery'
+import { canPrefetch } from '@/lib/preload'
+import { useSwipeIntent } from '@/hooks/use-swipe-intent'
+import { useComicTurn, type ComicTurn } from '@/hooks/use-comic-turn'
+import { useBookService } from '@/services/book.service'
 import { useReaderService } from '@/services/reader.service'
 import type { ParaStat } from '@/services/social.service'
 import type { Chapter } from '@/types'
@@ -28,10 +31,10 @@ export function ComicNavigator({ chapter, page, seek }: PageControls) {
     return () => cancelAnimationFrame(frame)
   }, [highlighted, open])
   return <Popover open={open} onOpenChange={value => { setOpen(value); setPreview(null) }}>
-    <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="缩略图" title="缩略图"><Images /></Button></PopoverTrigger>
+    <PopoverTrigger render={<Button variant="ghost" size="icon" aria-label="缩略图" title="缩略图"><Images /></Button>} />
     <PopoverContent align="end" className="reader-root w-[min(24rem,calc(100vw-24px))] space-y-3" aria-label="浏览画页">
       <div className="flex items-center justify-between text-sm"><strong>本话画页</strong><span className="tabular-nums" aria-live="polite">{highlighted + 1} / {pages.length}</span></div>
-      <div className="flex gap-2 overflow-x-auto pb-1" ref={strip}>
+      <div className="flex gap-2 overflow-x-auto pb-1" ref={strip} data-reveal-list="option">
         {pages.map((image, index) => <button key={index} aria-label={`跳至第 ${index + 1} 页`} aria-current={index === highlighted ? 'page' : undefined}
           className="w-20 shrink-0 rounded-xl border-2 border-transparent p-1 text-xs transition-colors hover:bg-muted aria-[current]:border-primary aria-[current]:text-primary"
           onClick={() => { seek(index); setOpen(false) }}>
@@ -44,7 +47,13 @@ export function ComicNavigator({ chapter, page, seek }: PageControls) {
   </Popover>
 }
 
+export type { ComicTurn }
+
 interface ComicPagesProps extends PageControls {
+  turnRef: Ref<ComicTurn>
+  onWaiting: (index: number | null) => void
+  seek: (index: number, discuss?: boolean) => void
+  resume: boolean
   stats: Record<number, ParaStat>
   active: number | null
   quiet: boolean
@@ -52,49 +61,51 @@ interface ComicPagesProps extends PageControls {
   openGallery: (trigger: HTMLButtonElement) => void
 }
 
-export function ComicPages({ chapter, page, seek, stats, active, quiet, onSelect, openGallery }: ComicPagesProps) {
+export function ComicPages({ chapter, page, seek, stats, active, quiet, onSelect, openGallery, resume, turnRef, onWaiting }: ComicPagesProps) {
+  const loading = useBookService(state => state.status === 'loading')
+  const resolving = resume && loading
   const { comicMode, comicFit, showParaCount } = useReaderService(state => state.settings)
   const single = comicMode === 'single'
-  const track = useRef<HTMLDivElement>(null)
-  const [startIndex] = useState(() => Math.min(page, chapter.illustrations!.length - 1))
-  const motion = useMotionMode()
-  const [viewport, carousel] = useEmblaCarousel({
-    active: single, startIndex, align: 'start', loop: false, duration: motion === 'full' ? 22 : 0,
-    watchFocus: false, watchDrag: comicFit !== 'original',
+  const { viewport, track, keepImage, swipe } = useComicTurn({
+    turnRef, single, resolving, page, count: chapter.illustrations!.length, seek, onWaiting,
   })
-  useLayoutEffect(() => {
-    const container = track.current
-    if (!single || !container) return
-    const slide = container.children[page]
-    if (!slide) return
-    const resize = () => {
-      const height = slide.getBoundingClientRect().height
-      if (height > 0) container.style.height = `${height}px`
+  const [warmPage, setWarmPage] = useState<number>()
+  const warm = warmPage === page
+  useEffect(() => {
+    if (!single || resolving) return
+    const image = track.current?.children[page]?.querySelector('img')
+    const sync = () => setWarmPage(canPrefetch() && image?.complete && image.naturalWidth > 0 ? page : undefined)
+    image?.addEventListener('load', sync)
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener('online', sync)
+    window.addEventListener('offline', sync)
+    return () => {
+      image?.removeEventListener('load', sync)
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('online', sync)
+      window.removeEventListener('offline', sync)
     }
-    resize()
-    const observer = new ResizeObserver(resize)
-    observer.observe(slide)
-    return () => observer.disconnect()
-  }, [single, page])
-  useLayoutEffect(() => {
-    if (!single || !carousel) return
-    const current = carousel.selectedScrollSnap()
-    if (current !== page) carousel.scrollTo(page, motion !== 'full' || Math.abs(current - page) > 1)
-    const selected = () => {
-      const index = carousel.selectedScrollSnap()
-      if (index !== page) seek(index)
+  }, [single, resolving, page, track])
+  useEffect(() => {
+    if (!single || !warm) return
+    for (const index of [page - 1, page + 1]) {
+      const image = track.current?.children[index]?.querySelector('img')
+      if (image) void image.decode().catch(() => undefined)
     }
-    carousel.on('select', selected)
-    return () => { carousel.off('select', selected) }
-  }, [carousel, single, page, seek, motion])
+  }, [page, single, warm, track])
+  const handlers = useSwipeIntent(target => single && comicFit !== 'original' && !!target.closest('.comic-image'), swipe)
 
-  return <div className="comic-pages" data-reading-body data-mode={comicMode} data-fit={comicFit} ref={viewport}>
+  return <div className="comic-pages" data-reading-body data-resolving={resolving || undefined} data-mode={comicMode} data-fit={comicFit} ref={viewport} {...handlers}>
     <div className="comic-track" ref={track}>
     {chapter.illustrations!.map((image, index) => <figure key={index} inert={single && index !== page} data-para={index}>
       <div className="comic-image">
-        <button type="button" className="reader-illustration block w-full cursor-zoom-in" aria-haspopup="dialog" aria-label={`放大第 ${index + 1} 页`} onClick={event => openGallery(event.currentTarget)}>
-          <img src={assetUrl(image.url)} alt={image.caption || `${chapter.title} · 第 ${index + 1} 页`} width={image.width} height={image.height}
-            draggable={false} loading={Math.abs(index - page) <= 1 ? 'eager' : 'lazy'} decoding="async" />
+        <button type="button" className="reader-illustration block w-full cursor-zoom-in" aria-haspopup="dialog"
+          style={resolving && page === index ? { '--comic-aspect': `${image.width} / ${image.height}` } as CSSProperties : undefined}
+          aria-label={`放大第 ${index + 1} 页`} {...galleryIntent} onClick={event => openGallery(event.currentTarget)}>
+          <img data-gallery-src={assetUrl(image.url)} src={keepImage(index, warm) ? assetUrl(image.url) : undefined}
+            fetchPriority={index === page ? 'high' : 'low'} alt={image.caption || `${chapter.title} · 第 ${index + 1} 页`} width={image.width} height={image.height}
+            draggable={false} loading={!resolving && (single || index === page) ? 'eager' : 'lazy'} decoding="async" />
         </button>
       </div>
       {!quiet && <figcaption className="flex items-center justify-between gap-3 py-1 font-sans text-xs text-muted-foreground">

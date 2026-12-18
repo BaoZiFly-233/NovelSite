@@ -11,21 +11,26 @@
 }
 .reader-tools, .reader-column { grid-area: 1 / 1; }
 .comic-pages[data-mode=strip] figure + figure { margin-top: 12px; }
-.comic-image { overflow-x: auto; }
+.comic-pages[data-fit=original] .comic-image { overflow-x: auto; }
 .comic-pages img { display: block; width: 100%; height: auto; margin: auto; }
+:root[data-guest-resume] .comic-pages[data-resolving] img[src] { display: none; }
+:root[data-guest-resume] .comic-pages[data-resolving] .reader-illustration {
+  aspect-ratio: var(--comic-aspect);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
 .comic-pages[data-fit=screen] img { max-height: calc(100dvh - 174px); object-fit: contain; }
 .comic-pages[data-fit=original] img { width: auto; max-width: none; }
 .comic-pages[data-mode=single] {
   overflow: clip;
   user-select: none;
 }
-.comic-pages[data-mode=single]:not([data-fit=original]) { touch-action: pan-y pinch-zoom; }
+.comic-pages[data-mode=single]:not([data-fit=original]) .comic-image { touch-action: pan-y pinch-zoom; }
 .comic-pages[data-mode=single] .comic-track {
   display: flex;
   align-items: flex-start;
 }
 :root[data-motion=full] .comic-pages[data-mode=single] .comic-track {
-  transition: height 320ms var(--motion-enter);
+  transition: height var(--motion-flight) var(--motion-enter);
 }
 .comic-pages[data-mode=single] figure {
   flex: 0 0 100%;
@@ -33,7 +38,7 @@
 }
 .comic-pages[data-mode=single] .comic-image { display: flex; }
 .comic-pages[data-mode=single] .reader-illustration { flex: none; margin: auto; }
-.comic-pages[data-mode=single][data-fit=screen] img { max-height: max(108px, calc(100dvh - var(--reader-top) - 162px - env(safe-area-inset-bottom))); }
+.comic-pages[data-mode=single][data-fit=screen] :is(img, .reader-illustration) { max-height: max(108px, calc(100dvh - var(--reader-top) - 162px - env(safe-area-inset-bottom))); }
 .comic-pages[data-mode=single][data-fit=original] .reader-illustration { width: max-content; }
 .comic-pages[data-mode=single] figcaption { min-height: 36px; }
 .reader-layout[data-single] .chapter-nav { margin-top: 16px; }
@@ -52,19 +57,7 @@
   justify-content: space-between;
   gap: 12px;
 }
-.chapter-rating.breeze-m3 {
-  --md-sys-color-secondary-container: color-mix(in oklab, var(--primary) 8%, var(--reader-bg));
-  --md-sys-color-on-secondary-container: var(--reader-fg);
-}
-.chapter-rating.breeze-m3 > button {
-  padding-inline: 15px;
-  gap: 6px;
-  font: 500 14px/20px var(--font-sans);
-}
-.chapter-rating.breeze-m3 > button[aria-checked=true] {
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
+.chapter-rating .m3e-button { --m3e-button-padding-inline: 15px; --m3e-button-icon-spacing: 6px; }
 .chapter-comments .breeze-m3 svg.lucide { fill: none; }
 .chapter-comments .chapter-login {
   width: 100%;
@@ -76,10 +69,10 @@
   .chapter-comment-heading { display: grid; grid-template-columns: 1fr auto; }
   .chapter-feedback { display: contents; }
   .chapter-rating.breeze-m3 { grid-column: 1 / -1; }
-  .chapter-rating.breeze-m3 > button { flex: 1; padding-inline: 4px; height: 44px; }
+  .chapter-rating.breeze-m3 > button { flex: 1; --m3e-button-padding-inline: 4px; }
 }
 @container (max-width: 320px) {
-  .chapter-rating.breeze-m3 > button { gap: 3px; font-size: 13px; }
+  .chapter-rating.breeze-m3 > button { --m3e-button-icon-spacing: 3px; font-size: 13px; }
 }
 .chapter-nav {
   display: grid;
@@ -102,6 +95,15 @@
   font: inherit;
   white-space: nowrap;
 }
+.chapter-nav .m3e-button__container {
+  min-width: 0;
+  height: 100%;
+  padding-inline: 0;
+  gap: 5px;
+  font: inherit;
+  border-radius: inherit;
+}
+.chapter-nav .m3e-button:is(:first-child,:nth-child(3)) .m3e-button__container { background: transparent; color: inherit; }
 .chapter-nav.breeze-m3 svg.lucide { fill: none; }
 .chapter-nav.breeze-m3 > :first-child { border-radius: 28px 7px 7px 28px; background: var(--muted); color: var(--foreground); }
 .chapter-nav.breeze-m3 > :nth-child(3) { border-radius: 7px 28px 28px 7px; background: var(--primary); color: var(--primary-foreground); }
@@ -125,7 +127,7 @@
 .chapter-preview:last-child { grid-column: 3; }
 @media (max-width: 359px) {
   .chapter-nav { font-size: 13px; }
-  .chapter-nav.breeze-m3 > :is(a, button) { gap: 0; }
+  .chapter-nav.breeze-m3 > :is(a, button), .chapter-nav .m3e-button__container { gap: 0; }
 }
 .reader-column { padding-inline: var(--gutter); padding-top: var(--reader-top); }
 .reader-drawer.reader-root { background: var(--reader-surface); overscroll-behavior: contain; }

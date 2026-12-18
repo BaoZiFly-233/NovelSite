@@ -1,6 +1,6 @@
 import { MessageCircle, Star, ThumbsUp, Trash2 } from 'lucide-react'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
@@ -14,7 +14,8 @@ import { levelOf } from '@/services/level.service'
 import { useSocialService } from '@/services/social.service'
 import { useCurrentUser, useUser } from '@/services/user.service'
 import type { Review } from '@/types'
-import { CommentThread } from '../social/CommentThread'
+
+const CommentThread = lazy(() => import('../social/CommentThread').then(module => ({ default: module.CommentThread })))
 
 export function Stars({ value, className }: { value: number; className?: string }) {
   return (
@@ -47,7 +48,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
   const isMine = me?.id === review.authorId
 
   return (
-    <article className={cn('rounded-lg border border-border/70 bg-card p-4', className)}>
+    <article data-reveal="row" className={cn('rounded-lg border border-border/70 bg-card p-4', className)}>
       <header className="flex items-center gap-2.5">
         <UserAvatar user={author} size="sm" link />
         <div className="min-w-0 flex-1">
@@ -97,7 +98,7 @@ export function ReviewCard({ review, showBook = false, className }: ReviewCardPr
 
       {open && (
         <div className="mt-3 border-t border-border/60 pt-3">
-          <CommentThread targetType="review" targetId={review.id} ownerId={review.authorId} initialCount={3} onTotal={setTotal} />
+          <Suspense fallback={<p data-loading-placeholder="" role="status" className="py-3 text-sm text-muted-foreground">正在加载回复…</p>}><CommentThread targetType="review" targetId={review.id} ownerId={review.authorId} initialCount={3} onTotal={setTotal} /></Suspense>
         </div>
       )}
     </article>

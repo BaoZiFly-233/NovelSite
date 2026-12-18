@@ -1,8 +1,7 @@
 import { Bookmark, BookOpen, ChevronDown, ChevronRight } from 'lucide-react'
-import { MaterialList, MaterialListItem } from '@/components/ui/material-list'
+import { ListItem } from '@/components/ui/list-item'
 import { RouteLink } from '@/lib/RouteLink'
 import { toggleVolume } from '@/lib/chapter-volume'
-import { useRouteNavigate } from '@/lib/route-motion'
 import type { ChapterMeta } from '@/services/book.service'
 import { splitChapterTitle } from '@/lib/chapter-title'
 import './chapter-directory.css'
@@ -17,7 +16,6 @@ interface ChapterDirectoryProps {
 }
 
 export function ChapterDirectory({ chapters, bookId, currentId, currentRef, onClose, partial }: ChapterDirectoryProps) {
-  const navigate = useRouteNavigate()
   const groups: ChapterMeta[][] = []
   for (const chapter of chapters) {
     const last = groups.at(-1)
@@ -47,32 +45,27 @@ export function ChapterDirectory({ chapters, bookId, currentId, currentRef, onCl
           </RouteLink>
         </li>
       })}
-    </ul> : <MaterialList key={id} className="breeze-m3 chapter-list" variant="segmented" aria-label={volume || '章节'}>
+    </ul> : <ul key={id} className="chapter-list" aria-label={volume || '章节'}>
       {group.map(chapter => {
         const active = chapter.id === currentId
         const { label, name } = splitChapterTitle(chapter.title)
-        const href = `/read/${bookId}/${chapter.id}`
-        return <MaterialListItem key={chapter.id} href={href} selected={active}
-          ref={active ? element => currentRef(element?.querySelector('a') ?? null) : undefined}
-          aria-current={active ? 'location' : undefined}
-          aria-label={active ? `${chapter.title}，读至此处` : chapter.title}
-          title={chapter.title}
-          onClick={event => {
-            if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-            event.preventDefault()
-            navigate(href)
-          }}
-          headline={<span id={`chapter-${chapter.id}`} className="chapter-name">{name}</span>}
-          supportingText={<span className="chapter-meta">
-            {label && <span>{label}</span>}
-            <span>{chapter.pageCount ? `${chapter.pageCount} 页` : `${chapter.wordCount.toLocaleString('zh-CN')} 字`}</span>
-            {chapter.isDemo && <span>演示</span>}
-            {active && <strong>读至此处</strong>}
-          </span>}
-          trailing={active ? <span className="chapter-bookmark"><Bookmark size={16} fill="currentColor" /></span> : <ChevronRight className="chapter-arrow" size={17} />}
-        />
+        return <li key={chapter.id}>
+          <RouteLink to={`/read/${bookId}/${chapter.id}`} ref={active ? currentRef : undefined}
+            aria-current={active ? 'location' : undefined} title={chapter.title}
+            aria-label={active ? `${chapter.title}，读至此处` : chapter.title}>
+            <ListItem headline={<span id={`chapter-${chapter.id}`} className="chapter-name">{name}</span>}
+              supportingText={<span className="chapter-meta">
+                {label && <span>{label}</span>}
+                <span>{chapter.pageCount ? `${chapter.pageCount} 页` : `${chapter.wordCount.toLocaleString('zh-CN')} 字`}</span>
+                {chapter.isDemo && <span>演示</span>}
+                {active && <strong>读至此处</strong>}
+              </span>}
+              trailingContent={active ? <span className="chapter-bookmark"><Bookmark size={16} fill="currentColor" /></span> : <ChevronRight className="chapter-arrow" size={17} />}
+            />
+          </RouteLink>
+        </li>
       })}
-    </MaterialList>
+    </ul>
     if (!volume) return items
     return <details key={id} open className="chapter-volume">
       <summary onClick={toggleVolume}>

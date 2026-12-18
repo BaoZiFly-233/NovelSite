@@ -3,7 +3,7 @@ import { useLoaderData } from 'react-router'
 
 import { ContentProvider } from '@/lib/content-context'
 import ReaderPage from '@/pages/ReaderPage'
-import { cachedChapter, chapterSnapshot } from '@/lib/chapter-cache'
+import { chapterForNavigation, chapterSnapshot } from '@/lib/chapter-cache'
 
 import { publicHeaders } from '../lib/cache'
 import { loadRead } from '../lib/data.server'
@@ -23,12 +23,11 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   }
 }
 
-export async function clientLoader({ params, serverLoader }: ClientLoaderFunctionArgs) {
-  const payload = cachedChapter(params.chapterId ?? '')
-  if (payload && payload.book.id === params.bookId) {
-    return { chapterId: payload.chapter.id, chapter: payload.chapter, book: chapterSnapshot(payload).bookById![payload.book.id]!, snapshot: chapterSnapshot(payload) }
-  }
-  return serverLoader<typeof loader>()
+export async function clientLoader({ params, serverLoader, request }: ClientLoaderFunctionArgs) {
+  const payload = await chapterForNavigation(params.bookId ?? '', params.chapterId ?? '', request.signal)
+  if (!payload) return serverLoader<typeof loader>()
+  const snapshot = chapterSnapshot(payload)
+  return { chapterId: payload.chapter.id, chapter: payload.chapter, book: snapshot.bookById![payload.book.id]!, snapshot }
 }
 
 export default function ReadRoute() {

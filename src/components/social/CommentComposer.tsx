@@ -12,7 +12,7 @@ import type { Comment } from '@/types'
 import { commentMediaLimit, inlineComment, stickerLimit, stickerSlot, tiebaFaces, type CommentMedia } from '../../../shared/contracts/comment'
 import { Textarea } from '@/components/ui/textarea'
 import { circleTopics } from '../../../shared/contracts/comment'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PanelSelect } from '@/components/ui/panel-select'
 
 const CommentEditor = lazy(() => import('./CommentEditor').catch(() => ({ default: BasicEditor })))
 
@@ -197,10 +197,9 @@ export function CommentComposer({ userId, target, placeholder, reply, onReply, o
     {editing && <div className="flex items-center justify-between px-3 pt-2 text-xs text-primary">编辑评论<button disabled={sending} aria-label="取消编辑" onClick={() => { saveCommentDraft(draftKey, { text: '', media: [], attempt: null }); onReply(null) }}><X className="size-4" /></button></div>}
     {changed && <div className="px-3 pt-2 text-xs" role="status">正文已修订，请核对草稿对应的段落。<Button size="sm" variant="ghost" onClick={() => setDraftVersion(target.chapterVersion)}>已核对</Button></div>}
     {canShare && <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
-      <Select value={topic ?? 'none'} disabled={sending} onValueChange={value => setTopic(value === 'none' ? undefined : value)}>
-        <SelectTrigger size="sm" aria-label="同好广场话题"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="none">仅在本章讨论</SelectItem>{circleTopics.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
-      </Select>
+      <PanelSelect compact label="同好广场话题" value={topic ?? 'none'} disabled={sending}
+        onChange={value => setTopic(value === 'none' ? undefined : value)}
+        items={[{ value: 'none', label: '仅在本章讨论' }, ...circleTopics.map(value => ({ value, label: value }))]} />
       {topic ? '发布后将在同好广场公开' : '选择话题可同步到同好广场'}
     </div>}
     <Suspense fallback={<div className="min-h-14 px-3 py-2 text-sm text-muted-foreground">{placeholder}</div>}>
@@ -218,18 +217,18 @@ export function CommentComposer({ userId, target, placeholder, reply, onReply, o
     </div>)}</div>}
     <div className="flex items-center gap-0.5 px-1.5 py-1.5 text-muted-foreground">
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild><Button variant="ghost" size="icon-sm" disabled={sending} title="贴吧表情" aria-label="插入表情"><Smile /></Button></PopoverTrigger>
-        <PopoverContent align="start" side="top" className="comment-faces flex max-h-[min(52dvh,var(--radix-popover-content-available-height))] w-[min(342px,94vw)] flex-col gap-2 overflow-auto p-3" data-reader-panel="" data-vaul-no-drag="" onCloseAutoFocus={event => { if (!personal) event.preventDefault() }}>
+        <PopoverTrigger render={<Button variant="ghost" size="icon-sm" disabled={sending} title="贴吧表情" aria-label="插入表情"><Smile /></Button>} />
+        <PopoverContent align="start" side="top" className="comment-faces flex max-h-[min(52dvh,var(--available-height))] w-[min(342px,94vw)] flex-col gap-2 overflow-auto p-3" data-reader-panel="" data-vaul-no-drag="" finalFocus={!!personal}>
           <div className="flex items-center gap-1 text-sm">
             <button className="px-1.5 py-1 aria-pressed:font-semibold aria-pressed:text-primary" aria-pressed={!personal} onClick={() => setPersonal(false)}>贴吧表情</button>
             <button className="px-1.5 py-1 aria-pressed:font-semibold aria-pressed:text-primary" aria-pressed={personal} onClick={() => setPersonal(true)}>我的收藏</button>
           </div>
           {(personal ? full : inlineFull) && <span role="status" className="text-xs text-muted-foreground">{personal ? '图片已满' : `最多插入 ${stickerLimit} 个行内表情`}</span>}
           {!personal ? <><input type="search" className="w-full rounded-md bg-muted px-3 py-1.5 text-sm" value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索贴吧表情" aria-label="搜索贴吧表情" />
-            <div className="grid grid-cols-7 gap-1 overflow-y-auto overscroll-contain">{Array.from(tiebaFaces, ([url, name]) => name.includes(search.trim()) && <button key={url} disabled={inlineFull} title={name} aria-label={name} onClick={() => pickFace(url)} className="aspect-square rounded-md p-1 transition-transform hover:scale-110 hover:bg-muted active:scale-95 disabled:opacity-50"><img src={url} alt={name} className="size-full object-contain" /></button>)}
+            <div data-reveal-list="option" className="grid grid-cols-7 gap-1 overflow-y-auto overscroll-contain">{Array.from(tiebaFaces, ([url, name]) => name.includes(search.trim()) && <button key={url} disabled={inlineFull} title={name} aria-label={name} onClick={() => pickFace(url)} className="aspect-square rounded-md p-1 transition-transform hover:scale-110 hover:bg-muted active:scale-95 disabled:opacity-50"><img src={url} alt={name} className="size-full object-contain" /></button>)}
               {![...tiebaFaces.values()].some(name => name.includes(search.trim())) && <span className="col-span-full py-4 text-center text-sm text-muted-foreground">没有匹配的表情</span>}
             </div></> : <><Button variant="ghost" size="sm" disabled={full} onClick={() => select('sticker')}><ImagePlus />上传表情</Button>
-          <div className="grid grid-cols-4 gap-2 overflow-auto p-1">{saved.map(url => <div key={url} className="relative">
+          <div data-reveal-list="option" className="grid grid-cols-4 gap-2 overflow-auto p-1">{saved.map(url => <div key={url} className="relative">
             <button aria-label="插入收藏表情" className="aspect-square w-full rounded hover:bg-muted" disabled={full} onClick={() => pickFace(url)}><img src={assetUrl(url)} loading="lazy" alt="收藏表情" className="size-full object-contain" /></button>
             <button aria-label="移除收藏" className="absolute -top-1 -right-1 rounded-full bg-muted p-0.5" onClick={() => saveSticker(url, false).then(setSaved).catch(() => toast.error('移除失败'))}><X className="size-3" /></button>
           </div>)}</div>

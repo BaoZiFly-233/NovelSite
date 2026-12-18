@@ -98,10 +98,10 @@ export function CommentImages({ items, commentId, canSave }: { items: CommentMed
     } finally { setLoading(false) }
   }
   return <div ref={container} className="mt-2 flex flex-wrap gap-1.5">
-    {slides.map((slide, index) => <button type="button" key={index} onClick={() => open(index)}
-      className={cn('cursor-zoom-in overflow-hidden rounded-md transition-opacity hover:opacity-85', slide.sticker ? 'size-16' : items.length === 1 ? 'max-w-full' : 'w-[30%]')}>
-      <img src={slide.src} className={cn('object-contain', slide.sticker ? 'size-full' : 'max-h-52')} alt={slide.alt} loading="lazy" decoding="async" />
+    {slides.map((slide, index) => <button type="button" key={`${index}:${slide.src}`} onClick={() => open(index)}
+      className={cn('cursor-zoom-in overflow-hidden rounded-md transition-opacity hover:opacity-85', slide.sticker ? 'size-16' : items.length === 1 ? 'aspect-[4/3] w-[min(100%,17rem)] bg-muted/50' : 'aspect-square w-[30%] bg-muted/50')}>
+      <img src={slide.src} className="size-full object-contain" alt={slide.alt} loading="lazy" decoding="async" />
     </button>)}
-    {loading && <LoaderCircle aria-label="加载大图" className="animate-spin" />}
+    {loading && <span data-loading-placeholder="" className="self-center"><LoaderCircle aria-label="加载大图" className="size-4 animate-spin" /></span>}
   </div>
 }

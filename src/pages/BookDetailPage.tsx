@@ -110,11 +110,11 @@ export default function BookDetailPage() {
   const reviewIdKey = useMemo(() => reviews.filter(review => review.bookId === id).map(review => review.id).join(','), [reviews, id])
   const hotParaIdKey = useMemo(() => hotPara.map(comment => comment.id).join(','), [hotPara])
   useEffect(() => {
-    if (!me || !id) return
+    if (!me?.id || !id) return
     void loadBookProgress(id)
   }, [me?.id, id])
   useEffect(() => {
-    if (!me) return
+    if (!me?.id) return
     void loadInteractions({
       reviewIds: reviewIdKey ? reviewIdKey.split(',') : [],
       commentIds: hotParaIdKey ? hotParaIdKey.split(',') : [],
@@ -122,7 +122,7 @@ export default function BookDetailPage() {
     })
   }, [me?.id, reviewIdKey, hotParaIdKey, book?.authorId])
   useEffect(() => {
-    if (!anchor || !chapters.length || revealed.current === key) return
+    if (chapterResult.loading || !anchor || !chapters.length || revealed.current === key) return
     if (chapters.findIndex(item => item.id === anchor) >= 48 && !showAll) { setShowAll(true); return }
     const frame = requestAnimationFrame(() => {
       const link = document.getElementById(`chapter-${anchor}`)?.closest('a')
@@ -132,7 +132,7 @@ export default function BookDetailPage() {
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [anchor, key, chapters, showAll])
+  }, [anchor, key, chapters, showAll, chapterResult.loading])
 
   if (!book) {
     return (
@@ -159,7 +159,7 @@ export default function BookDetailPage() {
     <div className="mx-auto px-3 pt-3 sm:px-6 sm:pt-6">
       {/* 头部 */}
       <section className="breeze-detail rounded-2xl p-4 sm:p-7 lg:p-9">
-        <img className="detail-wash" src={book.coverUrl ? assetUrl(book.coverUrl) : coverArtwork} alt="" decoding="async" />
+        <img data-progressive="" className="detail-wash" src={book.coverUrl ? assetUrl(book.coverThumbUrl || book.coverUrl) : coverArtwork} fetchPriority="low" alt="" decoding="async" />
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-4 sm:gap-x-9">
           <div className="flex flex-col sm:row-span-2">
             <BookCover book={book} size="xl" shared priority zoom />
@@ -285,10 +285,10 @@ export default function BookDetailPage() {
                   <ArrowDownUp />{reverse ? '正序' : '倒序'}
                 </Button>
               </div>}
-              {!chapterResult.value ? <p className="py-8 text-sm text-muted-foreground">{chapterResult.error ?? '正在加载目录…'}</p> : chapters.length === 0 ? (
+              {!chapterResult.value ? <p data-loading-placeholder={chapterResult.loading || undefined} className="py-8 text-sm text-muted-foreground">{chapterResult.error ?? '正在加载目录…'}</p> : chapters.length === 0 ? (
                 <EmptyState icon="book" title={chapterQuery.trim() ? '没有匹配的章节' : '还没有章节'} />
               ) : (
-                <>
+                <div aria-busy={chapterResult.loading} data-refreshing={chapterResult.loading || undefined}>
                   <ChapterDirectory chapters={shown} bookId={book.id} currentId={resume?.id}
                     partial={!!chapterQuery.trim() || shown.length !== chapterResult.value.meta.total}
                     currentRef={element => {
@@ -302,14 +302,14 @@ export default function BookDetailPage() {
                       {showAll ? '收起' : `展开本页 ${chapters.length} 章`}
                     </Button>
                   )}
-                </>
+                </div>
               )}
             </TabsContent>
 
             {(chapterResult.value?.meta.totalPages ?? 0) > 1 && tab === 'chapters' && <div className="mt-4 flex items-center justify-between gap-2 text-sm">
-              <Button variant="outline" size="sm" disabled={chapterPage <= 1} onClick={() => setChapterPage(chapterPage - 1)}>上一页目录</Button>
+              <Button variant="outline" size="sm" disabled={chapterResult.loading || chapterPage <= 1} onClick={() => setChapterPage(chapterPage - 1)}>上一页目录</Button>
               <span>{chapterPage} / {chapterResult.value?.meta.totalPages}</span>
-              <Button variant="outline" size="sm" disabled={!chapterResult.value?.meta.hasMore} onClick={() => setChapterPage(chapterPage + 1)}>下一页目录</Button>
+              <Button variant="outline" size="sm" disabled={chapterResult.loading || !chapterResult.value?.meta.hasMore} onClick={() => setChapterPage(chapterPage + 1)}>下一页目录</Button>
             </div>}
 
             {/* 书评 */}

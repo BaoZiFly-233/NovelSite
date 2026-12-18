@@ -71,8 +71,8 @@ export function CommentThread({ ownerId, placeholder = '说点什么…', compac
   const inlineId = discussion ? undefined : editing?.id ?? reply?.id
   const composer = <div className={discussion ? 'reader-composer shrink-0 border-t px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]' : 'scroll-mt-24'}>
     {!enabled ? <div className="min-h-24" /> : me ? <CommentComposer key={JSON.stringify([me.id, targetType, targetId, reply?.id, editing?.id])} userId={me.id} target={target} placeholder={placeholder} reply={reply} editing={editing} onReply={respond} onSent={published} /> :
-      targetType === 'chapter' ? <MaterialButton className="breeze-m3 chapter-login" variant="tonal" size="md"
-        startIcon={<MessageSquareText size={20} aria-hidden />} aria-haspopup="dialog" onClick={() => login(true)}>登录后参与评论</MaterialButton> :
+      targetType === 'chapter' ? <MaterialButton className="breeze-m3 chapter-login" variant="tonal" size="medium"
+        leadingIcon={<MessageSquareText size={20} aria-hidden />} aria-haspopup="dialog" onClick={() => login(true)}>登录后参与评论</MaterialButton> :
       <Button variant="outline" size="sm" className="w-full" onClick={() => login(true)}>登录后参与评论</Button>}
   </div>
   const total = data?.total ?? 0
@@ -239,12 +239,11 @@ function Branch(props: BranchProps) {
   const hidden = visible.length - shown.length
   const parentUser = useUser(node.replyToUserId)
   const parentName = parentUser?.name ?? (parent?.authorId === node.replyToUserId ? parent?.author?.name : undefined)
-  const avatar = author ? { ...author, avatarUrl: author.avatarUrl ? assetUrl(author.avatarUrl) : undefined } : undefined
   const { text, stickers, images } = useMemo(() => inlineComment(node.content, node.media), [node.content, node.media])
   return <Collapsible open={expanded} onOpenChange={open => tree.toggle(node.id, open)} className="comment-branch" data-depth={depth}
     style={!depth ? { '--tree-levels': tree.levels } as CSSProperties : undefined}>
     <div ref={row} className="comment-row" data-comment={node.id} data-focused={node.id === focus} data-compact={compact}>
-      <div className="comment-face"><span className="comment-avatar"><UserAvatar user={avatar} size={depth ? 'xs' : 'sm'} link /></span>
+      <div className="comment-face"><span className="comment-avatar"><UserAvatar user={author} size={depth ? 'xs' : 'sm'} link /></span>
         {guided && <CommentGuide name={name} expanded={expanded} compact={compact} childrenIds={shown.map(child => child.id)} hidden={hidden} onTail={setTail} />}
       </div>
       {compact ? <span className="comment-name">{name}</span> : <div className="min-w-0 flex-1">

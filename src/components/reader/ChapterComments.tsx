@@ -1,13 +1,16 @@
 import { Frown, Meh, Smile } from 'lucide-react'
 
+import { SectionErrorBoundary } from '@/components/common/SectionErrorBoundary'
 import { Separator } from '@/components/ui/separator'
 import { MaterialButton, MaterialButtonGroup } from '@/components/ui/material-button'
 
-import { CommentThread } from '@/components/social/CommentThread'
+import { useSearchParams } from 'react-router'
 import { useContentSnapshot } from '@/lib/content-context'
 import { type ChapterRatingValue, useReaderService } from '@/services/reader.service'
-import { useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Book, Chapter } from '@/types'
+
+const CommentThread = lazy(() => import('@/components/social/CommentThread').then(module => ({ default: module.CommentThread })))
 
 const OPTIONS: { id: ChapterRatingValue; label: string; icon: typeof Smile }[] = [
   { id: 'good', label: '精彩', icon: Smile },
@@ -17,6 +20,22 @@ const OPTIONS: { id: ChapterRatingValue; label: string; icon: typeof Smile }[] =
 
 /** 章评区：章节评价 + 评论列表 */
 export function ChapterComments({ book, chapter }: { book: Book; chapter: Chapter }) {
+  const [params] = useSearchParams()
+  const [nearby, setNearby] = useState(false)
+  const container = useRef<HTMLDivElement>(null)
+  const showThread = nearby || (params.has('comment') && !params.has('p'))
+  useEffect(() => {
+    if (showThread || !container.current) return
+    if (!window.IntersectionObserver) {
+      const frame = requestAnimationFrame(() => setNearby(true))
+      return () => cancelAnimationFrame(frame)
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNearby(true)
+    }, { rootMargin: '800px' })
+    observer.observe(container.current)
+    return () => observer.disconnect()
+  }, [showThread])
   const snapshot = useContentSnapshot()
   const initial = snapshot?.rating
   const rating = useReaderService((s) => s.ratings[chapter.id]) ?? initial
@@ -28,18 +47,13 @@ export function ChapterComments({ book, chapter }: { book: Book; chapter: Chapte
     <section className="chapter-comments mt-16 font-sans">
       <Separator className="my-10" />
 
-      <div className="chapter-comment-heading">
+      <div data-reveal="block" className="chapter-comment-heading">
         <h2 className="flex items-center gap-2 text-lg font-bold">{book.format === 'comic' ? '本话评论' : '章评'}<span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground tabular-nums">{total} 条</span></h2>
         <div className="chapter-feedback">
           <span className="text-xs text-muted-foreground">{book.format === 'comic' ? '本话评价' : '本章评价'}</span>
-          <MaterialButtonGroup className="breeze-m3 chapter-rating" variant="connected" size="sm" aria-label={book.format === 'comic' ? '本话评价' : '本章评价'}
-            selectionMode="single" value={rating?.mine ?? null}
-            onChange={(_, value) => {
-              const option = OPTIONS.find(item => item.id === (value ?? rating?.mine))
-              if (option) void rate(chapter.id, option.id)
-            }}>
+          <MaterialButtonGroup className="breeze-m3 chapter-rating" aria-label={book.format === 'comic' ? '本话评价' : '本章评价'}>
             {OPTIONS.map(({ id, label, icon: Icon }) => (
-              <MaterialButton key={id} value={id} variant="tonal" size="sm" startIcon={<Icon size={18} aria-hidden />}>
+              <MaterialButton key={id} aria-pressed={rating?.mine === id} onClick={() => void rate(chapter.id, id)} variant={rating?.mine === id ? 'filled' : 'tonal'} leadingIcon={<Icon size={18} aria-hidden />}>
                 {label}<span className="ml-1.5 text-xs tabular-nums opacity-75">{rating?.[id] ?? 0}</span>
               </MaterialButton>
             ))}
@@ -47,18 +61,22 @@ export function ChapterComments({ book, chapter }: { book: Book; chapter: Chapte
         </div>
       </div>
 
-      <div className="mt-4">
-        <CommentThread
-          key={chapter.id}
-          targetType="chapter"
-          onTotal={setTotal}
-          targetId={chapter.id}
-          bookId={book.id}
-          chapterId={chapter.id}
-          ownerId={book.authorId}
-          placeholder={book.format === 'comic' ? '聊聊这一话…' : '聊聊这一章…'}
-          initialCount={8}
-        />
+      <div ref={container} className="mt-4 min-h-24">
+        <SectionErrorBoundary label="章评">
+          {showThread && <Suspense fallback={<p role="status" data-loading-placeholder="" className="text-sm text-muted-foreground">正在加载章评…</p>}>
+            <CommentThread
+              key={chapter.id}
+              targetType="chapter"
+              onTotal={setTotal}
+              targetId={chapter.id}
+              bookId={book.id}
+              chapterId={chapter.id}
+              ownerId={book.authorId}
+              placeholder={book.format === 'comic' ? '聊聊这一话…' : '聊聊这一章…'}
+              initialCount={8}
+            />
+          </Suspense>}
+        </SectionErrorBoundary>
       </div>
     </section>
   )

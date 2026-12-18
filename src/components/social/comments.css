@@ -28,7 +28,7 @@
 .comment-branch[data-depth="10"] { --step: 0px; }
 .comment-children > .comment-branch { --face: 24px; }
 .comment-tree-menu { color: var(--muted-foreground); border-radius: 50%; display: grid; place-items: center; width: 32px; height: 32px; }
-.comment-tree-menu:is(:hover, [data-state=open]) { background: var(--muted); color: var(--primary); }
+.comment-tree-menu:is(:hover, [data-popup-open]) { background: var(--muted); color: var(--primary); }
 .comment-inline-editor { margin: 8px 0 12px calc(var(--face) + 8px); }
 .comment-thread .comment-more { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; margin-bottom: 8px; color: var(--muted-foreground); font: 500 12px/1.5 var(--font-sans); }
 .comment-thread .comment-more:hover { color: var(--primary); }
@@ -80,7 +80,4 @@
 .comment-tree-menu, .comment-more, .comment-parent { transition: color 150ms, background-color 150ms; }
 :is(.comment-fold,.comment-tail):active > span { transform: scale(.82); }
 .comment-row[data-focused="true"] { animation: comment-focus 1.5s ease-out; }
-.comment-children[data-state="open"] { animation: comment-unfold 200ms ease-out; }
-.comment-children[data-state="closed"] { animation: comment-unfold 150ms ease-in reverse; }
 @keyframes comment-focus { from { background-color: var(--accent); box-shadow: 0 0 0 6px var(--accent); } to { background-color: transparent; box-shadow: 0 0 0 6px transparent; } }
-@keyframes comment-unfold { from { opacity: 0; } to { opacity: 1; } }

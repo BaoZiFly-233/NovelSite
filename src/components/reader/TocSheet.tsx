@@ -39,7 +39,7 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
   }
 
   useEffect(() => {
-    if (!open || q.trim() || !result.value || !currentRef.current) return
+    if (!open || q.trim() || result.loading || !result.value || !currentRef.current) return
     let cancelled = false
     let frame = 0
     const panel = currentRef.current.closest<HTMLElement>('[data-reader-panel]')
@@ -56,14 +56,14 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
       cancelled = true
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [open, q, result.value])
+  }, [open, q, result.loading, result.value])
 
   return (
     <ReaderDrawer panel="toc" open={open} onOpenChange={onOpenChange}>
         <DrawerHeader className="border-b p-4 text-left">
           <DrawerTitle className="line-clamp-2 text-pretty">{bookTitle}</DrawerTitle>
           <DrawerDescription className="flex items-center justify-between">
-            <span>{q.trim() && result.value ? `找到 ${result.value.meta.total}` : `共 ${total}`} {comic ? '话' : '章'}</span>
+            <span>{q.trim() && !result.loading && result.value ? `找到 ${result.value.meta.total}` : `共 ${total}`} {comic ? '话' : '章'}</span>
             <Button size="xs" variant="ghost" className="text-primary" onClick={() => {
               setQ('')
               setReverse(false)
@@ -82,17 +82,17 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
           </div>
         </DrawerHeader>
         <ScrollArea className="min-h-0 flex-1">
-          <div className="p-2">
+          <div className="p-2" aria-busy={result.loading} data-refreshing={result.loading && !!list.length || undefined}>
             <ChapterDirectory chapters={list} bookId={bookId} currentId={currentId}
               partial={!!q.trim() || list.length !== total} onClose={() => onOpenChange(false)}
               currentRef={element => { currentRef.current = element }} />
-            {list.length === 0 && <p className="py-10 text-center text-xs text-muted-foreground">{result.error ?? (result.value ? '没有找到章节' : '正在加载目录…')}</p>}
+            {list.length === 0 && <p data-loading-placeholder={result.loading || undefined} className="py-10 text-center text-xs text-muted-foreground">{result.error ?? (result.value ? '没有找到章节' : '正在加载目录…')}</p>}
           </div>
         </ScrollArea>
         {(result.value?.meta.totalPages ?? 0) > 1 && <div className="flex items-center justify-between border-t p-3 text-xs">
-          <Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>上一页</Button>
-          <span>{page} / {result.value?.meta.totalPages}</span>
-          <Button variant="ghost" size="sm" disabled={!result.value?.meta.hasMore} onClick={() => setPage((value) => value + 1)}>下一页</Button>
+          <Button variant="ghost" size="sm" disabled={result.loading || page <= 1} onClick={() => setPage((value) => value - 1)}>上一页</Button>
+          <span>{result.value?.meta.page ?? page} / {result.value?.meta.totalPages}</span>
+          <Button variant="ghost" size="sm" disabled={result.loading || !result.value?.meta.hasMore} onClick={() => setPage((value) => value + 1)}>下一页</Button>
         </div>}
     </ReaderDrawer>
   )

@@ -1,5 +1,8 @@
 import { ChevronLeft, ChevronRight, MessageCircle, Share2, X } from 'lucide-react'
 
+import { useState } from 'react'
+import { DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
+import { ReaderDrawer } from './ReaderDrawer'
 import { Button } from '@/components/ui/button'
 import { CommentThread } from '@/components/social/CommentThread'
 import type { ParaStat } from '@/services/social.service'
@@ -13,6 +16,20 @@ interface ParaCommentPanelProps {
   onClose: () => void
   onSelect: (index: number) => void
   onShare?: (index: number) => void
+}
+
+export default function DiscussionDrawer({ index, ...props }: Omit<ParaCommentPanelProps, 'paraIndex'> & { index: number | null }) {
+  const [lastIndex, setLastIndex] = useState(index)
+  if (index !== null && index !== lastIndex) setLastIndex(index)
+  const visibleIndex = index ?? lastIndex
+  const comic = props.book.format === 'comic'
+  return (
+    <ReaderDrawer panel="discussion" open={index !== null} onOpenChange={open => { if (!open) props.onClose() }}>
+      <DrawerTitle className="sr-only">{comic ? '页评' : '段评'}</DrawerTitle>
+      <DrawerDescription className="sr-only">查看和参与当前{comic ? '画页' : '段落'}的讨论</DrawerDescription>
+      {visibleIndex !== null && <ParaCommentPanel {...props} paraIndex={visibleIndex} />}
+    </ReaderDrawer>
+  )
 }
 
 /** 段评面板：显示某一段的评论，并可在「有评论的段落」之间跳转 */

@@ -1,29 +1,18 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { preloadOnIntent } from '@/lib/preload'
 import { toast } from 'sonner'
 
 const loadGallery = () => import('@/lib/photo-viewer')
 
-export function useChapterGallery(chapterId: string | undefined, illustrated: boolean) {
+export const galleryIntent = preloadOnIntent(loadGallery)
+
+export function useChapterGallery(chapterId: string | undefined) {
   const viewer = useRef<import('photoswipe').default | null>(null)
   useEffect(() => () => {
     const active = viewer.current
     viewer.current = null
     active?.destroy()
   }, [chapterId])
-
-  useEffect(() => {
-    if (!illustrated) return
-    const first = document.querySelector('.reader-illustration')
-    if (!first || !window.IntersectionObserver) return
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        observer.disconnect()
-        void loadGallery().catch(() => undefined)
-      }
-    }, { rootMargin: '480px' })
-    observer.observe(first)
-    return () => observer.disconnect()
-  }, [chapterId, illustrated])
 
   return useCallback(async (trigger: HTMLButtonElement, onRead?: (index: number) => void) => {
     const image = trigger.querySelector('img')
@@ -37,7 +26,7 @@ export function useChapterGallery(chapterId: string | undefined, illustrated: bo
       const index = images.indexOf(image)
       if (index < 0) return
       const gallery = createViewer(images.map(item => ({
-        element: item.parentElement!, src: item.currentSrc || item.src, msrc: item.currentSrc || item.src, alt: item.alt,
+        element: item.parentElement!, src: item.dataset.gallerySrc || item.currentSrc || item.src, msrc: item.currentSrc || undefined, alt: item.alt,
         width: item.naturalWidth || Number(item.getAttribute('width')) || item.width,
         height: item.naturalHeight || Number(item.getAttribute('height')) || item.height,
       })), index)

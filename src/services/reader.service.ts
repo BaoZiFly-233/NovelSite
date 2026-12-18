@@ -180,7 +180,7 @@ export function recentReading(log: Record<string, number>, days = 7): { date: st
 }
 
 let contextToken = ''
-const loadedProgress = new Set<string>()
+const loadedProgress = new Map<string, Promise<void>>()
 const loadedContext = new Set<string>()
 
 function syncContextToken(): void {
@@ -203,40 +203,44 @@ export async function loadBookProgress(bookId: string): Promise<void> {
   const token = getApiToken()
   if (!token || !bookId) return
   syncContextToken()
-  if (loadedProgress.has(bookId)) return
-  loadedProgress.add(bookId)
-  try {
-    const result = await apiRequest<{
-      progress: {
-        chapter_id: string | null
-        chapter_index: number
-        percent: number
-        updated_at: string
-        paraIndex?: number | null
-        paraOffset?: number | null
-      } | null
-    }>(`me/progress/${encodeURIComponent(bookId)}`)
-    if (token !== getApiToken()) return
-    const progress = result?.progress
-    if (!progress) return
-    const existing = useReaderService.getState().progress[bookId]
-    if (existing?.at && existing.at > progress.updated_at) return
-    useReaderService.setState(state => ({
-      progress: {
-        ...state.progress,
-        [bookId]: {
-          chapterId: progress.chapter_id ?? undefined,
-          chapterIndex: Number(progress.chapter_index),
-          percent: Number(progress.percent),
-          paraIndex: progress.paraIndex ?? undefined,
-          paraOffset: progress.paraOffset ?? undefined,
-          at: progress.updated_at,
-        },
+  const inflight = loadedProgress.get(bookId)
+  if (inflight) return inflight
+  const request = readBookProgress(bookId, token).catch(() => {
+    if (loadedProgress.get(bookId) === request) loadedProgress.delete(bookId)
+  })
+  loadedProgress.set(bookId, request)
+  return request
+}
+
+async function readBookProgress(bookId: string, token: string) {
+  const result = await apiRequest<{
+    progress: {
+      chapter_id: string | null
+      chapter_index: number
+      percent: number
+      updated_at: string
+      paraIndex?: number | null
+      paraOffset?: number | null
+    } | null
+  }>(`me/progress/${encodeURIComponent(bookId)}`)
+  if (token !== getApiToken()) return
+  const progress = result?.progress
+  if (!progress) return
+  const existing = useReaderService.getState().progress[bookId]
+  if (existing?.at && existing.at > progress.updated_at) return
+  useReaderService.setState(state => ({
+    progress: {
+      ...state.progress,
+      [bookId]: {
+        chapterId: progress.chapter_id ?? undefined,
+        chapterIndex: Number(progress.chapter_index),
+        percent: Number(progress.percent),
+        paraIndex: progress.paraIndex ?? undefined,
+        paraOffset: progress.paraOffset ?? undefined,
+        at: progress.updated_at,
       },
-    }))
-  } catch {
-    loadedProgress.delete(bookId)
-  }
+    },
+  }))
 }
 
 /** 按当前作品加载书签与划线笔记，避免登录时一次性拉取全量数据。 */

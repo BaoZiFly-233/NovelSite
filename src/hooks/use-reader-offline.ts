@@ -21,7 +21,7 @@ function readerRouteAssets(): string[] {
     if (!entry) continue
     if (entry.module) urls.add(entry.module)
     for (const url of entry.imports ?? []) urls.add(url)
-    for (const url of entry.css ?? []) urls.add(url)
+    for (const url of entry.css ?? []) urls.add(url.split('#', 1)[0]!)
   }
   return [...urls].filter(url => /\/assets\/.*\.(?:js|css)(?:$|\?)/.test(url))
 }

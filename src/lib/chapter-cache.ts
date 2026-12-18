@@ -1,4 +1,5 @@
 import { publicRequest } from './api'
+import { observeRequest } from './inflight'
 import type { ChapterResponse } from '../../shared/contracts/reader'
 import type { Book, CategoryId } from '@/types'
 import type { ContentSnapshot } from './content-context'
@@ -23,6 +24,14 @@ export function cachedChapter(id: string): ChapterResponse | undefined {
   chapters.delete(id)
   chapters.set(id, item)
   return item.value
+}
+
+export async function chapterForNavigation(bookId: string, id: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const request = pending.get(id)
+  const chapter = cachedChapter(id) ?? (request ? await observeRequest(request, signal).catch(() => undefined) : undefined)
+  signal.throwIfAborted()
+  return chapter?.book.id === bookId && chapter.chapter.bookId === bookId ? chapter : undefined
 }
 
 export async function fetchChapter(id: string): Promise<ChapterResponse> {

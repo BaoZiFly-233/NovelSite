@@ -17,7 +17,7 @@ export function PaperPicker() {
         {mode === 'system' ? '✓ 跟随系统' : '跟随系统'}
       </button>
     </div>
-    <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="阅读纸色">
+    <div data-reveal-list="option" className="grid grid-cols-6 gap-1.5" role="group" aria-label="阅读纸色">
       {papers.map(({ id, name }) => <button type="button" key={id} className="paper-choice" aria-label={name}
         aria-pressed={current === id} onClick={() => {
           if (isNightPaper(id)) setSetting('nightPaper', id)

@@ -79,7 +79,7 @@ export function ReaderSettingsPanel({ open, onOpenChange, tts, comic }: ReaderSe
         </DrawerHeader>
 
         <ScrollArea className="flex-1" overscrollContain>
-        <div className="space-y-6 p-4">
+        <div className="space-y-6 p-4" data-reading-options="">
           <section className="space-y-3">
             <h3 className="text-xs font-medium text-muted-foreground">阅读方式</h3>
             {comic ? <ComicSettings /> : <><div className="grid grid-cols-2 gap-2">
@@ -115,7 +115,7 @@ export function ReaderSettingsPanel({ open, onOpenChange, tts, comic }: ReaderSe
                 }}
               />
             </div>
-            <div className="space-y-1.5">
+            <div data-reveal-list="option" className="space-y-1.5">
               {fonts.map((f) => {
                 const selected = settings.fontId === f.id
                 return (
@@ -262,7 +262,7 @@ function ComicSettings() {
 
 function SliderRow({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
   return (
-    <div>
+    <div data-reveal="option">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">{label}</span>
         <span className="text-xs tabular-nums">{value}</span>
@@ -274,7 +274,7 @@ function SliderRow({ label, value, children }: { label: string; value: string; c
 
 function ToggleRow({ label, desc, checked, onChange }: { label: string; desc: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3">
+    <label data-reveal="option" className="flex cursor-pointer items-center justify-between gap-3">
       <span className="min-w-0">
         <span className="block text-sm">{label}</span>
         <span className="block text-[11px] text-muted-foreground">{desc}</span>
