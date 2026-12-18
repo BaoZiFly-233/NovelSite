@@ -417,7 +417,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
     $('#home-copy-btn').dataset.text = url;
     $('#home-url').innerHTML = `<span class="status-dot ${healthy ? 'ok' : running ? 'warn' : ''}"></span><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a>`;
     $('#home-actions-note').textContent = status.runtime?.readOnly
-      ? '真实只读模式直接查看真实公开内容；所有服务与临时数据均与快照隔离。'
+      ? '官网仅同步公开作品。默认预览请先注册本机账号，重启后仍可登录；互动写入临时副本。'
       : '临时调试模式：可注册账号并测试收藏、评论等互动；重启或删除临时副本即可恢复。';
 
     const noticeParts = [];

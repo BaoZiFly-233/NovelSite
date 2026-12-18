@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { existsSync, openSync, readSync, closeSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { HfCore } from './hf/core.mjs'
 import { HfError, EXIT, toHfError } from './hf/errors.mjs'
-import { parseLogLine } from './hf/run-state.mjs'
+import { createLogReader, logServices } from './hf/log-tail.mjs'
 import { startControlServer } from './hf/control-server.mjs'
 
 function parseArgs(argv) {
@@ -14,7 +13,7 @@ function parseArgs(argv) {
   const rest = command ? argv.slice(1) : argv
   const flags = new Set()
   const options = {}
-  const booleanFlags = new Set(['agent', 'refresh', 'follow', 'auto-ports', 'force-build', 'human', 'include-secrets', 'no-open', 'help'])
+  const booleanFlags = new Set(['agent', 'refresh', 'follow', 'auto-ports', 'force-build', 'human', 'include-secrets', 'no-open', 'plain', 'help'])
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index]
     if (!arg.startsWith('--')) continue
@@ -36,7 +35,7 @@ function parseArgs(argv) {
 }
 
 function openBrowser(url) {
-  if (process.env.NO_OPEN === '1') return
+  if (process.env.NO_OPEN === '1') return false
   try {
     let command
     let args
@@ -46,7 +45,8 @@ function openBrowser(url) {
     const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true })
     child.on('error', () => {})
     child.unref()
-  } catch {}
+    return true
+  } catch { return false }
 }
 
 function printJson(value) {
@@ -62,63 +62,25 @@ function printLogEntry(entry, agent) {
   process.stdout.write(`[${entry.time}] [${entry.service}] ${String(entry.level).toUpperCase()} ${entry.message}${request}\n`)
 }
 
-function readAppended(file, offset, size) {
-  const length = Math.min(size - offset, 256 * 1024)
-  const fd = openSync(file, 'r')
-  try {
-    const buffer = Buffer.alloc(length)
-    const read = readSync(fd, buffer, 0, length, offset)
-    return { text: buffer.subarray(0, read).toString('utf8'), bytes: read }
-  } finally { closeSync(fd) }
-}
-
-async function followLogsFixed(core, options, flags) {
-  const agent = flags.has('agent')
-  const serviceList = options.service ? [String(options.service)] : ['api', 'ssr', 'gateway', 'sync', 'control']
-  const level = options.level ? String(options.level) : undefined
-  const requestId = options['request-id'] ?? options.requestId
-  const limit = Math.max(1, Math.min(500, Number(options.limit) || 100))
-  const match = (entry) => (!level || entry.level === level) && (!requestId || entry.requestId === String(requestId) || String(entry.message).includes(String(requestId)))
-  const offsets = {}
-  for (const service of serviceList) {
-    try { offsets[service] = statSync(core.store.logPath(service)).size } catch { offsets[service] = 0 }
-  }
-  const initial = core.logs({ service: serviceList.length === 1 ? serviceList[0] : undefined, level, requestId, limit })
-  for (const entry of initial) if (match(entry)) printLogEntry(entry, agent)
-  return new Promise((resolve) => {
-    let stopped = false
-    let timer
-    const stop = () => {
-      if (stopped) return
-      stopped = true
+function followLogs(core, options, agent) {
+  const read = createLogReader(core.store, options)
+  return new Promise((resolve, reject) => {
+    function stop(error) {
       clearInterval(timer)
-      resolve(0)
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+      if (error instanceof Error) reject(error)
+      else resolve(EXIT.OK)
     }
+    function poll() {
+      try {
+        for (const entry of read()) printLogEntry(entry, agent)
+      } catch (error) { stop(error) }
+    }
+    const timer = setInterval(poll, 300)
     process.on('SIGINT', stop)
     process.on('SIGTERM', stop)
-    timer = setInterval(() => {
-      for (const service of serviceList) {
-        const file = core.store.logPath(service)
-        if (!existsSync(file)) continue
-        let size = 0
-        try { size = statSync(file).size } catch { continue }
-        let offset = offsets[service] ?? 0
-        if (size < offset) offset = 0
-        if (size <= offset) { offsets[service] = size; continue }
-        let text = ''
-        try {
-          const result = readAppended(file, offset, size)
-          text = result.text
-          offset += result.bytes
-        } catch {}
-        offsets[service] = offset
-        for (const line of text.split(/\r?\n/)) {
-          if (!line.trim()) continue
-          const entry = parseLogLine(line, service, new Date().toISOString())
-          if (entry && match(entry)) printLogEntry(entry, agent)
-        }
-      }
-    }, 300)
+    poll()
   })
 }
 
@@ -144,22 +106,39 @@ async function runInternalSync(core, options) {
 }
 
 export async function runCli(argv = process.argv.slice(2)) {
-  const { command, flags, options } = parseArgs(argv)
+  const { command: requested, flags, options } = parseArgs(argv)
   const agent = flags.has('agent')
+  const terminal = process.platform === 'win32' || process.env.TERM !== 'dumb'
+  const interactive = process.stdin.isTTY && process.stdout.isTTY && terminal && !agent && !flags.has('plain')
+  const command = requested === 'tui' && !interactive ? 'status' : requested
   const core = new HfCore()
   try {
     if (options.help || flags.has('help')) {
       console.log(`用法：
-  hf                              启动/复用真实预览并直接打开网站
+  hf                              打开真实预览，在交互终端保留调试台
+  hf tui                          仅连接调试台（Ctrl+P 命令 · Q 退出）
+  hf --plain                      打开网站后输出文本并退出
+  hf --no-open                    启动或复用预览，不自动打开浏览器
   hf ui                           打开可视化控制中心
   hf --agent                      启动/复用服务并输出 JSON（不打开浏览器）
   hf refresh [--agent]            同步真实公开数据并原子切换 latest（不打断旧预览）
   hf status [--agent]             查询状态
-  hf logs [--service <api|ssr|gateway|sync>] [--follow] [--agent]
+  hf logs [--service <api|ssr|gateway|sync|control>] [--follow] [--agent]
   hf down [--agent]               停止服务并清理临时运行副本
   hf doctor [--agent]             环境与真实数据诊断
   兼容旧入口：hf up --agent / hf up --refresh --agent / pnpm preview`)
       return EXIT.OK
+    }
+    if (interactive && (!command || command === 'tui')) {
+      const { runTerminal } = await import('./hf/terminal.mjs')
+      return await runTerminal(core, {
+        autoStart: !command,
+        profileName: options.profile ? String(options.profile) : undefined,
+        autoPorts: flags.has('auto-ports') || undefined,
+        forceBuild: flags.has('force-build'),
+        autoOpen: !flags.has('no-open') && process.env.NO_OPEN !== '1',
+        openBrowser,
+      })
     }
     if (!command && flags.has('agent')) {
       const profileName = options.profile ? String(options.profile) : undefined
@@ -250,13 +229,13 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
     if (command === 'logs') {
       const service = options.service ? String(options.service) : undefined
-      if (service && !['api', 'ssr', 'gateway', 'sync', 'control'].includes(service)) {
+      if (service && !logServices.includes(service)) {
         throw new HfError('CONFIG_INVALID', `未知日志服务：${service}`, { exitCode: 2, recovery: { command: 'hf ui', message: '可选 api / ssr / gateway / sync / control' } })
       }
-      if (flags.has('follow')) return followLogsFixed(core, { ...options, service }, flags)
       const level = options.level ? String(options.level) : undefined
       const requestId = options['request-id'] ?? options.requestId
       const limit = Number(options.limit) || 100
+      if (flags.has('follow')) return await followLogs(core, { service, level, requestId, limit: Math.max(1, Math.min(500, limit)) }, agent)
       const entries = core.logs({ service, level, requestId, limit })
       for (const entry of entries) printLogEntry(entry, agent)
       return EXIT.OK

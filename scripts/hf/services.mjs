@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { HfError } from './errors.mjs'
 import { REPO_ROOT, gitCommit } from './config.mjs'
 import { isPidAlive } from './run-state.mjs'
+import { localAccounts, restoreReaders, saveReaders } from './preview-accounts.mjs'
 
 const HOST = '127.0.0.1'
 const SERVICE_NAMES = ['gateway', 'api', 'ssr']
@@ -173,7 +174,7 @@ export class ServiceManager {
     const publicSiteUrl = profile.advanced?.publicSiteUrl?.trim() || previewBase
     const publicApiUrl = profile.advanced?.publicApiUrl?.trim() || previewBase
     const corsOrigins = profile.advanced?.corsOrigins?.trim() || previewBase
-    const apiUrl = profile.advanced?.apiUrl?.trim() || `http://${HOST}:${ports.api}`
+    const apiUrl = `http://${HOST}:${ports.api}`
     const anonSecret = profile.advanced?.anonCacheSecret || getSecret(this.store, 'anon-cache-secret')
     const common = {
       ...process.env,
@@ -191,6 +192,7 @@ export class ServiceManager {
       BACKUP_DIR: path.join(runDir, 'backups'),
       AUTO_SEED: 'false',
       ALLOW_DEMO_LOGIN: 'false',
+      HF_PREVIEW_ACCOUNTS: localAccounts(profile) ? 'local' : 'temporary',
       PUBLIC_SITE_URL: publicSiteUrl,
       PUBLIC_API_URL: publicApiUrl,
       CORS_ORIGINS: corsOrigins,
@@ -202,7 +204,7 @@ export class ServiceManager {
       NODE_ENV: 'production',
       HOST,
       PORT: String(ports.ssr),
-      API_URL: apiUrl,
+      API_URL: profile.profile === 'dev' ? profile.advanced?.apiUrl?.trim() || apiUrl : apiUrl,
       PUBLIC_SITE_URL: publicSiteUrl,
       PUBLIC_API_URL: publicApiUrl,
       ANON_CACHE_SECRET: anonSecret,
@@ -259,7 +261,6 @@ export class ServiceManager {
       env: { ...process.env, NODE_ENV: 'production' },
       shell: false,
       timeoutMs: 300_000,
-      onOutput: (chunk) => { /* 捕获到 output，结束后写入控制日志 */ },
     })
     if (result.code !== 0) {
       const tail = result.output.trim().split(/\r?\n/).slice(-30).join('\n')
@@ -413,9 +414,6 @@ export class ServiceManager {
   async start(profile, options = {}) {
     const snapshot = this.snapshotManager.getCurrent(profile)
     if (!snapshot.verified) throw new HfError('SNAPSHOT_INVALID', '当前快照未通过校验', { exitCode: 2, recovery: 'hf refresh --agent', details: { errors: snapshot.errors } })
-    if (profile.runMode === 'readonly' && !profile.allowOffline) {
-      // 真实只读模式始终要求本地已验证快照，allowOffline 只是显示/启动策略，不阻止本地快照。
-    }
     const reservation = await this.resolvePorts(profile, options)
     try {
       await this.ensureBuild(profile, { force: options.forceBuild })
@@ -434,6 +432,7 @@ export class ServiceManager {
       mkdirSync(runDir, { recursive: true })
       cpSync(path.join(snapshot.dir, 'library.db'), path.join(runDir, 'library.db'))
       cpSync(path.join(snapshot.dir, 'uploads'), path.join(runDir, 'uploads'), { recursive: true })
+      if (localAccounts(profile)) restoreReaders(this.store, runDir)
       const env = this.buildEnv(profile, snapshot, runDir, ports, runId)
       const code = this.codeSignature()
       const state = {
@@ -441,6 +440,8 @@ export class ServiceManager {
         profile: profile.profile,
         runId,
         snapshotId: snapshot.id,
+        snapshotSha256: snapshot.librarySha256,
+        previewAccounts: env.apiEnv.HF_PREVIEW_ACCOUNTS,
         readOnly: profile.runMode === 'readonly',
         startedAt: new Date().toISOString(),
         ports,
@@ -461,7 +462,7 @@ export class ServiceManager {
         this.store.writeState(state)
         this.emit('service', { name, status: 'starting', port: ports[name], pid: info.pid })
       }
-      const results = await Promise.all(['api', 'ssr', 'gateway'].map(async name => {
+      await Promise.all(['api', 'ssr', 'gateway'].map(async name => {
         const service = spawned[name]
         const healthy = await this.waitHealthy(name, service, runId)
         state.services[name] = healthy
@@ -524,11 +525,12 @@ export class ServiceManager {
     for (const name of SERVICE_NAMES) {
       const service = services[name]
       if (service?.pid && isPidAlive(service.pid)) {
-        await this.killPid(service.pid)
+        if (!await this.killPid(service.pid) && isPidAlive(service.pid)) throw new HfError('SERVICE_RUNNING', '受管服务尚未停止，保留运行副本')
         stopped.push(name)
       }
       services[name] = { ...(service ?? {}), status: 'stopped', pid: null, startedAt: null, lastHealthAt: null, lastHealthMs: null, error: null }
     }
+    saveReaders(this.store, state)
     const runId = state.runId ?? null
     let cleanedRun = false
     const cleanup = options.cleanup !== false
@@ -626,6 +628,7 @@ export class ServiceManager {
       return service?.pid && isPidAlive(service.pid)
     })
     if (active.length) throw new HfError('SERVICE_RUNNING', '服务仍在运行，请先停止预览再删除临时运行副本', { exitCode: 3, httpStatus: 409, recovery: 'hf down --agent' })
+    saveReaders(this.store, state)
     let removed = 0
     try {
       for (const name of readdirSync(this.store.runsDir)) {
@@ -633,12 +636,12 @@ export class ServiceManager {
         removed += 1
       }
     } catch {}
-    this.store.writeState({ ...state, runDir: null })
+    this.store.writeState({ ...state, runId: null, runDir: null })
     this.emit('state', { status: 'cleaned', removed })
     return { removedRuns: removed }
   }
 
-  async probeState() {
+  async probeState({ previous } = {}) {
     const state = this.store.readState()
     const services = {}
     let healthyCount = 0
@@ -654,6 +657,14 @@ export class ServiceManager {
         continue
       }
       runningCount++
+      const cached = previous?.runId === state.runId ? previous?.services?.[name] : null
+      const uptimeSeconds = service.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(service.startedAt)) / 1000)) : 0
+      if (cached?.status === 'healthy' && cached.pid === service.pid && cached.port === service.port &&
+        Date.now() - Date.parse(cached.lastHealthAt) < (name === 'ssr' ? 30000 : 5000)) {
+        services[name] = { ...cached, uptimeSeconds }
+        healthyCount++
+        continue
+      }
       const probe = await this.probe(name, service.port, state.runId)
       if (probe.healthy) healthyCount++
       services[name] = {
@@ -662,7 +673,7 @@ export class ServiceManager {
         healthStatus: probe.statusCode,
         lastHealthAt: probe.checkedAt,
         lastHealthMs: probe.ms,
-        uptimeSeconds: service.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(service.startedAt)) / 1000)) : 0,
+        uptimeSeconds,
         memoryBytes: service.memoryBytes ?? null,
         error: probe.healthy ? null : probe.error ?? `HTTP ${probe.statusCode}`,
       }

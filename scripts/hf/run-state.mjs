@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { stripVTControlCharacters } from 'node:util'
 
 import { HfError } from './errors.mjs'
-import { REPO_ROOT, runtimeDir } from './config.mjs'
+import { runtimeDir } from './config.mjs'
 
 export function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -33,14 +34,28 @@ function readJson(file, fallback = null) {
   try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return fallback }
 }
 
-function redact(value) {
+const sensitiveKey = /(?:authorization|cookie|password|secret|token|ticket|api[-_]?key|session[-_]?id|body|payload|headers|credential|private[-_]?key)/i
+const logFields = new Set(['time', 'timestamp', 'level', 'severity', 'message', 'msg', 'requestId', 'request_id', 'service', '__proto__'])
+
+export function redact(value) {
   if (typeof value !== 'string') return value
-  return value
-    .replace(/(authorization|cookie|set-cookie)\s*[:=]\s*[^\s,;]+/gi, '$1: [redacted]')
-    .replace(/x-hf-token\s*[:=]\s*[^\s,;]+/gi, 'x-hf-token: [redacted]')
+  return stripVTControlCharacters(value)
+    .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, ' ')
+    .replace(/\b(authorization|cookie|set-cookie|x-hf-token|(?:request[-_]?)?body|payload)["']?\s*[:=].*/gi, '$1: [redacted]')
+    .replace(/\b(bearer|basic)\s+[^\s,;]+/gi, '$1 [redacted]')
+    .replace(/\b([\w-]*(?:token|ticket|password|secret|api[-_]?key|session[-_]?id))["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&#,;]+)/gi, '$1=[redacted]')
 }
 
-function normalizeLevel(level) {
+function logDetails(fields) {
+  const safe = {}
+  for (const [key, value] of Object.entries(fields)) {
+    if (logFields.has(key) || sensitiveKey.test(key) || !/^[\w.-]+$/.test(key)) continue
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') safe[key] = redact(value)
+  }
+  return safe
+}
+
+export function normalizeLevel(level) {
   const value = String(level ?? 'info').toLowerCase()
   if (value === 'warning') return 'warn'
   if (['debug', 'info', 'warn', 'error'].includes(value)) return value
@@ -54,24 +69,20 @@ export function parseLogLine(line, service, fallbackTime) {
   try { parsed = JSON.parse(raw) } catch { parsed = null }
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     const message = redact(String(parsed.message ?? parsed.msg ?? ''))
-    const time = parsed.time ?? parsed.timestamp ?? fallbackTime ?? new Date().toISOString()
+    const time = redact(String(parsed.time ?? parsed.timestamp ?? fallbackTime ?? new Date().toISOString()))
     const level = normalizeLevel(parsed.level ?? parsed.severity)
     const requestId = parsed.requestId ?? parsed.request_id ?? (/\breq_[a-zA-Z0-9_-]+/.exec(message)?.[0])
     const entry = { time, service, level, message }
-    if (requestId) entry.requestId = String(requestId)
-    for (const [key, value] of Object.entries(parsed)) {
-      if (['time', 'timestamp', 'level', 'severity', 'message', 'msg', 'requestId', 'request_id'].includes(key)) continue
-      if (value === undefined || value === null) continue
-      if (typeof value === 'string') entry[key] = redact(value)
-      else if (typeof value === 'number' || typeof value === 'boolean') entry[key] = value
-    }
-    if (!message) entry.message = redact(raw.slice(0, 500))
+    if (requestId) entry.requestId = redact(String(requestId))
+    Object.assign(entry, logDetails(parsed))
+    if (!message) entry.message = JSON.stringify(entry).slice(0, 500)
     return entry
   }
   const time = fallbackTime ?? new Date().toISOString()
-  const requestId = /\breq_[a-zA-Z0-9_-]+/.exec(raw)?.[0]
+  const message = redact(raw.slice(0, 1000))
+  const requestId = /\breq_[a-zA-Z0-9_-]+/.exec(message)?.[0]
   const level = /\b(ERROR|error|Error)\b/.test(raw) ? 'error' : /\b(WARN|warn|Warning)\b/.test(raw) ? 'warn' : 'info'
-  return { time, service, level, message: redact(raw.slice(0, 1000)), ...(requestId ? { requestId } : {}) }
+  return { time, service, level, message, ...(requestId ? { requestId } : {}) }
 }
 
 export class RunStateStore {
@@ -243,12 +254,12 @@ export class RunStateStore {
 
   appendLog(service, entry) {
     const line = JSON.stringify({
-      time: entry.time ?? new Date().toISOString(),
+      time: redact(String(entry.time ?? new Date().toISOString())),
       service,
       level: normalizeLevel(entry.level),
       message: redact(String(entry.message ?? '')),
-      ...(entry.requestId ? { requestId: String(entry.requestId) } : {}),
-      ...(entry.details && typeof entry.details === 'object' ? entry.details : {}),
+      ...(entry.requestId ? { requestId: redact(String(entry.requestId)) } : {}),
+      ...logDetails(entry.details ?? {}),
     })
     appendFileSync(this.logPath(service), line + '\n')
   }

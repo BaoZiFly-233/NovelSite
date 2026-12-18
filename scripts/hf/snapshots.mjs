@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,6 +8,7 @@ import { HfError } from './errors.mjs'
 import { REPO_ROOT, gitCommit, readCatalogOrigin, resolveSnapshotDir } from './config.mjs'
 import { SNAPSHOT_ORIGIN } from './constants.mjs'
 
+const VALIDATION_VERSION = 3
 const DATE_STAGE_LABELS = [
   ['catalog', '读取公开作品目录'],
   ['download', '元数据与章节下载完成'],
@@ -171,7 +171,7 @@ function validateSnapshotDir(dir, options = {}) {
   const id = options.id ?? folderSnapshotId(dir, folderName, manifest, dbStat)
   const files = listUploadFiles(uploadsDir)
   const fileSignature = sha256Buffer(Buffer.from(files.map(file => `${file.relative}:${file.size}:${Math.round(file.mtimeMs)}`).join('\n'))).slice(0, 16)
-  const cacheKey = `${id}|${dbStat?.size ?? 0}|${Math.round(dbStat?.mtimeMs ?? 0)}|${Math.round(manifestInfo.mtimeMs)}|${manifestInfo.size}|${fileSignature}`
+  const cacheKey = `${VALIDATION_VERSION}|${dir}|${id}|${dbStat?.size ?? 0}|${Math.round(dbStat?.mtimeMs ?? 0)}|${Math.round(manifestInfo.mtimeMs)}|${manifestInfo.size}|${fileSignature}`
   let cache = null
   if (!options.force) {
     try { cache = (options.store?.readCache?.() ?? {})[id] } catch {}
@@ -242,6 +242,8 @@ function validateSnapshotDir(dir, options = {}) {
           FROM books b LEFT JOIN chapters c ON c.book_id = b.id GROUP BY b.id`).all().filter(row =>
           Number(row.n) !== Number(row.chapters_count) || Number(row.n) === 0 || Number(row.mn) !== 0 || Number(row.mx) !== Number(row.n) - 1 || Number(row.distinct_n) !== Number(row.n))
         if (badOrder.length) orderErrors.push(`${badOrder.length} 部作品的章节归属或顺序不连续（${badOrder.slice(0, 2).map(row => row.title).join('、')}）`)
+        const privateChapters = Number(db.prepare("SELECT COUNT(*) AS n FROM chapters WHERE status != 'published'").get()?.n ?? 0)
+        if (privateChapters) privacyErrors.push(`存在 ${privateChapters} 个非公开章节`)
         const demoChapters = Number(db.prepare('SELECT COUNT(*) AS n FROM chapters WHERE is_demo != 0').get()?.n ?? 0)
         if (demoChapters) uuidErrors.push(`包含 ${demoChapters} 个 is_demo 标记章节`)
         const bookFormatRows = bookColumns.has('format') ? db.prepare("SELECT id, format FROM books").all() : []
@@ -275,7 +277,7 @@ function validateSnapshotDir(dir, options = {}) {
         comicErrors.push(`归属/顺序/漫画校验失败：${error.message}`)
       }
       // 真实只读快照不得混入评论、互动、会话、生产账号凭证
-      const forbiddenTables = ['comments', 'reviews', 'posts', 'booklists', 'notifications', 'sessions', 'comment_media', 'comment_uploads', 'tieba_reviews']
+      const forbiddenTables = ['account_factors', 'trusted_devices', 'recovery_codes', 'verified_emails', 'comments', 'reviews', 'posts', 'booklists', 'notifications', 'sessions', 'comment_media', 'comment_uploads', 'tieba_reviews']
       for (const table of forbiddenTables) {
         try {
           const count = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0)
@@ -283,7 +285,7 @@ function validateSnapshotDir(dir, options = {}) {
         } catch { /* 旧库可能缺少可选表 */ }
       }
       try {
-        const credentialRows = Number(db.prepare('SELECT COUNT(*) AS n FROM users WHERE password_hash IS NOT NULL OR email IS NOT NULL').get()?.n ?? 0)
+        const credentialRows = Number(db.prepare('SELECT COUNT(*) AS n FROM users WHERE password_hash IS NOT NULL OR password_salt IS NOT NULL OR email IS NOT NULL').get()?.n ?? 0)
         if (credentialRows > 0) privacyErrors.push(`包含 ${credentialRows} 个带密码或邮箱的用户账号`)
       } catch {}
       try {
@@ -414,7 +416,7 @@ function validateSnapshotDir(dir, options = {}) {
       }
     }),
   }
-  if (options.store && dbStat) {
+  if (options.store && dbStat && !options.ignoreCache) {
     try {
       const next = { ...options.store.readCache(), [id]: { key: cacheKey, result: { ...result, dir: undefined, imageDetails: undefined } } }
       const trimmed = Object.fromEntries(Object.entries(next).slice(-120))
@@ -553,7 +555,11 @@ export class SnapshotManager {
   verify(dirOrRecord, options = {}) {
     const record = dirOrRecord?.dir && dirOrRecord?.folderName ? dirOrRecord : this.resolveDirRecord(dirOrRecord)
     const result = validateSnapshotDir(record.dir, { store: this.store, force: options.force, id: options.id ?? record.id, ignoreCache: options.ignoreCache })
-    if (!result.manifest && record.manifestInfo?.manifest) result.manifest = record.manifestInfo.manifest
+    const { manifest } = result
+    if (result.verified && (!result.managed || !result.books || manifest?.id !== record.folderName ||
+      manifest?.sourceUrl !== SNAPSHOT_ORIGIN || manifest?.librarySha256 !== result.librarySha256)) {
+      return { ...result, verified: false, errors: ['仅支持 hf refresh 发布的非空官网快照'] }
+    }
     return { ...result, id: result.id ?? record.id, dir: record.dir, folderName: record.folderName }
   }
 
@@ -564,14 +570,10 @@ export class SnapshotManager {
   }
 
   listSnapshots(profile, options = {}) {
-    const root = this.rootFor(profile)
     const pointer = this.readLatestPointer(profile)
     const records = this.candidateDirs(profile).map(dir => this.verify(this.resolveDirRecord(dir), { force: options.force }))
-    const verified = records.filter(item => item.verified)
-    const latestVerified = [...verified].sort((a, b) => String(b.id).localeCompare(String(a.id)))[0]
-    const currentId = pointer?.id && verified.some(item => item.id === pointer.id) ? pointer.id : latestVerified?.id ?? null
     return records
-      .map(item => ({ ...item, current: item.id === currentId, canRollback: item.verified && item.id !== currentId }))
+      .map(item => ({ ...item, current: item.verified && item.id === pointer?.id, canRollback: item.verified && item.id !== pointer?.id }))
       .sort((a, b) => {
         if (a.current !== b.current) return a.current ? -1 : 1
         if (a.verified !== b.verified) return a.verified ? -1 : 1
@@ -586,23 +588,19 @@ export class SnapshotManager {
   }
 
   getCurrent(profile, options = {}) {
-    const snapshots = this.listSnapshots(profile, options)
     const pointer = this.readLatestPointer(profile)
-    const valid = snapshots.filter(item => item.verified)
-    const pointerItem = pointer?.id ? snapshots.find(item => item.id === pointer.id) : null
-    const fallbackFrom = pointerItem && !pointerItem.verified ? { id: pointerItem.id, errors: pointerItem.errors } : null
-    const fallbackLatest = [...valid].sort((a, b) => String(b.id).localeCompare(String(a.id)))[0]
-    const chosen = (pointerItem?.verified ? pointerItem : null) ?? fallbackLatest
-    if (!chosen) {
-      const invalid = snapshots[0]
-      throw new HfError('SNAPSHOT_NOT_FOUND', '没有已验证的真实数据快照', {
+    const directory = pointer && this.candidateDirs(profile).find(dir => path.basename(dir) === pointer.id)
+    const chosen = directory && this.verify(directory, options)
+    if (!chosen?.verified) {
+      const invalid = chosen ?? (!pointer && this.listSnapshots(profile).find(item => !item.verified))
+      throw new HfError('SNAPSHOT_NOT_FOUND', '没有已发布且通过校验的官网快照，请运行 hf refresh', {
         exitCode: 2,
         httpStatus: 409,
         recovery: 'hf refresh --agent',
         details: invalid ? { invalidSnapshot: { id: invalid.id, errors: invalid.errors } } : undefined,
       })
     }
-    return { ...chosen, fallbackFrom, latestPointer: pointer, snapshots }
+    return { ...chosen, current: true, latestPointer: pointer }
   }
 
   getSnapshotSummary(profile, snapshot = null) {
@@ -834,41 +832,27 @@ export class SnapshotManager {
       }
       setStage('catalog', 'active')
       logLine('开始同步真实数据快照')
-      const localSource = process.env.HF_SYNC_SOURCE_DIR?.trim()
-      if (localSource) {
-        const originDir = path.resolve(REPO_ROOT, localSource)
-        if (!existsSync(path.join(originDir, 'catalog.json')) || !existsSync(path.join(originDir, 'uploads'))) {
-          throw new Error('本地同步源目录缺少 catalog.json 或 uploads')
-        }
-        cpSync(path.join(originDir, 'catalog.json'), path.join(sourceDir, 'catalog.json'))
-        cpSync(path.join(originDir, 'uploads'), path.join(sourceDir, 'uploads'), { recursive: true })
-        logLine('使用本地同步源目录（测试 / 离线缓存模式）')
-        setStage('catalog', 'done', '目录读取完成')
-        failedStage = 'images'
-        setStage('download', 'done', '元数据与章节下载完成')
-        setStage('images', 'active')
-      } else {
-        let firstBookSeen = false
-        const snapshotScript = await runCapture(process.execPath, [path.join(REPO_ROOT, 'scripts/haifeng-snapshot.mjs'), sourceDir], {
-          env: childEnv,
-          timeoutMs: Math.max(60_000, Number(profile.advanced?.httpTimeoutMs) || 45000) * 4,
-          logLine,
-          onLine: (line) => {
-            logLine(line)
-            if (!firstBookSeen && line && line !== sourceDir && !line.startsWith('Saved ')) {
-              firstBookSeen = true
-              failedStage = 'download'
-              setStage('catalog', 'done', '目录读取完成')
-              setStage('download', 'active')
-            }
-          },
-        })
-        if (snapshotScript.code !== 0) throw new Error(snapshotScript.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || '来源抓取失败')
-        setStage('catalog', 'done')
-        failedStage = 'images'
-        setStage('download', 'done', '元数据与章节下载完成')
-        setStage('images', 'active')
-      }
+      if (process.env.HF_SYNC_SOURCE_DIR?.trim()) throw new Error('真实预览只允许从官网同步，请移除 HF_SYNC_SOURCE_DIR')
+      let firstBookSeen = false
+      const snapshotScript = await runCapture(process.execPath, [path.join(REPO_ROOT, 'scripts/haifeng-snapshot.mjs'), sourceDir], {
+        env: childEnv,
+        timeoutMs: Math.max(60_000, Number(profile.advanced?.httpTimeoutMs) || 45000) * 4,
+        logLine,
+        onLine: (line) => {
+          logLine(line)
+          if (!firstBookSeen && line && line !== sourceDir && !line.startsWith('Saved ')) {
+            firstBookSeen = true
+            failedStage = 'download'
+            setStage('catalog', 'done', '目录读取完成')
+            setStage('download', 'active')
+          }
+        },
+      })
+      if (snapshotScript.code !== 0) throw new Error(snapshotScript.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || '来源抓取失败')
+      setStage('catalog', 'done')
+      failedStage = 'images'
+      setStage('download', 'done', '元数据与章节下载完成')
+      setStage('images', 'active')
       const uploadsDir = path.join(sourceDir, 'uploads')
       if (existsSync(uploadsDir)) {
         for (const file of listUploadFiles(uploadsDir)) {

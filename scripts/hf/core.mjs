@@ -10,11 +10,9 @@ import {
   REPO_ROOT,
   gitCommit,
   mergeProfileSave,
-  normalizeConfig,
   profileToPublic,
   runtimeDir,
   validateProfile,
-  maskProfileForExport,
   defaultProfile,
 } from './config.mjs'
 import { EventBus } from './events.mjs'
@@ -95,15 +93,13 @@ export class HfCore {
       const sameProfile = state.profile === profile.profile
       const sameMode = (state.readOnly ?? false) === (profile.runMode === 'readonly')
       const sameCode = !code.stale && state.codeCommit === code.codeCommit && state.buildMtime === code.buildMtime
-      if (sameProfile && sameMode && sameCode && !options.forceRestart && probe.healthyCount === SERVICE_NAMES.length && probe.runningCount === SERVICE_NAMES.length) {
-        const activeRecord = (current.snapshots ?? []).find(item => item.id === state.snapshotId && item.verified)
-          ?? (current.id === state.snapshotId ? current : null)
-          ?? current
-        const reusedState = { ...probe.state, services: probe.services }
-        return { state: reusedState, snapshot: activeRecord, reused: true }
+      const sameSnapshot = state.snapshotId === current.id && state.snapshotSha256 === current.librarySha256
+      if (sameProfile && sameMode && sameCode && sameSnapshot && !options.forceRestart && !options.forceBuild && probe.healthyCount === SERVICE_NAMES.length && probe.runningCount === SERVICE_NAMES.length) {
+        return { state: { ...probe.state, services: probe.services }, snapshot: current, reused: true }
       }
-      await this.serviceManager.stopAll({ cleanup: true })
-    } else if (state.runId || Object.values(state.services ?? {}).some(service => service?.pid)) {
+    }
+    if (state.runId || Object.values(state.services ?? {}).some(service => service?.pid)) {
+      if (options.protectWritable && state.readOnly === false) throw new HfError('WRITABLE_RESTART', '需要替换临时调试副本')
       await this.serviceManager.stopAll({ cleanup: true })
     }
     const started = await this.serviceManager.start(profile, options)
@@ -123,7 +119,7 @@ export class HfCore {
     return { state: enriched, snapshot: current, reused: false }
   }
 
-  async restartServicesLocked(profile = null) {
+  async restartServicesLocked(profile = null, options = {}) {
     const active = profile ? { profile } : this.configStore.active()
     const currentState = this.store.readState()
     const hadServices = currentState.runId || Object.values(currentState.services ?? {}).some(service => service?.pid && isPidAlive(service.pid))
@@ -132,7 +128,7 @@ export class HfCore {
       // 同步任务在未运行预览时只需切换快照，不必强行启动服务。
       return { skipped: true }
     }
-    return this.startServicesLocked(active.profile, {})
+    return this.startServicesLocked(active.profile, { autoPorts: options.autoPorts })
   }
 
   async runUp(options = {}) {
@@ -146,6 +142,7 @@ export class HfCore {
         autoPorts: options.autoPorts,
         forceBuild: options.forceBuild,
         forceRestart: !!options.refresh,
+        protectWritable: options.protectWritable,
       })
       return { ...result, profileName }
     })
@@ -388,7 +385,7 @@ export class HfCore {
       const { verification, pointer } = this.snapshotManager.activate(profile, id, { reason: options.reason ?? 'switch' })
       let restarted = false
       if (running && options.restart !== false) {
-        await this.restartServicesLocked(profile)
+        await this.restartServicesLocked(profile, options)
         restarted = true
       }
       const snapshot = this.snapshotManager.getSnapshotSummary(profile, verification)
@@ -427,7 +424,7 @@ export class HfCore {
       const build = await this.serviceManager.ensureBuild(profile, { force: true })
       let restarted = false
       if (running && options.restart !== false) {
-        await this.restartServicesLocked(profile)
+        await this.restartServicesLocked(profile, options)
         restarted = true
       }
       return { status: 'ok', profile: profileName, built: build.built, restarted }
@@ -564,19 +561,10 @@ export class HfCore {
     const jobInfo = this.activeJobInfo(job, lock)
     let snapshots = []
     try { snapshots = this.snapshotManager.listSnapshots(profile) } catch {}
-    let currentRecord = null
     const runningAny = probe.runningCount > 0
-    if (runningAny && state.snapshotId) currentRecord = snapshots.find(item => item.id === state.snapshotId && item.verified) ?? null
-    const latestPointer = this.snapshotManager.readLatestPointer(profile)
-    const pointerRecord = latestPointer?.id ? snapshots.find(item => item.id === latestPointer.id) : null
-    const fallbackFrom = pointerRecord && !pointerRecord.verified ? { id: pointerRecord.id, errors: pointerRecord.errors ?? [] } : null
-    if (!currentRecord && pointerRecord?.verified) currentRecord = pointerRecord
-    if (!currentRecord) currentRecord = snapshots.find(item => item.verified) ?? null
-    let currentSnapshot = currentRecord ? snapshotSummaryOf({ ...currentRecord, fallbackFrom: fallbackFrom ?? undefined }) : null
-    if (!currentSnapshot) {
-      try { currentSnapshot = this.snapshotManager.getSnapshotSummary(profile) } catch {}
-    }
-    const latestRecord = pointerRecord?.verified ? pointerRecord : currentRecord
+    const latestRecord = snapshots.find(item => item.current)
+    const currentRecord = runningAny ? snapshots.find(item => item.id === state.snapshotId && item.verified) : latestRecord
+    const currentSnapshot = currentRecord ? snapshotSummaryOf(currentRecord) : null
     let pendingSnapshot = null
     if (runningAny && latestRecord && state.snapshotId && latestRecord.id !== state.snapshotId) {
       let diff = null
