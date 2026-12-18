@@ -45,15 +45,17 @@ export function BookCard({ book, variant = 'grid', className, priority = false, 
 
   return (
     <div data-book-card="" className={cn('library-book group relative min-w-0', className)}>
-      <div className="library-art">
-        <BookCover book={book} fluid priority={priority} link={openDetail} zoom={!openDetail} />
-        <span className="library-length">{comic ? <PanelsTopLeft /> : <BookOpen />}{formatLength(book)}</span>
-        {book.status === 'done' && <span className="library-complete">完结</span>}
+      <div className="book-face">
+        <div className="library-art">
+          <BookCover book={book} fluid priority={priority} link={openDetail} zoom={!openDetail} />
+          <span className="library-length">{comic ? <PanelsTopLeft /> : <BookOpen />}{formatLength(book)}</span>
+          {book.status === 'done' && <span className="library-complete">完结</span>}
+        </div>
+        <Link to={`/book/${book.id}`} aria-label={book.title} className="block">
+          <h3 title={book.title}>{book.title}</h3>
+          <p><span className="truncate">{book.author}</span><span>{genre}</span></p>
+        </Link>
       </div>
-      <Link to={`/book/${book.id}`} aria-label={book.title} className="block">
-        <h3 title={book.title}>{book.title}</h3>
-        <p><span className="truncate">{book.author}</span><span>{genre}</span></p>
-      </Link>
     </div>
   )
 }

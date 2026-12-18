@@ -6,8 +6,9 @@ import type { Book } from '@/types'
 type PublicList = { path: string; books: Book[]; error?: string }
 const recent = new Map<string, PublicList>()
 
-export function usePublicBooks(path: string | null, initial: Book[]) {
+export function usePublicBooks(path: string | null, initial: Book[], retain = false) {
   const [result, setResult] = useState<PublicList | undefined>(() => path ? recent.get(path) : undefined)
+  if (!path && result) setResult(undefined)
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
@@ -24,5 +25,10 @@ export function usePublicBooks(path: string | null, initial: Book[]) {
     }, 200)
     return () => { clearTimeout(timer); controller.abort() }
   }, [path])
-  return { books: path ? (result?.path === path ? result.books : []) : initial, error: path && result?.path === path ? result.error : undefined, loading: !!path && result?.path !== path }
+  const current = path ? result?.path === path ? result : recent.get(path) : undefined
+  return {
+    books: !path ? initial : current?.books ?? (retain ? result?.books ?? initial : []),
+    error: current?.error,
+    loading: !!path && !current,
+  }
 }

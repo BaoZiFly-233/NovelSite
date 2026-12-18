@@ -69,7 +69,7 @@ export function BookReadingGuide({ bookId, guide, chapterIndex = -1, comic }: Gu
         <CollapsibleTrigger className="group flex min-h-13 w-full items-center gap-2 py-3 text-left text-sm font-medium">
           <UsersRound className="size-4 text-primary" />女主人物图鉴
           <span className="ml-auto text-xs font-normal text-muted-foreground">含人数与登场信息</span>
-          <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" />
+          <ChevronDown className="size-4 transition-transform group-aria-expanded:rotate-180" />
         </CollapsibleTrigger>
         <CollapsibleContent className="guide-cast overflow-hidden">
           <div className="space-y-3 pb-5 text-sm">

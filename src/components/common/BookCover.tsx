@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { assetUrl } from '@/lib/api'
@@ -24,17 +24,18 @@ interface BookCoverProps {
   shared?: boolean
   onImageError?: () => void
   priority?: boolean
+  original?: boolean
   zoom?: boolean
   /** 响应式排版提示，用于选择 480/960 封面候选 */
   sizes?: string
 }
 
-export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false, zoom = false, sizes }: BookCoverProps) {
+export function BookCover({ book, size = 'md', className, link = false, fluid = false, shared = false, onImageError, priority = false, original = false, zoom = false, sizes }: BookCoverProps) {
   const width = WIDTH[size]
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
-  const [thumbFailed, setThumbFailed] = useState(false)
+  const [failedThumb, setFailedThumb] = useState<string>()
   const src = book.coverUrl ? assetUrl(book.coverUrl) : ''
-  const thumbSrc = book.coverThumbUrl && !thumbFailed ? assetUrl(book.coverThumbUrl) : ''
+  const thumbSrc = !original && book.coverThumbUrl && book.coverThumbUrl !== failedThumb ? assetUrl(book.coverThumbUrl) : ''
   const showImage = !!src && failedUrl !== book.coverUrl
   const imageSizes = sizes ?? (fluid ? '(min-width: 1280px) 190px, (min-width: 1024px) 160px, (min-width: 640px) 130px, 30vw' : `${width}px`)
   // Named only by the active navigation coordinator. A live cover is not a
@@ -46,6 +47,16 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
     link && 'group-hover/cover:-translate-y-0.5',
     className,
   )
+
+  const recover = useCallback((image: HTMLImageElement | null) => {
+    if (!image || !image.complete || image.naturalWidth || !image.currentSrc) return
+    if (thumbSrc && image.currentSrc !== image.src) {
+      setFailedThumb(book.coverThumbUrl ?? undefined)
+      return
+    }
+    setFailedUrl(book.coverUrl ?? null)
+    onImageError?.()
+  }, [book.coverThumbUrl, book.coverUrl, onImageError, thumbSrc])
 
   const cover = showImage ? (
     <img
@@ -63,21 +74,8 @@ export function BookCover({ book, size = 'md', className, link = false, fluid = 
       data-detail-cover={shared ? '' : undefined}
       data-original-src={src}
       style={style}
-      onError={(event) => {
-        if (thumbSrc) {
-          // Drop the broken candidate immediately and retry the full image so
-          // a missing -480 file does not leave the cover blank until React
-          // re-renders.
-          const image = event.currentTarget
-          image.removeAttribute('srcset')
-          image.removeAttribute('sizes')
-          image.src = src
-          setThumbFailed(true)
-          return
-        }
-        setFailedUrl(book.coverUrl ?? null)
-        onImageError?.()
-      }}
+      ref={recover}
+      onError={event => recover(event.currentTarget)}
       className={cn(frame, 'object-cover')}
     />
   ) : (

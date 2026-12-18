@@ -123,7 +123,7 @@ export default function SearchPage() {
           </TabsContent>
 
           <TabsContent value="users" className="mt-5">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div data-reveal-list="card" className="grid gap-3 sm:grid-cols-2">
               {userResults.map((u) => (
                 <UserCard key={u.id} userId={u.id} className="rounded-lg border border-border/70 bg-card p-4" />
               ))}
@@ -131,7 +131,7 @@ export default function SearchPage() {
             {userResults.length === 0 && <EmptyState icon="search" title="没有找到相关用户" />}
           </TabsContent>
 
-          <TabsContent value="lists" className="mt-5 grid gap-3 sm:grid-cols-2">
+          <TabsContent value="lists" data-reveal-list="card" className="mt-5 grid gap-3 sm:grid-cols-2">
             {listResults.map((l) => (
               <Link key={l.id} to={`/community?list=${encodeURIComponent(l.id)}#list-${l.id}`} className="rounded-lg border border-border/70 bg-card p-4">
                 <h3 className="text-base font-bold">{l.title}</h3>

@@ -30,11 +30,11 @@ export default function Circle() {
       <Button size="sm" asChild><Link to="/community">主题书单</Link></Button>
       <Button size="sm" variant="outline" asChild><a href={SITE.tieba} target="_blank" rel="noreferrer">去贴吧交流 ↗</a></Button>
     </PageHeading>
-    <nav className="section-options" aria-label="公开话题">{['', ...circleTopics].map(value => (
+    <nav data-reveal-list="option" className="section-options" aria-label="公开话题">{['', ...circleTopics].map(value => (
       <Link key={value} to={`?topic=${encodeURIComponent(value)}`} viewTransition={false} preventScrollReset aria-current={topic === value ? 'page' : undefined}>{value || '全部'}</Link>
     ))}</nav>
     {!data.length && <EmptyState icon="review" title="这个话题还没有公开的章评" description="在章末写评论时选择公开话题，就能和更多书友交流。" action={<Button variant="outline" asChild><Link to="/browse">去书库看看</Link></Button>} />}
-    {data.map(item => <article key={item.id} className="space-y-3 rounded-2xl border bg-card p-5">
+    {data.map(item => <article data-reveal="row" key={item.id} className="space-y-3 rounded-2xl border bg-card p-5">
       <header className="flex flex-wrap gap-3 text-sm"><strong className="text-primary">{item.topic}</strong>{item.name}<TimeAgo date={item.createdAt} /></header>
       <Link className="block font-semibold hover:text-primary" to={`/book/${item.bookId}`}>《{item.title}》</Link>
       <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{item.content}</p>

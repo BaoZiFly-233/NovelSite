@@ -50,7 +50,7 @@ export default function CommunityPage() {
   return (
     <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
       <PageHeading title="主题书单" artwork="books" description="跟着书友的推荐，发现下一本喜欢的故事。">
-        <MaterialButton className="breeze-m3" startIcon={<ListPlus />} onClick={() => user ? setListOpen(true) : useUIStore.getState().setAuthOpen(true)}>
+        <MaterialButton className="breeze-m3" leadingIcon={<ListPlus />} onClick={() => user ? setListOpen(true) : useUIStore.getState().setAuthOpen(true)}>
           创建书单
         </MaterialButton>
       </PageHeading>
@@ -86,7 +86,7 @@ function BookListCard({ list }: { list: BookList }) {
   const items = list.bookIds.map((id) => books.find((b) => b.id === id)).filter((b): b is NonNullable<typeof b> => !!b)
 
   return (
-    <div id={`list-${list.id}`} className="scroll-mt-24 rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
+    <div data-reveal="block" id={`list-${list.id}`} className="scroll-mt-24 rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-bold [overflow-wrap:anywhere]"><Link to={listUrl(list.id)} className="hover:text-primary">{list.title}</Link></h2>
