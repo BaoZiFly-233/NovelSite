@@ -4,7 +4,10 @@ import { HttpError } from '../lib/http.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser, BookRow } from '../types.ts'
 import { publishChapter } from './social.service.ts'
+import { requireDirectPublication } from './publication.service.ts'
 import { pushNotification } from './notification.service.ts'
+import { arrangeIllustrations } from './illustration.service.ts'
+import type { Illustration } from '../../../shared/contracts/reader.ts'
 
 interface ManuscriptRow {
   id: string
@@ -13,6 +16,7 @@ interface ManuscriptRow {
   request_id: string
   title: string
   content: string
+  illustrations: string
   status: 'draft' | 'scheduled' | 'published' | 'failed'
   scheduled_at: string | null
   published_chapter_id: string | null
@@ -22,7 +26,9 @@ interface ManuscriptRow {
 }
 
 function dto(row: ManuscriptRow) {
+  const illustrations: Illustration[] = JSON.parse(row.illustrations)
   return { id: row.id, bookId: row.book_id, title: row.title, content: row.content, status: row.status,
+    ...(illustrations.length && { illustrations }),
     scheduledAt: row.scheduled_at, chapterId: row.published_chapter_id, error: row.last_error,
     createdAt: row.created_at, updatedAt: row.updated_at }
 }
@@ -54,17 +60,18 @@ export function saveManuscript(user: AuthUser, bookId: string, input: Record<str
   const requestId = String(input.requestId ?? '')
   if (!/^[\w-]{8,80}$/.test(requestId)) throw new HttpError(400, '存稿请求编号无效', 'INVALID_REQUEST_ID')
   return transaction(() => {
+    const illustrations = JSON.stringify(arrangeIllustrations(user.id, content, input.illustrations))
     const existing = get<ManuscriptRow>('SELECT * FROM creator_manuscripts WHERE user_id = ? AND request_id = ?', user.id, requestId)
     if (existing) {
-      if (existing.book_id !== bookId || existing.title !== title || existing.content !== content) {
+      if (existing.book_id !== bookId || existing.title !== title || existing.content !== content || existing.illustrations !== illustrations) {
         throw new HttpError(409, '存稿内容与原请求不同', 'MANUSCRIPT_CONFLICT')
       }
       return dto(existing)
     }
     const id = uid('manuscript')
     const now = nowIso()
-    run(`INSERT INTO creator_manuscripts(id, user_id, book_id, request_id, title, content, created_at, updated_at)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, id, user.id, bookId, requestId, title, content, now, now)
+    run(`INSERT INTO creator_manuscripts(id, user_id, book_id, request_id, title, content, illustrations, created_at, updated_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, user.id, bookId, requestId, title, content, illustrations, now, now)
     return dto(ownManuscript(user, id))
   })
 }
@@ -75,6 +82,7 @@ export function scheduleManuscript(user: AuthUser, id: string, input: Record<str
     const row = ownManuscript(user, id, input.baseVersion)
     if (row.status === 'published') throw new HttpError(409, '存稿已发布', 'MANUSCRIPT_PUBLISHED')
     const cancel = input.scheduledAt === null
+    if (!cancel) requireDirectPublication()
     const timestamp = typeof input.scheduledAt === 'string' ? Date.parse(input.scheduledAt) : NaN
     if (!cancel && (!Number.isFinite(timestamp) || timestamp <= Date.now() || timestamp > Date.now() + 366 * 86400_000)) {
       throw new HttpError(400, '请选择未来一年内的发布时间', 'INVALID_SCHEDULE')
@@ -88,7 +96,7 @@ export function scheduleManuscript(user: AuthUser, id: string, input: Record<str
 
 export function publishManuscript(user: AuthUser, id: string) {
   const row = ownManuscript(user, id)
-  return publishChapter(user, row.book_id, { title: row.title, content: row.content, requestId: `manuscript-${row.id}` }, row.id)
+  return publishChapter(user, row.book_id, { title: row.title, content: row.content, illustrations: JSON.parse(row.illustrations), requestId: `manuscript-${row.id}` }, row.id)
 }
 
 export function deleteManuscript(user: AuthUser, id: string, baseVersion: unknown) {
@@ -108,13 +116,13 @@ export function processScheduledManuscripts(now = nowIso()) {
     try {
       const owner = findUserById(row.user_id)
       if (!owner) throw new Error('作者账号不存在')
-      publishChapter(publicUser(owner), row.book_id, { title: row.title, content: row.content, requestId: `manuscript-${row.id}` }, row.id, { version: row.updated_at, dueAt: now })
+      publishChapter(publicUser(owner), row.book_id, { title: row.title, content: row.content, illustrations: JSON.parse(row.illustrations), requestId: `manuscript-${row.id}` }, row.id, { version: row.updated_at, dueAt: now })
       published++
     } catch (error) {
       transaction(() => {
         const changed = run("UPDATE creator_manuscripts SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled' AND updated_at = ?",
           error instanceof Error ? error.message : '发布失败', nowIso(), row.id, row.updated_at)
-        if (Number(changed.changes)) pushNotification({ userId: row.user_id, type: 'system', title: '定时发布失败',
+        if (Number(changed.changes)) pushNotification({ userId: row.user_id, type: 'creation', title: '定时发布失败',
           content: `${row.title}：${error instanceof Error ? error.message : '请前往存稿箱检查'}`, link: '/creator', bookId: row.book_id, silent: true })
       })
     }

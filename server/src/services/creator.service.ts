@@ -1,4 +1,5 @@
-import { all, get, run, transaction } from '../db/client.ts'
+import { afterCommit, all, get, run, transaction } from '../db/client.ts'
+import { checkPublication, recordPublication, requireDirectPublication } from './publication.service.ts'
 import { HttpError } from '../lib/http.ts'
 import { nowIso, splitParagraphs, uid } from '../lib/utils.ts'
 import type { AuthUser, BookRow, ChapterRow } from '../types.ts'
@@ -6,11 +7,11 @@ import { bookDto, bookDtos, chapterMetaDto, type BookDto } from './catalog.servi
 import { awardExp, completeGrowth } from './level.service.ts'
 import { bookTitleError, synopsisError } from '../../../shared/contracts/content-rules.ts'
 import { relocateParagraphComments } from './comment-anchors.service.ts'
+import { arrangeIllustrations, chapterArt, writeChapterArt } from './illustration.service.ts'
+import { equalArt } from '../../../shared/contracts/illustrations.ts'
+import type { Illustration } from '../../../shared/contracts/reader.ts'
 
-export const CATEGORIES = [
-  '东方玄幻', '西方奇幻', '都市现实',
-  '玄幻', '仙侠', '奇幻', '科幻', '悬疑', '言情', '历史', '都市', '轻小说', '文学', '游戏', '无限流',
-] as const
+import { acceptsCategory } from './curation.service.ts'
 
 export function createBook(
   user: AuthUser,
@@ -33,7 +34,7 @@ export function createBook(
   if (!['novel', 'illustrated', 'comic'].includes(format)) throw new HttpError(400, '作品形式不正确', 'INVALID_FORMAT')
   const titleMessage = bookTitleError(title)
   if (titleMessage) throw new HttpError(400, titleMessage, 'INVALID_TITLE')
-  if (!CATEGORIES.includes(input.category as (typeof CATEGORIES)[number])) {
+  if (!acceptsCategory(input.category)) {
     throw new HttpError(400, '分类不正确', 'INVALID_CATEGORY')
   }
   const synopsis = String(input.synopsis ?? '').trim()
@@ -93,12 +94,13 @@ export function updateBook(
     set('title', title)
   }
   if (patch.category !== undefined) {
-    if (!CATEGORIES.includes(String(patch.category) as (typeof CATEGORIES)[number])) {
+    if (!acceptsCategory(patch.category)) {
       throw new HttpError(400, '分类不正确', 'INVALID_CATEGORY')
     }
     set('category', String(patch.category))
   }
   if (patch.status !== undefined) {
+    requireDirectPublication()
     if (!['serial', 'done'].includes(String(patch.status))) throw new HttpError(400, '状态不正确', 'INVALID_STATUS')
     set('status', String(patch.status))
   }
@@ -110,6 +112,7 @@ export function updateBook(
   if (patch.place !== undefined) set('place', patch.place ?? null)
   if (patch.item !== undefined) set('item', patch.item ?? null)
   if (patch.visibility !== undefined) {
+    requireDirectPublication()
     if (!['public', 'private', 'deleted'].includes(String(patch.visibility))) {
       throw new HttpError(400, '可见性不正确', 'INVALID_VISIBILITY')
     }
@@ -136,6 +139,7 @@ export function deleteBook(user: AuthUser, id: string) {
   if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该作品', 'FORBIDDEN')
   }
+  requireDirectPublication()
   run("UPDATE books SET visibility = 'deleted', updated_at = ? WHERE id = ?", nowIso(), id)
   return { deleted: true }
 }
@@ -187,26 +191,34 @@ export function creatorStats(user: AuthUser) {
 export function updateChapter(
   user: AuthUser,
   chapterId: string,
-  patch: { title?: string; content?: string; baseVersion?: unknown },
+  patch: { title?: string; content?: string; baseVersion?: unknown; illustrations?: unknown },
+  revisionId?: string,
 ) {
   let changed = false
   transaction(() => {
     const row = editableChapterRow(user, chapterId)
-    if (row.page_count && patch.content !== undefined) throw new HttpError(400, '漫画页不能用文字覆盖', 'COMIC_PAGE_REQUIRED')
+    checkPublication(row.book_id, revisionId)
+    if (row.page_count && (patch.content !== undefined || patch.illustrations !== undefined)) throw new HttpError(400, '漫画页不能用文字覆盖', 'COMIC_PAGE_REQUIRED')
     if (patch.baseVersion !== undefined && patch.baseVersion !== row.updated_at) throw new HttpError(409, '章节已被修改，请刷新后核对', 'CHAPTER_CONFLICT')
     const current = chapterManuscript(row)
     const nextTitle = patch.title === undefined ? row.title : String(patch.title).trim()
     if (!nextTitle || nextTitle.length > 80) throw new HttpError(400, '章节标题需要 1-80 字', 'INVALID_TITLE')
-    if (nextTitle === current.title && (patch.content === undefined || patch.content === current.content)) return
+    const content = patch.content === undefined ? current.content : String(patch.content)
+    const illustrations = arrangeIllustrations(user.id, content, patch.illustrations, current)
+    const artChanged = !equalArt(illustrations, current.illustrations)
+    if (nextTitle === current.title && content === current.content && !artChanged) {
+      if (revisionId) recordPublication(chapterId, revisionId)
+      return
+    }
+    if (!get('SELECT 1 FROM chapter_publications WHERE chapter_id=?', chapterId)) recordPublication(chapterId)
     changed = true
     const now = new Date(Math.max(Date.now(), Date.parse(row.updated_at) + 1 || 0)).toISOString()
-    run('INSERT INTO chapter_versions(id, chapter_id, title, content, updated_at) VALUES(?, ?, ?, ?, ?)', uid('revision'), chapterId, current.title, current.content, row.updated_at)
+    run('INSERT INTO chapter_versions(id, chapter_id, title, content, illustrations, updated_at) VALUES(?, ?, ?, ?, ?, ?)', uid('revision'), chapterId, current.title, current.content, JSON.stringify(current.illustrations ?? []), row.updated_at)
     run(`DELETE FROM chapter_versions WHERE id IN (SELECT id FROM chapter_versions WHERE chapter_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET 20)`, chapterId)
-    if (patch.title !== undefined) {
-      run('UPDATE chapters SET title = ?, updated_at = ? WHERE id = ?', nextTitle, now, chapterId)
-    }
-    if (patch.content !== undefined) {
-      const paragraphs = splitParagraphs(String(patch.content))
+    run('UPDATE chapters SET title = ?, updated_at = ? WHERE id = ?', nextTitle, now, chapterId)
+    if (artChanged) writeChapterArt(chapterId, illustrations)
+    if (content !== current.content) {
+      const paragraphs = splitParagraphs(content)
       if (!paragraphs.length) throw new HttpError(400, '章节正文不能为空', 'EMPTY_CHAPTER')
       const wordCount = paragraphs.join('').replace(/\s+/g, '').length
       relocateParagraphComments(chapterId, current.content.split('\n'), paragraphs)
@@ -221,10 +233,11 @@ export function updateChapter(
         get<{ n: number }>('SELECT COALESCE(SUM(word_count), 0) AS n FROM chapters WHERE book_id = ? AND status = ?', row.book_id, 'published')?.n ?? 0,
       )
       run('UPDATE books SET word_count = ROUND(? / 10000.0, 2), updated_at = ? WHERE id = ?', total, now, row.book_id)
-    }
+    } else run('UPDATE books SET updated_at=? WHERE id=?', now, row.book_id)
+    recordPublication(chapterId, revisionId)
   })
   if (!changed) return chapterMetaDto(get<ChapterRow>('SELECT * FROM chapters WHERE id = ?', chapterId)!)
-  awardExp(user.id, '编辑章节', 2)
+  afterCommit(() => awardExp(user.id, '编辑章节', 2))
   return chapterMetaDto(get<ChapterRow>('SELECT * FROM chapters WHERE id = ?', chapterId)!)
 }
 
@@ -238,7 +251,9 @@ function editableChapterRow(user: AuthUser, chapterId: string) {
 }
 
 function chapterManuscript(row: ChapterRow) {
-  return { id: row.id, title: row.title, content: all<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? ORDER BY para_index', row.id).map(paragraph => paragraph.content).join('\n'), updatedAt: row.updated_at }
+  const content = all<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? ORDER BY para_index', row.id).map(paragraph => paragraph.content).join('\n')
+  const illustrations = row.page_count ? [] : chapterArt(row.id)
+  return { id: row.id, title: row.title, content, updatedAt: row.updated_at, ...(illustrations.length && { illustrations }) }
 }
 
 export function editableChapter(user: AuthUser, chapterId: string) {
@@ -252,41 +267,24 @@ export function chapterVersions(user: AuthUser, chapterId: string) {
 
 export function chapterVersion(user: AuthUser, chapterId: string, versionId: string) {
   editableChapterRow(user, chapterId)
-  const version = get<{ title: string; content: string; updatedAt: string }>('SELECT title, content, updated_at AS updatedAt FROM chapter_versions WHERE chapter_id = ? AND id = ?', chapterId, versionId)
+  const version = get<{ title: string; content: string; illustrations: string; updatedAt: string }>('SELECT title, content, illustrations, updated_at AS updatedAt FROM chapter_versions WHERE chapter_id = ? AND id = ?', chapterId, versionId)
   if (!version) throw new HttpError(404, '修订版本不存在', 'VERSION_NOT_FOUND')
-  return version
+  return withIllustrations(version)
 }
 
 export function restoreChapterVersion(user: AuthUser, chapterId: string, versionId: string, baseVersion: unknown) {
   if (typeof baseVersion !== 'string') throw new HttpError(409, '请刷新章节后重试恢复', 'CHAPTER_CONFLICT')
   const snapshot = chapterVersion(user, chapterId, versionId)
-  updateChapter(user, chapterId, { title: snapshot.title, content: snapshot.content, baseVersion })
+  updateChapter(user, chapterId, { title: snapshot.title, content: snapshot.content, illustrations: snapshot.illustrations ?? [], baseVersion })
   return editableChapter(user, chapterId)
 }
 
-export function deleteChapter(user: AuthUser, chapterId: string) {
-  const row = get<ChapterRow>('SELECT * FROM chapters WHERE id = ?', chapterId)
-  if (!row) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
-  const book = get<BookRow>('SELECT * FROM books WHERE id = ?', row.book_id)
-  if (!book || (book.author_id !== user.id && user.role !== 'admin')) {
-    throw new HttpError(403, '没有权限删除该章节', 'FORBIDDEN')
-  }
-  transaction(() => {
-    run("UPDATE chapters SET status = 'deleted', updated_at = ? WHERE id = ?", nowIso(), chapterId)
-    const total = Number(
-      get<{ n: number }>('SELECT COALESCE(SUM(word_count), 0) AS n FROM chapters WHERE book_id = ? AND status = ?', row.book_id, 'published')?.n ?? 0,
-    )
-    run(
-      "UPDATE books SET page_count = (SELECT COALESCE(SUM(page_count),0) FROM chapters WHERE book_id = ? AND status = 'published'), chapters_count = (SELECT COUNT(*) FROM chapters WHERE book_id = ? AND status = ?), word_count = ROUND(? / 10000.0, 2), updated_at = ? WHERE id = ?",
-      row.book_id,
-      row.book_id,
-      'published',
-      total,
-      nowIso(),
-      row.book_id,
-    )
-  })
-  return { deleted: true }
+export { trashChapter as deleteChapter } from './outline.service.ts'
+
+function withIllustrations<Item extends { illustrations: string }>(row: Item) {
+  const { illustrations, ...rest } = row
+  const pictures: Illustration[] = JSON.parse(illustrations)
+  return { ...rest, ...(pictures.length && { illustrations: pictures }) }
 }
 
 export function listDrafts(user: AuthUser) {
@@ -297,23 +295,25 @@ export function listDrafts(user: AuthUser) {
     content: string
     created_at: string
     updated_at: string
-  }>('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at DESC', user.id).map((d) => ({
+    illustrations: string
+  }>('SELECT * FROM drafts WHERE user_id = ? ORDER BY updated_at DESC', user.id).map((d) => withIllustrations({
     id: d.id,
     bookId: d.book_id,
     title: d.title,
     content: d.content,
     createdAt: d.created_at,
     updatedAt: d.updated_at,
+    illustrations: d.illustrations,
   }))
 }
 
 export function getDraft(user: AuthUser, bookId: string) {
-  const row = get<{ id: string; title: string; content: string; updated_at: string }>(
-    'SELECT id, title, content, updated_at FROM drafts WHERE user_id = ? AND book_id = ?',
+  const row = get<{ id: string; title: string; content: string; illustrations: string; updatedAt: string }>(
+    'SELECT id, title, content, illustrations, updated_at AS updatedAt FROM drafts WHERE user_id = ? AND book_id = ?',
     user.id,
     bookId,
   )
-  return row ? { id: row.id, bookId, title: row.title, content: row.content, updatedAt: row.updated_at } : null
+  return row ? withIllustrations({ ...row, bookId }) : null
 }
 
 export function draftVersions(user: AuthUser, bookId: string) {
@@ -323,47 +323,46 @@ export function draftVersions(user: AuthUser, bookId: string) {
 }
 
 export function draftVersion(user: AuthUser, bookId: string, version: string) {
-  const snapshot = get<{ title: string; content: string }>(
-    'SELECT title, content FROM draft_versions WHERE user_id = ? AND book_id = ? AND id = ?', user.id, bookId, version)
+  const snapshot = get<{ title: string; content: string; illustrations: string }>(
+    'SELECT title, content, illustrations FROM draft_versions WHERE user_id = ? AND book_id = ? AND id = ?', user.id, bookId, version)
   if (!snapshot) throw new HttpError(404, '未找到该版本', 'VERSION_NOT_FOUND')
-  return snapshot
+  return withIllustrations(snapshot)
 }
 
-export function saveDraft(user: AuthUser, bookId: string, title: string, content: string, baseVersion: unknown) {
+export function saveDraft(user: AuthUser, bookId: string, title: string, content: string, baseVersion: unknown, artwork?: unknown) {
   if (title.length > 80) throw new HttpError(400, '标题过长', 'INVALID_TITLE')
   return transaction(() => {
     const book = get<BookRow>("SELECT * FROM books WHERE id = ? AND visibility != 'deleted'", bookId)
     if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
     if (book.author_id !== user.id) throw new HttpError(403, '只能为自己的作品保存草稿', 'FORBIDDEN')
     const current = getDraft(user, bookId)
-    if (current && current.title === title && current.content === content) return current
+    const illustrations = arrangeIllustrations(user.id, content, artwork, current ?? undefined)
+    if (current && current.title === title && current.content === content && equalArt(current.illustrations, illustrations)) return current
     if ((current?.updatedAt ?? null) !== (baseVersion ?? null)) {
       throw new HttpError(409, '云端草稿已变化，请核对后再保存', 'DRAFT_CONFLICT')
     }
     if (current) {
-      run('INSERT INTO draft_versions(id, user_id, book_id, title, content, updated_at) VALUES(?, ?, ?, ?, ?, ?)',
-        uid('version'), user.id, bookId, current.title, current.content, current.updatedAt)
+      run('INSERT INTO draft_versions(id, user_id, book_id, title, content, illustrations, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)',
+        uid('version'), user.id, bookId, current.title, current.content, JSON.stringify(current.illustrations ?? []), current.updatedAt)
       run(`DELETE FROM draft_versions WHERE id IN (SELECT id FROM draft_versions
         WHERE user_id = ? AND book_id = ? ORDER BY updated_at DESC LIMIT -1 OFFSET 20)`, user.id, bookId)
     }
     const now = new Date(Math.max(Date.now(), current ? Date.parse(current.updatedAt) + 1 : 0)).toISOString()
-    return writeDraft(user, bookId, title, content, now)
+    return writeDraft(user, bookId, title, content, now, illustrations)
   })
 }
 
-function writeDraft(user: AuthUser, bookId: string, title: string, content: string, now: string) {
-  const book = get<BookRow>('SELECT * FROM books WHERE id = ?', bookId)
-  if (!book || book.visibility === 'deleted') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-  if (book.author_id !== user.id) throw new HttpError(403, '只能为自己的作品保存草稿', 'FORBIDDEN')
+function writeDraft(user: AuthUser, bookId: string, title: string, content: string, now: string, illustrations: Illustration[]) {
   run(
-    `INSERT INTO drafts(id, user_id, book_id, title, content, created_at, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(user_id, book_id) DO UPDATE SET title = excluded.title, content = excluded.content, updated_at = excluded.updated_at`,
+    `INSERT INTO drafts(id, user_id, book_id, title, content, illustrations, created_at, updated_at)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, book_id) DO UPDATE SET title = excluded.title, content = excluded.content, illustrations = excluded.illustrations, updated_at = excluded.updated_at`,
     uid('draft'),
     user.id,
     bookId,
     String(title ?? '').slice(0, 80),
     String(content ?? ''),
+    JSON.stringify(illustrations),
     now,
     now,
   )
