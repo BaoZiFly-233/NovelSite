@@ -6,6 +6,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
+import { defaultHero, defaultSlide } from '../../shared/contracts/hero.ts'
 import { handleError, passwordError } from '../../shared/contracts/account-rules.ts'
 
 const root = path.resolve(import.meta.dirname, '../..')
@@ -30,6 +31,7 @@ const env = {
   TRUST_PROXY: 'false',
   MAIL_FROM: '',
   RESEND_API_KEY: '',
+  EMAIL_VERIFICATION_REQUIRED: '',
 }
 
 let server: ChildProcess | null = null
@@ -187,7 +189,41 @@ test('HttpOnly Cookie 会话、来源验证、旧 Bearer 迁移、账号切换�
   assert.equal((await api('/api/v1/auth/session')).body.data.user, null)
 })
 
-test('站点展示仅管理员可发布，首页即时更新并拒绝过期覆盖', async () => {
+test('岗位授权独立于读者身份，原会话立即生效，运营与客服互相隔离', async () => {
+  const member = { user: (await api('/api/v1/auth/me', { token })).body.data, token }
+  assert.deepEqual(member.user.duties, [])
+  const actor = { token: member.token }
+  const change = (duties: string[], previous: string[] = [], key = adminToken) =>
+    api(`/api/v1/admin/users/${member.user.id}/duties`, { method: 'PATCH', token: key, body: { duties, previous } })
+  const display = '/api/v1/admin/display'
+  const ticket = await api('/api/v1/support', { token: adminToken, method: 'POST', body: { category: 'reading', content: '阅读反馈' } })
+  const thread = '/api/v1/support/' + ticket.body.data.id
+  assert.equal((await change(['support'], [], member.token)).status, 403)
+  assert.equal((await change(['admin'])).status, 400)
+  assert.equal((await change(['editor', 'editor'])).status, 400)
+  assert.equal((await api(display, actor)).status, 403)
+  assert.equal((await change(['operations'])).status, 200)
+  assert.equal((await change(['operations'])).status, 200)
+  assert.equal((await api(display, actor)).status, 200)
+  assert.equal((await api(thread, actor)).status, 404)
+  assert.equal((await api('/api/v1/admin/users', actor)).status, 403)
+  assert.equal((await api('/api/v1/creator/books', actor)).status, 403)
+  assert.equal((await change(['support'])).status, 409)
+  assert.equal((await change(['support'], ['operations'])).status, 200)
+  assert.equal((await api(display, actor)).status, 403)
+  assert.equal((await api(thread, actor)).status, 200)
+  assert.equal((await api('/api/v1/admin/tieba-applications', actor)).status, 403)
+  const current = (await api('/api/v1/auth/me', actor)).body.data
+  assert.equal(current.role, 'reader')
+  assert.deepEqual(current.duties, ['support'])
+  assert.equal((await api('/api/v1/users/' + member.user.id)).body.data.duties, undefined)
+  assert.equal((await change([], ['support'])).status, 200)
+  assert.equal((await api(thread, actor)).status, 404)
+  const logs = await api('/api/v1/admin/audit-logs?action=admin.staff.update', { token: adminToken })
+  assert.equal(logs.body.data.filter((entry: { targetId: string }) => entry.targetId === member.user.id).length, 3)
+})
+
+test('站点展示限制发布权限，首页即时更新并拒绝过期覆盖', async () => {
   const path = '/api/v1/admin/display'
   const save = (body: Record<string, unknown>, actor = adminToken) => api(path, { method: 'PATCH', token: actor, body })
   assert.equal((await api(path)).status, 401)
@@ -203,6 +239,27 @@ test('站点展示仅管理员可发布，首页即时更新并拒绝过期覆�
   assert.deepEqual((await api('/api/v1/home')).body.data.display, { ...changed, revision: initial.revision + 1 })
   assert.equal((await save(initial)).status, 409)
   assert.equal((await save({ ...initial, revision: updated.body.data.revision })).status, 200)
+})
+
+test('首页编排：只下发在展内容，保留顺序并支持恢复自动推荐', async () => {
+  const path = '/api/v1/admin/display'
+  const initial = (await api(path, { token: adminToken })).body.data
+  const save = (slides: unknown[]) => api(path, { method: 'PATCH', token: adminToken, body: { ...initial, hero: { ...defaultHero, slides } } })
+  const image = { ...defaultSlide, id: 'post', template: 'image', title: '海报', image: '/hero/shore.jpg' }
+  for (const invalid of [[image, image], [{ ...image, image: '' }], [{ ...image, bookIds: ['missing'] }], [{ ...image, href: '//outside' }]]) {
+    assert.equal((await save(invalid)).status, 400)
+  }
+  const result = await save([image, { ...image, id: 'hidden', enabled: false, title: '未发布海报' },
+    { ...image, id: 'later', startsAt: '2099-01-01T00:00:00.000Z', title: '未来海报' },
+    { ...defaultSlide, id: 'book', template: 'book', bookIds: ['b1'] }])
+  assert.equal(result.status, 200)
+  assert.equal(result.body.data.hero.slides.length, 4)
+  for (const url of ['/api/v1/home', '/api/v1/home/normalized']) {
+    const published = (await api(url)).body.data
+    assert.deepEqual(published.hero.map((slide: { id: string }) => slide.id), ['post', 'book'])
+    assert.doesNotMatch(JSON.stringify(published), /未来海报|未发布海报/)
+  }
+  assert.equal((await api(path, { method: 'PATCH', token: adminToken, body: { ...initial, revision: result.body.data.revision, hero: null } })).status, 200)
 })
 
 test('首页 / 书库 / 排行 / 分类', async () => {
@@ -922,8 +979,10 @@ test('自定义横幅仅绑定本人上传，切回预设后不再展示', async
 
 test('作者认证：公开注册、退回重申、管理员审批、通知和原会话授权', async () => {
   const reg = await api('/api/v1/auth/register', {
-    method: 'POST', body: { name: '试投稿读者', password: 'test-password', role: 'admin' },
+    method: 'POST', body: { name: '试投稿读者', password: 'test-password', role: 'admin', duties: ['operations'] },
   })
+  assert.equal(reg.status, 200, reg.body.error?.code)
+  assert.deepEqual(reg.body.data.user.duties, [])
   assert.equal(reg.body.data.user.role, 'reader')
   const applicant = reg.body.data.token
   const mine = '/api/v1/me/author-application'
@@ -1062,6 +1121,13 @@ test('漫画：画页归属、顺序、幂等发布、按页续读和删除统�
   assert.equal((await upload(token, 40)).status, 403)
   const other = (await upload(adminToken, 60)).body.data.url
   const pages = [(await upload(author, 80)).body.data.url, (await upload(author, 70)).body.data.url]
+  const picture = (owner?: string) => fetch(base + pages[0], { headers: owner ? { authorization: 'Bearer ' + owner } : {} })
+  assert.equal((await picture()).status, 404)
+  assert.equal((await picture(token)).status, 404)
+  const preview = await picture(author)
+  assert.equal(preview.status, 200)
+  assert.match(preview.headers.get('cache-control') ?? '', /no-store/)
+  assert.equal(preview.headers.get('content-type'), 'image/webp')
   for (let width = 10; width <= 20; width++) assert.equal((await upload(author, width)).status, 200)
   const publish = (order: string[], content = '') => api(directory, { method: 'POST', token: author,
     body: { title: '第一话', requestId: 'comic-publish-1', pages: order, content } })
@@ -1084,6 +1150,7 @@ test('漫画：画页归属、顺序、幂等发布、按页续读和删除统�
   const { chapter, book } = (await api(chapterPath)).body.data
   assert.equal(book.format, 'comic')
   assert.equal(chapter.wordCount, 0)
+  assert.equal((await picture()).status, 200)
   assert.deepEqual(chapter.illustrations.map((image: { url: string; width: number; anchor: number }) => [image.url, image.width, image.anchor]), [[pages[0], 80, 0], [pages[1], 70, 1]])
   const progress = `/api/v1/me/progress/${bookId}`
   assert.equal((await api(progress, { method: 'PUT', token, body: { chapterId, paraIndex: 1, paraOffset: 0, percent: 100 } })).status, 200)
@@ -1093,6 +1160,7 @@ test('漫画：画页归属、顺序、幂等发布、按页续读和删除统�
   assert.equal(summaries.find((summary: { id: string }) => summary.id === bookId).format, 'comic')
   assert.equal((await api(chapterPath, { method: 'PATCH', token: author, body: { content: '改写', baseVersion: chapter.version } })).status, 400)
   assert.equal((await api(chapterPath, { method: 'DELETE', token: author })).status, 200)
+  assert.equal((await picture()).status, 404)
   assert.equal((await api(bookPath)).body.data.book.pageCount, 0)
   await api(bookPath, { method: 'DELETE', token: author })
 })

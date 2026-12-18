@@ -95,7 +95,7 @@ test('阅读足迹限制异常天数、按用户隔离并用单次查询计算�
   const beforeQueries = Number(metricsSnapshot().business.dbQueries ?? 0)
   const result = reader.readingStats('footprint', 5)
   assert.equal(Number(metricsSnapshot().business.dbQueries ?? 0) - beforeQueries, 1)
-  assert.deepEqual(result, { days: [4, 3, 2, 1, 0].map(offset => ({ date: dateAt(offset), minutes: offset < 3 ? 10 + offset : 0 })), total: 33, average: 6.6, best: 12, streak: 3 })
+  assert.deepEqual(result, { days: [4, 3, 2, 1, 0].map(offset => ({ date: dateAt(offset), minutes: offset < 3 ? 10 + offset : 0 })), total: 33, average: 6.6, best: 12, streak: 3, openedChapters: 0, openedWords: 0 })
   for (const [days, length] of [[NaN, 30], [Infinity, 30], [-Infinity, 30], [-2, 1], [0, 1], [2.9, 2], [1000000, 400]]) {
     const stats = reader.readingStats('footprint', days)
     assert.equal(stats.days.length, length)

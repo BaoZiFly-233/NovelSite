@@ -8,6 +8,7 @@ test('邮箱：绑定与注册验证、错误次数、失效、不可复用、�
   const directory = mkdtempSync(path.join(tmpdir(), 'novelsite-mail-'))
   Object.assign(process.env, {
     NODE_ENV: 'test', DB_FILE: path.join(directory, 'test.db'), AUTO_SEED: 'false',
+    UPLOAD_DIR: path.join(directory, 'uploads'), EMAIL_VERIFICATION_REQUIRED: '',
     RESEND_API_KEY: 'test-only', MAIL_FROM: 'test@example.org',
   })
   const { db, get, run } = await import('../src/db/client.ts')

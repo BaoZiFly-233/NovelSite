@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { TOTP } from 'otpauth'
+
+test('验证器：绑定确认、登录、一次性恢复码、设备信任与撤销', async context => {
+  const root = mkdtempSync(path.join(tmpdir(), 'novel-factor-'))
+  Object.assign(process.env, { DB_FILE: path.join(root,'test.db'),UPLOAD_DIR: path.join(root,'uploads'),AUTO_SEED:'false', NODE_ENV:'test',
+    TOTP_ENCRYPTION_KEY:'', MAIL_FROM:'',RESEND_API_KEY:'',EMAIL_VERIFICATION_REQUIRED:'' })
+  const { closeDatabase, get } = await import('../src/db/client.ts')
+  context.after(() => { closeDatabase(); rmSync(root, { recursive: true, force: true }) })
+  const { register,login,configureFactor,changePassword } = await import('../src/services/auth.service.ts')
+  const { authenticate } = await import('../src/lib/auth.ts')
+  const { securityInfo } = await import('../src/services/factor.service.ts')
+  const password = randomBytes(16).toString('hex')
+  const handle = 'book_lover'
+  const first = await register({ name:'海风读者',handle,password },{})
+  const second = await login(handle,password,{})
+  const user = authenticate(first.token)!.user
+  const setup = (action: string, code?: string, session = first.sessionId) => configureFactor(user,session,{ action,code,password })
+  await assert.rejects(setup('start'),{ code:'FACTOR_UNAVAILABLE' })
+  process.env.TOTP_ENCRYPTION_KEY = randomBytes(32).toString('base64')
+  const ready = await setup('start')
+  assert.equal(ready.enabled,false)
+  const secret = ready.setup!.secret
+  const authenticator = new TOTP({ secret })
+  assert.ok(!String(get('SELECT sealed FROM account_factors')!.sealed).includes(secret))
+  await assert.rejects(setup('enable',authenticator.generate(),second.sessionId),{ code:'SETUP_EXPIRED' })
+  const code = authenticator.generate()
+  const enabled = await setup('enable', code)
+  assert.equal(enabled.codes?.length,8)
+  assert.equal(authenticate(second.token),null)
+  assert.equal(securityInfo(user.id).enabled,true)
+  await assert.rejects(login(handle,password,{}),{ code:'FACTOR_REQUIRED' })
+  await assert.rejects(login(handle,password,{code}),{ code:'INVALID_FACTOR' })
+  let device = ''
+  await login(handle,password,{ code:authenticator.generate({ timestamp:Date.now()+30_000 }),onRemember:token => { device = token } })
+  assert.ok(device)
+  assert.equal(securityInfo(user.id).trusted.length,1)
+  await login(handle,password,{device})
+  await login(handle,password,{ code:enabled.codes![0] })
+  await assert.rejects(login(handle,password,{device}),{ code:'FACTOR_REQUIRED' })
+  await assert.rejects(login(handle,password,{code:enabled.codes![0]}),{ code:'INVALID_FACTOR' })
+  assert.equal(securityInfo(user.id).remaining,7)
+  await assert.rejects(changePassword(user,{ oldPassword:password,newPassword:password+'1' },first.sessionId,''),{ code:'FACTOR_REQUIRED' })
+  const replacement = await setup('replace',enabled.codes![1])
+  await assert.rejects(login(handle,password,{ code:enabled.codes![2] }),{ code:'INVALID_FACTOR' })
+  assert.equal((await setup('disable',replacement.codes![0])).enabled,false)
+  assert.equal(securityInfo(user.id).remaining,0)
+  assert.equal((await login(handle,password,{})).user.id,user.id)
+  const { requestClosure,withdrawClosure,reviewClosure,closureQueue } = await import('../src/services/closure.service.ts')
+  const { run } = await import('../src/db/client.ts')
+  const { publicUser,findUserById } = await import('../src/lib/auth.ts')
+  run(`INSERT INTO users(id,name,handle,role,joined_at,created_at,updated_at) VALUES('admin','管理员','admin','admin','','','')`)
+  const admin = publicUser(findUserById('admin')!)
+  const request = () => requestClosure(user,first.sessionId,{ password,works:'unlist' },'')
+  const pending = await request()
+  await assert.rejects(request(),{ code:'CLOSURE_CHANGED' })
+  assert.throws(() => closureQueue(user),{ code:'FORBIDDEN' })
+  withdrawClosure(user,pending.id,'')
+  assert.throws(() => reviewClosure(admin,pending.id,{ action:'approve' },''),{ code:'CLOSURE_CHANGED' })
+  const again = await request()
+  assert.throws(() => reviewClosure(admin,again.id,{ action:'reject' },''),{ code:'INVALID_REVIEW' })
+  reviewClosure(admin,again.id,{ action:'reject',note:'请核对' },'')
+  run(`INSERT INTO books(id,title,author,author_id,category,updated_at,created_at) VALUES('b','书','旧笔名',?,'科幻','','')`,user.id)
+  const closing = await request()
+  assert.equal(closureQueue(admin).length,1)
+  reviewClosure(admin,closing.id,{ action:'approve' },'')
+  assert.equal(authenticate(first.token),null)
+  assert.equal(get('SELECT visibility FROM books')?.visibility,'private')
+  assert.equal(findUserById(user.id)?.password_hash,null)
+  assert.equal(get('PRAGMA foreign_key_check'),undefined)
+  assert.throws(() => reviewClosure(admin,closing.id,{ action:'approve' },''),{ code:'CLOSURE_CHANGED' })
+})

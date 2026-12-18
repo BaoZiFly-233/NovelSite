@@ -8,6 +8,7 @@ import { test } from 'node:test'
 test('多章存稿、定时取消、失败恢复与重启幂等', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'novelsite-creator-'))
   process.env.DB_FILE = path.join(directory, 'creator.db')
+  process.env.UPLOAD_DIR = path.join(directory, 'uploads')
   const { db, get, run, closeDatabase } = await import('../src/db/client.ts')
   const { publicUser, findUserById } = await import('../src/lib/auth.ts')
   const { saveDraft, getDraft, editableChapter, updateChapter, chapterVersions, chapterVersion, restoreChapterVersion } = await import('../src/services/creator.service.ts')

@@ -14,7 +14,7 @@ test('备份完整性、恢复演练、离线恢复与异常输入', () => {
   database.exec("CREATE TABLE sample(id INTEGER PRIMARY KEY, content TEXT); INSERT INTO sample VALUES(1, '原始内容')")
   database.close()
   const execute = (...args: string[]) => spawnSync(process.execPath, ['server/scripts/backup.ts', ...args], {
-    cwd: path.resolve(import.meta.dirname, '../..'), env: { ...process.env, DB_FILE: databaseFile, BACKUP_DIR: backupDir }, encoding: 'utf8', windowsHide: true,
+    cwd: path.resolve(import.meta.dirname, '../..'), env: { ...process.env, DB_FILE: databaseFile, UPLOAD_DIR: path.join(directory,'uploads'), BACKUP_DIR: backupDir }, encoding: 'utf8', windowsHide: true,
   })
   try {
     const backup = execute()
