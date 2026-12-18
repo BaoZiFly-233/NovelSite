@@ -5,20 +5,22 @@ import { apiRequest, getApiToken } from '@/lib/api'
 import { useContentSnapshot } from '@/lib/content-context'
 import { optimisticMutate } from '@/lib/optimistic-mutate'
 import type { Book, Bookmark, CategoryId, HistoryItem, Note, NotificationPrefs, ReadProgress, ShelfItem } from '@/types'
-import type { ChapterSummary } from '../../shared/contracts/reader'
+import type { ChapterSummary, Illustration } from '../../shared/contracts/reader'
+import type { ShelfPreferences } from '../../shared/contracts/library'
 import { resetReaderContext, useReaderService } from './reader.service'
 import { useNotificationService } from './notification.service'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
 
 export type ChapterMeta = ChapterSummary
-export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'coverThumbUrl' | 'status' | 'format' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null }
+export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'coverThumbUrl' | 'status' | 'format' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null; tags?: string[] }
 
 export interface Draft {
   baseVersion?: string | null
   synced?: boolean
   title: string
   content: string
+  illustrations?: Illustration[]
   updatedAt: string
   requestId?: string
 }
@@ -33,6 +35,7 @@ interface Library {
 }
 
 interface BookState {
+  localRevision: number
   libraryBooks: { owner: string; ids: string; books: LibraryBook[] } | null
   shelf: ShelfItem[]
   history: HistoryItem[]
@@ -45,10 +48,12 @@ interface BookState {
   clearDraft: (key: string) => void
   patchBook: (bookId: string, patch: Partial<Book>) => void
   changeShelf: (bookId: string, action: 'add' | 'remove' | 'pin' | 'unpin') => Promise<void>
+  updateShelf: (bookId: string, input: Partial<ShelfPreferences>) => Promise<boolean>
   clearHistory: () => Promise<void>
 }
 
-const initial = { libraryBooks: null, shelf: [], history: [], detailsStatus: 'idle' as const, busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
+const initial = { localRevision: 0, libraryBooks: null, shelf: [], history: [], detailsStatus: 'idle' as const, busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
+let shelfVersion = 0
 
 export const useBookService = create<BookState>((set, get) => ({
   ...initial,
@@ -66,6 +71,24 @@ export const useBookService = create<BookState>((set, get) => ({
     const patches = get().bookPatches
     set({ bookPatches: { ...patches, [bookId]: { ...patches[bookId], ...patch } } })
   },
+  async updateShelf(bookId, input) {
+    const token = getApiToken()
+    if (!token || get().busy[bookId] || get().status !== 'ready') return false
+    set({ busy: { ...get().busy, [bookId]: true } })
+    try {
+      const updated = await apiRequest<ShelfItem>('me/shelf/' + encodeURIComponent(bookId), 'PATCH', input)
+      if (token !== getApiToken() || updated.bookId !== bookId) return false
+      shelfVersion++
+      set({ shelf: get().shelf.map(item => item.bookId === bookId ? { ...item, ...updated } : item), localRevision: get().localRevision + 1 })
+      toast.success('书架设置已保存')
+      return true
+    } catch (error) {
+      if (token === getApiToken()) toast.error(error instanceof Error ? error.message : '保存失败，请稍后重试')
+      return false
+    } finally {
+      if (token === getApiToken()) set({ busy: { ...get().busy, [bookId]: false } })
+    }
+  },
   async changeShelf(bookId, action) {
     if (!useUserService.getState().currentUserId) return useUIStore.getState().setAuthOpen(true)
     if (get().busy[bookId] || get().status !== 'ready') return
@@ -74,6 +97,7 @@ export const useBookService = create<BookState>((set, get) => ({
     await optimisticMutate({
       key: path,
       apply: () => {
+        shelfVersion++
         const previous = get().shelf.find((item) => item.bookId === bookId)
         const rest = get().shelf.filter((item) => item.bookId !== bookId)
         const shelf = pinning ? get().shelf.map((item) => item.bookId === bookId ? { ...item, pinned: action === 'pin' } : item)
@@ -81,23 +105,27 @@ export const useBookService = create<BookState>((set, get) => ({
         set({ shelf, busy: { ...get().busy, [bookId]: true } })
         return () => set({ shelf: [...get().shelf.filter((item) => item.bookId !== bookId), ...(previous ? [previous] : [])], busy: { ...get().busy, [bookId]: false } })
       },
-      request: () => apiRequest<{ inShelf?: boolean; followers?: number; pinned?: boolean }>(pinning ? `${path}?pinned=${action === 'pin'}` : path, pinning ? 'PATCH' : action === 'add' ? 'POST' : 'DELETE'),
+      request: () => apiRequest<{ inShelf?: boolean; item?: ShelfItem; followers?: number; pinned?: boolean }>(pinning ? `${path}?pinned=${action === 'pin'}` : path, pinning ? 'PATCH' : action === 'add' ? 'POST' : 'DELETE'),
       commit: (result) => {
+        shelfVersion++
         if (pinning) set({ shelf: get().shelf.map((item) => item.bookId === bookId ? { ...item, pinned: result.pinned } : item) })
         else {
           const rest = get().shelf.filter((item) => item.bookId !== bookId)
-          set({ shelf: result.inShelf ? [{ bookId, addedAt: new Date().toISOString() }, ...rest] : rest })
+          set({ shelf: result.inShelf ? [result.item ?? { bookId, addedAt: new Date().toISOString() }, ...rest] : rest })
           get().patchBook(bookId, { followers: result.followers })
           toast.success(result.inShelf ? '已加入书架' : '已从书架移除')
         }
-        set({ busy: { ...get().busy, [bookId]: false } })
+        set({ busy: { ...get().busy, [bookId]: false }, localRevision: get().localRevision + 1 })
       },
     })
   },
   async clearHistory() {
+    const token = getApiToken()
     try {
       await apiRequest('me/history', 'DELETE')
-      set({ history: [] })
+      if (token !== getApiToken()) return
+      shelfVersion++
+      set({ history: [], shelf: get().shelf.map(item => ({ ...item, unread: undefined, revised: undefined, revisedChapterId: null })), localRevision: get().localRevision + 1 })
     } catch { toast.error('未能清空阅读历史') }
   },
 }))
@@ -118,11 +146,12 @@ interface LibraryBootstrap {
 export async function loadLibrary() {
   const token = getApiToken()
   if (!token) return
+  const version = shelfVersion
   useBookService.setState({ status: 'loading' })
   try {
     const data = await apiRequest<LibraryBootstrap>('me/bootstrap')
     if (token !== getApiToken()) return
-    useBookService.setState({ shelf: data.shelf, status: 'ready' })
+    useBookService.setState(state => ({ shelf: state.detailsStatus === 'ready' || version !== shelfVersion ? state.shelf : data.shelf, status: 'ready' }))
     useNotificationService.setState({
       unread: data.notifications.unread,
       prefs: { ...data.notifications.prefs, demoRealtime: false },
@@ -142,9 +171,10 @@ export function loadLibraryDetails(force = false): Promise<void> {
   if (!token) return Promise.resolve()
   if (!force && detailsInflight && detailsToken === token) return detailsInflight
   detailsToken = token
-  useBookService.setState({ detailsStatus: 'loading' })
+  const version = shelfVersion
+  if (useBookService.getState().detailsStatus !== 'ready') useBookService.setState({ detailsStatus: 'loading' })
   const promise = apiRequest<Library>('me/library').then(({ shelf, history, progress, bookmarks, notes, readingLog }) => {
-    if (token !== getApiToken()) return
+    if (token !== getApiToken() || promise !== detailsInflight) return
     const merged: Record<string, ReadProgress> = Object.fromEntries(progress.map((item) => [item.bookId, {
       chapterId: item.chapterId ?? undefined,
       chapterIndex: item.chapterIndex,
@@ -155,14 +185,14 @@ export function loadLibraryDetails(force = false): Promise<void> {
     }]))
     for (const [bookId, local] of Object.entries(useReaderService.getState().progress)) {
       const server = merged[bookId]
-      if (local?.at && (!server || local.at > server.at)) merged[bookId] = local
+      if (local?.at && server && local.chapterId === server.chapterId && local.at > server.at) merged[bookId] = local
     }
     useReaderService.setState({ bookmarks, notes, readingLog, progress: merged })
-    useBookService.setState({ shelf, history, detailsStatus: 'ready' })
+    useBookService.setState(state => ({ shelf: version === shelfVersion && !Object.values(state.busy).some(Boolean) ? shelf : state.shelf, history, detailsStatus: 'ready' }))
   }).catch(() => {
-    if (token === getApiToken()) useBookService.setState({ detailsStatus: 'error' })
+    if (token === getApiToken() && promise === detailsInflight) useBookService.setState({ detailsStatus: 'error' })
   }).finally(() => {
-    if (detailsToken === token) detailsInflight = null
+    if (detailsToken === token && promise === detailsInflight) detailsInflight = null
   })
   detailsInflight = promise
   return promise

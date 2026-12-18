@@ -40,7 +40,10 @@ export function useNotificationStream(): void {
         stream.addEventListener('connected', () => {
           failures = 0
           // 首次列表由登录初始化或首次打开负责；重连后补偿一次，避免断线期间遗漏。
-          if (connectedBefore) void useNotificationService.getState().refresh()
+          if (connectedBefore) {
+            useNotificationService.setState(state => ({ inboxVersion: state.inboxVersion + 1 }))
+            void useNotificationService.getState().refresh()
+          }
           connectedBefore = true
         })
         stream.addEventListener('notification', (event) => {

@@ -7,6 +7,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
+import { ShelfPreferencesDialog } from '@/components/book/ShelfPreferencesDialog'
+import { Input } from '@/components/ui/input'
+import { readingStates } from '../../shared/contracts/library'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter'
@@ -28,13 +31,11 @@ function positionLabel(book: Summary, progress: ReadProgress) {
   return `第 ${progress.chapterIndex + 1} ${unit}`
 }
 
-function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
+function ShelfCard({ item, book, groups }: { item: ShelfItem; book: Summary; groups: string[] }) {
   const busy = useBookService((state) => state.busy[book.id])
   const p = useReaderService((s) => s.progress[book.id])
-  const [loadedAt] = useState(() => Date.now())
   const total = Math.max(1, book.chapters)
   const pct = p ? Math.min(100, Math.round(((p.chapterIndex + (p.percent ?? 0) / 100) / total) * 100)) : 0
-  const fresh = loadedAt - +new Date(book.updatedAt) < 3 * 86400_000 && (!p || p.chapterIndex < total - 1)
   const target = p?.chapterId ?? book.firstChapterId
 
   return (
@@ -45,20 +46,21 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
           <Link to={`/book/${book.id}`} className="truncate text-base font-bold hover:text-primary">
             {book.title}
           </Link>
-          {fresh && <span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">更新</span>}
+          {!!item.revised && item.revisedChapterId && <Link className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary" to={`/read/${book.id}/${item.revisedChapterId}`}>{item.revised} 章修订</Link>}
         </div>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
           {book.author} · {book.status === 'done' ? '完结' : `连载 ${book.chapters} ${book.format === 'comic' ? '话' : '章'}`}
         </p>
+        <p className="mt-2 truncate text-xs text-primary">{item.groupName && item.groupName + ' · '}{readingStates[item.readingState ?? 'planned']}{item.notify === false && ' · 已静音'}</p>
         <div className="mt-2">
           <Meter value={pct} className="gap-0" aria-label={`阅读进度 ${pct}%`}>
             <MeterTrack className="h-1 rounded-full">
               <MeterIndicator className="rounded-full" />
             </MeterTrack>
           </Meter>
-          <p className="mt-1 text-[11px] text-muted-foreground">{p ? `读至${positionLabel(book, p)} · ${pct}%` : '尚未开始'}</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">{p ? `读至${positionLabel(book, p)} · ${pct}%` : '尚未开始'}{item.unread != null && (item.unread ? ` · ${item.unread} 未读` : ' · 已追平')}</p>
         </div>
-        <div className="mt-auto flex items-center gap-1 pt-2">
+        <div className="mt-auto flex flex-wrap items-center gap-0.5 pt-2">
           {target ? (
             <Button asChild size="sm" className="rounded-full">
               <Link to={`/read/${book.id}/${target}`}><BookOpen />{p ? '继续' : '开始'}</Link>
@@ -80,6 +82,7 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
           >
             <Pin className="size-3.5" />
           </Button>
+          <ShelfPreferencesDialog item={item} title={book.title} groups={groups} />
           <Button
             variant="ghost"
             size="icon-sm"
@@ -97,7 +100,7 @@ function ShelfCard({ item, book }: { item: ShelfItem; book: Summary }) {
   )
 }
 
-function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }) {
+export function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }) {
   if (!book) return null
   const target = item.chapterId
   return (
@@ -110,6 +113,41 @@ function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }) {
       <span className="shrink-0 text-[11px] text-muted-foreground"><TimeAgo date={item.at} /></span>
     </div>
   )
+}
+
+function Collection({ entries }: { entries: { item: ShelfItem; book: Summary }[] }) {
+  const [search, setSearch] = useState('')
+  const [state, setState] = useState('')
+  const [group, setGroup] = useState('')
+  const [tag, setTag] = useState('')
+  const groups = useMemo(() => [...new Set(entries.flatMap(({ item }) => item.groupName ? [item.groupName] : []))].sort(), [entries])
+  const tags = useMemo(() => [...new Set(entries.flatMap(({book}) => book.tags ?? []))].sort(), [entries])
+  const selected = groups.includes(group) ? group : ''
+  const selectedTag = tags.includes(tag) ? tag : ''
+  const keyword = search.trim().toLowerCase()
+  const results = entries.filter(({ item, book }) => (!selected || selected === item.groupName) &&
+    (!state || item.readingState === state) && (!selectedTag || book.tags?.includes(selectedTag)) &&
+    (!keyword || [book.title, book.author, book.category, item.groupName, ...book.tags ?? []].some(value => value?.toLowerCase().includes(keyword))))
+  const control = 'h-10 min-w-0 max-w-full flex-1 rounded-full border bg-card px-3 text-sm sm:max-w-44'
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center gap-2" role="search" aria-label="搜索我的收藏">
+      <div className="w-full sm:w-64"><Input type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索收藏" placeholder="书名、作者或标签" /></div>
+      <select aria-label="收藏分组" className={control} value={selected} onChange={event => setGroup(event.target.value)}>
+        <option value="">所有分组</option>{groups.map(name => <option key={name}>{name}</option>)}
+      </select>
+      <select aria-label="阅读状态" className={control} value={state} onChange={event => setState(event.target.value)}>
+        <option value="">所有状态</option>{Object.entries(readingStates).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+      </select>
+      <select aria-label="作品标签" className={control} value={selectedTag} onChange={event => setTag(event.target.value)}>
+        <option value="">所有标签</option>{tags.map(name => <option key={name}>{name}</option>)}
+      </select>
+      {(keyword || selected || selectedTag || state) && <Button variant="ghost" onClick={() => { setSearch(''); setGroup(''); setState(''); setTag('') }}>重置</Button>}
+    </div>
+    {!results.length && <p className="py-10 text-center text-muted-foreground" role="status">没有匹配的收藏，试试调整筛选条件。</p>}
+    <div data-cover-area="shelf" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {results.map(({ item, book }) => <ShelfCard key={book.id} item={item} book={book} groups={groups} />)}
+    </div>
+  </div>
 }
 
 export default function ShelfPage() {
@@ -132,8 +170,8 @@ function ResumeBook({ book, chapterId, chapterTitle, at }: { book: Summary; chap
   )
 }
 
-function ResumePlaceholder({ retry }: { retry?: () => void }) {
-  return <div className="flex h-[164px] items-center gap-4 rounded-2xl bg-muted p-4 sm:h-[180px] sm:p-6" role="status">
+function ResumePlaceholder({ retry, initial }: { retry?: () => void; initial?: boolean }) {
+  return <div data-loading-placeholder="" data-resume-pending={initial || undefined} className="flex h-[164px] items-center gap-4 rounded-2xl bg-muted p-4 sm:h-[180px] sm:p-6" role="status">
     {retry ? <Button variant="outline" onClick={retry}>最近阅读加载失败，重试</Button> : <>
       <span className="h-[132px] w-[88px] animate-pulse rounded-lg bg-primary/10" />
       <span className="text-sm text-muted-foreground">正在加载最近阅读…</span>
@@ -160,6 +198,7 @@ function GuestShelf() {
   }, [bookId, ready, revision])
   const resume = latest?.[1]
   return <div className="shelf-page breeze-m3 mx-auto max-w-3xl space-y-5 px-4 py-6 sm:p-10">
+    {!ready && !bookId && <ResumePlaceholder initial />}
     {bookId && resume?.chapterId && (book?.id === bookId
       ? <ResumeBook book={book} chapterId={resume.chapterId} chapterTitle={`本机记录 · ${positionLabel(book, resume)}`} at={resume.at} />
       : <ResumePlaceholder retry={failed === bookId ? () => { setFailed(undefined); setRevision(value => value + 1) } : undefined} />)}
@@ -191,7 +230,7 @@ function LibraryPage() {
   }, [owner, detailsStatus])
 
   useEffect(() => {
-    if (!owner || status !== 'ready' || !libraryIds) return
+    if (!owner || status !== 'ready' || detailsStatus !== 'ready' || !libraryIds) return
     let active = true
     apiRequest<Summary[]>('me/library/books').then((data) => {
       if (!active) return
@@ -199,7 +238,7 @@ function LibraryPage() {
       useBookService.setState({ libraryBooks: { owner, ids: libraryIds, books: data } })
     }).catch(() => { if (active) setFailedIds(libraryIds) })
     return () => { active = false }
-  }, [owner, revision, libraryIds, status])
+  }, [owner, revision, libraryIds, status, detailsStatus])
 
   const byId = useMemo(() => new Map(books.map(book => [book.id, book])), [books])
   const lastRead = history.find(item => item.chapterId && byId.has(item.bookId))
@@ -290,20 +329,17 @@ function LibraryPage() {
 
         {/* 收藏 */}
         <TabsContent value="shelf" className="mt-4">
-          {loading ? <div className="h-44 animate-pulse rounded-xl bg-muted" aria-busy="true" /> : shelfBooks.length === 0 ? (
+          {loading ? <div data-loading-placeholder="" className="h-44 rounded-xl bg-muted" aria-busy="true" /> : shelfBooks.length === 0 ? (
             <EmptyState icon="book" title="书架还是空的" description="收藏的作品会出现在这里。"
               action={<Button asChild className="rounded-full"><Link to="/browse"><Library />去书库</Link></Button>} />
           ) : (
-            <div data-cover-area="shelf" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {shelfBooks.map(({ item, book }) => (
-                <ShelfCard key={book.id} item={item} book={book} />
-              ))}
-            </div>
+            <Collection entries={shelfBooks} />
           )}
         </TabsContent>
 
         {/* 历史 */}
         <TabsContent value="history" className="mt-4">
+          <div className="mb-2 flex justify-end"><Button asChild variant="outline"><Link to="/history">全部阅读历史<ArrowUpRight /></Link></Button></div>
           {history.length === 0 ? (
             <EmptyState icon="book" title="还没有阅读记录" />
           ) : (
@@ -316,7 +352,7 @@ function LibraryPage() {
                   <DialogTrigger asChild><Button variant="ghost" size="sm" className="w-full text-muted-foreground">清空阅读历史</Button></DialogTrigger>
                   <DialogContent>
                     <DialogTitle>清空阅读历史？</DialogTitle>
-                    <DialogDescription>清空后无法恢复这份记录。书架收藏、书签和笔记会保留。</DialogDescription>
+                    <DialogDescription>将清除阅读历史和各章的已读标记。续读位置、收藏、书签和笔记会保留。</DialogDescription>
                     <div className="flex justify-end gap-2">
                       <DialogClose asChild><Button variant="outline">取消</Button></DialogClose>
                       <DialogClose asChild><Button variant="destructive" onClick={() => void useBookService.getState().clearHistory()}>确认清空</Button></DialogClose>
@@ -333,7 +369,7 @@ function LibraryPage() {
           {bookmarks.map((b) => {
             const book = byId.get(b.bookId)
             return (
-              <div key={b.id} className="shelf-entry flex items-start gap-3 p-4">
+              <div key={b.id} data-reveal="row" className="shelf-entry flex items-start gap-3 p-4">
                 <div className="min-w-0 flex-1">
                   <Link to={`/read/${b.bookId}/${b.chapterId}`} className="text-sm font-bold hover:text-primary">
                     {book?.title ?? '作品'} · {b.chapterTitle}
@@ -355,7 +391,7 @@ function LibraryPage() {
           {notes.map((n) => {
             const book = byId.get(n.bookId)
             return (
-              <div key={n.id} className="shelf-entry flex items-start gap-3 p-4">
+              <div key={n.id} data-reveal="row" className="shelf-entry flex items-start gap-3 p-4">
                 <div className="min-w-0 flex-1">
                   <Link to={`/read/${n.bookId}/${n.chapterId}?p=${n.paraIndex}`} className="text-sm font-bold hover:text-primary">
                     {book?.title ?? '作品'} · {n.chapterTitle}

@@ -38,25 +38,23 @@ function AccountNotifications({ open, onOpenChange }: BellProps) {
 
   return (
     <Popover modal={false} open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button ref={trigger} variant="ghost" size="icon-lg" title="通知" className="breeze-tool breeze-bell relative" aria-label={`通知${unread ? `，${unread} 条未读` : ''}`}>
+      <PopoverTrigger render={<Button ref={trigger} variant="ghost" size="icon-lg" title="通知" className="breeze-tool breeze-bell relative" aria-label={`通知${unread ? `，${unread} 条未读` : ''}`}>
           <Bell key={ping} className={cn('size-5 origin-top', ping > 0 && 'bell-arrival')} />
           {unread > 0 && (
             <span className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground ring-2 ring-background">
               {unread > 99 ? '99+' : unread}
             </span>
           )}
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent aria-label="通知" align="end" sideOffset={10} collisionPadding={12} className="notification-popover w-[min(380px,calc(100vw-24px))] gap-0 overflow-hidden p-0"
-        onCloseAutoFocus={event => {
-          event.preventDefault()
+        finalFocus={() => {
           if (document.activeElement === document.body || document.activeElement?.closest('.notification-popover')) {
             trigger.current?.focus({ preventScroll: true })
           }
+          return false
         }}>
         <div className="flex items-center justify-between px-5 pt-4 pb-3">
-          <h2 className="flex items-center gap-2 text-lg font-bold"><Bell className="size-5 text-primary" aria-hidden />通知</h2>
+          <h2 className="flex items-center gap-2 text-lg font-bold"><span className="grid size-9 place-items-center rounded-[15px] bg-primary/10 text-primary"><Bell className="size-5" aria-hidden /></span>通知</h2>
           <Button variant="ghost" size="sm" className="text-xs text-primary" onClick={() => markAllRead('all')} disabled={unread === 0}>
             <CheckCheck className="size-3.5" />
             全部已读
@@ -72,7 +70,7 @@ function AccountNotifications({ open, onOpenChange }: BellProps) {
               {failed && <div role="status" className="flex items-center justify-center gap-3 p-3 text-sm text-muted-foreground">
                 通知更新失败<Button size="sm" variant="outline" onClick={() => void useNotificationService.getState().refresh()}><RefreshCw />重试</Button>
               </div>}
-              {lists[filter].length ? <div className="space-y-1 px-2 pb-2">
+              {lists[filter].length ? <div className="grid gap-0.5 px-3 pt-2 pb-2">
                 {lists[filter].map(item => <NotificationItem key={item.id} n={item} onRead={markRead} onClose={() => onOpenChange(false)} compact />)}
               </div> : !failed && <div role="status" className="grid justify-items-center gap-3 py-10 text-sm text-muted-foreground">
                 <BellOff className="size-6" />{filter === 'unread' ? '没有未读通知' : '暂无通知'}
@@ -80,8 +78,8 @@ function AccountNotifications({ open, onOpenChange }: BellProps) {
             </ScrollArea>
           </TabsContent>)}
         </Tabs>
-        <div className="p-3 pt-1">
-          <Button asChild variant="ghost" className="w-full rounded-full bg-primary/10 text-sm text-primary">
+        <div className="p-3 pt-2">
+          <Button asChild className="h-11 w-full rounded-full text-sm">
             <RouteLink to="/notifications" onClick={() => onOpenChange(false)}>查看全部通知<ArrowRight /></RouteLink>
           </Button>
         </div>

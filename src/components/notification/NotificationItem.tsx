@@ -1,91 +1,54 @@
-import { AtSign, Award, Bell, BookOpen, Heart, Megaphone, MessageCircle, Trash2, UserPlus } from 'lucide-react'
+import { AtSign, Award, Bell, BookOpen, CheckCheck, Heart, LifeBuoy, Megaphone, MessageCircle, PenLine, ShieldCheck, UserPlus } from 'lucide-react'
+import type { MouseEvent } from 'react'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useRouteNavigate } from '@/lib/route-motion'
-
 import { UserAvatar } from '@/components/common/UserAvatar'
-import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { useRouteNavigate } from '@/lib/route-motion'
 import { NOTIFICATION_META } from '@/services/notification.service'
 import { useUser } from '@/services/user.service'
 import type { Notification, NotificationType } from '@/types'
+import './notice-row.css'
 
-export const NOTIFICATION_ICONS: Record<NotificationType, typeof Bell> = {
-  system: Megaphone,
-  like: Heart,
-  comment: MessageCircle,
-  follow: UserPlus,
-  update: BookOpen,
-  level: Award,
-  mention: AtSign,
+const icons: Record<NotificationType, typeof Bell> = {
+  review: CheckCheck, creation: PenLine, management: ShieldCheck, support: LifeBuoy,
+  system: Megaphone, like: Heart, comment: MessageCircle, follow: UserPlus,
+  update: BookOpen, level: Award, mention: AtSign,
 }
 
 interface NotificationItemProps {
   n: Notification
   onRead: (id: string) => void
-  onRemove?: (id: string) => void
-  /** 弹层内点击后关闭弹层 */
   onClose?: () => void
   compact?: boolean
+  disabled?: boolean
+  selected?: boolean
+  onSelect?: () => void
 }
 
-export function NotificationItem({ n, onRead, onRemove, onClose, compact = false }: NotificationItemProps) {
+export function NotificationItem({ n, onRead, onClose, compact = false, disabled, selected, onSelect }: NotificationItemProps) {
   const navigate = useRouteNavigate()
   const actor = useUser(n.actorId)
-  const Icon = NOTIFICATION_ICONS[n.type]
-  const meta = NOTIFICATION_META[n.type]
-  const openNotification = () => {
-    onRead(n.id)
+  const Icon = icons[n.type]
+  const label = NOTIFICATION_META[n.type].label
+  function open(event: MouseEvent<HTMLButtonElement>) {
+    const selection = window.getSelection()
+    if (event.detail && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
+    if (onSelect) return onSelect()
+    if (!n.read) onRead(n.id)
     onClose?.()
-    if (n.link) navigate(n.link)
+    if (n.link) void navigate(n.link)
   }
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={openNotification}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault()
-          openNotification()
-        }
-      }}
-      className={cn(
-        'group relative flex w-full cursor-pointer gap-3 rounded-lg p-3 text-left transition-colors hover:bg-muted/70',
-        !n.read && 'bg-primary/[0.04]',
-      )}
-    >
-      {actor ? (
-        <UserAvatar user={actor} size="sm" />
-      ) : (
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-          <Icon className={cn('size-4', meta.tone)} />
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <Icon className={cn('size-3.5 shrink-0', meta.tone)} />
-          <span className={cn('text-[11px]', meta.tone)}>{meta.label}</span>
-          <span className="text-[11px] text-muted-foreground">· <TimeAgo date={n.createdAt} /></span>
-        </div>
-        <p className={cn('mt-0.5 text-sm leading-snug', !n.read ? 'font-medium' : 'text-foreground/80')}>{n.title}</p>
-        <p className={cn('mt-0.5 text-xs leading-relaxed text-muted-foreground', compact && 'line-clamp-1')}>{n.content}</p>
-      </div>
-      {!n.read && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary" />}
-      {onRemove && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive"
-          onClick={(e) => {
-            e.stopPropagation()
-            onRemove(n.id)
-          }}
-          aria-label="删除通知"
-        >
-          <Trash2 className="size-3.5" />
-        </Button>
-      )}
-    </div>
-  )
+  return <div className="notice-row" data-notice-id={n.id} data-compact={compact || undefined} data-unread={!n.read || undefined} data-selected={selected || undefined}>
+    {onSelect && <input type="checkbox" aria-label={'选择通知 ' + n.title} checked={selected} onChange={onSelect} disabled={disabled} />}
+    <button type="button" className="notice-open" onClick={open} disabled={disabled} aria-pressed={selected}>
+      <span className="notice-icon" aria-hidden="true">
+        {actor ? <UserAvatar user={actor} size={compact ? 'sm' : 'md'} /> : <Icon strokeWidth={1.8} />}
+      </span>
+      <span className="notice-text">
+        <span className="notice-meta"><span>{label}</span><TimeAgo date={n.createdAt} /></span>
+        <span className="notice-title">{n.title}</span>
+        {n.content && <span className="notice-summary">{n.content}</span>}
+      </span>
+      {!n.read && <span className="sr-only">未读</span>}
+    </button>
+  </div>
 }

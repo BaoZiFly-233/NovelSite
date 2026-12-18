@@ -1,10 +1,12 @@
 .guest-shelf {
-  --md-sys-color-on-primary-fixed-variant: #004e60;
-  --md-sys-color-primary-fixed-dim: #52d5fa;
-  --md-sys-color-primary-fixed: #b4ebff;
-  --md-sys-color-secondary-fixed: #def6ff;
-  --md-sys-color-on-tertiary-fixed-variant: #365386;
-  --md-sys-color-tertiary: #7898d6;
+  --shelf-primary: var(--primary);
+  --shelf-primary-container: var(--palette-container);
+  --shelf-on-primary-fixed-variant: #004e60;
+  --shelf-primary-fixed-dim: #52d5fa;
+  --shelf-primary-fixed: #b4ebff;
+  --shelf-secondary-fixed: #def6ff;
+  --shelf-on-tertiary-fixed-variant: #365386;
+  --shelf-tertiary: #7898d6;
   --shelf-spring: cubic-bezier(.2, 1.38, .35, 1);
   display: flex;
   flex-direction: column;
@@ -16,7 +18,7 @@
 .guest-shelf p { max-width: 28em; margin: 12px 0 30px; font-size: 16px; line-height: 1.7; text-wrap: balance; color: var(--quiet); }
 .guest-shelf small { display: flex; align-items: center; gap: 6px; margin-top: 24px; color: var(--quiet); font-size: 13px; }
 .guest-shelf button svg.lucide { width: 22px; height: 22px; fill: none; }
-.guest-shelf button:focus-visible { outline: 3px solid var(--md-sys-color-primary); outline-offset: 4px; }
+.guest-shelf button:focus-visible { outline: 3px solid var(--shelf-primary); outline-offset: 4px; }
 .guest-shelf .shelf-art { width: min(280px, 64vw, 40svh); overflow: visible; }
 .guest-shelf .shelf-art > g { transform-origin: center; transition: rotate 520ms var(--shelf-spring), scale 480ms var(--shelf-spring), translate 500ms var(--shelf-spring); }
 .guest-shelf .book { transform-box: fill-box; transform: rotate(-9deg); }
