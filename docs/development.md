@@ -28,6 +28,8 @@ hf
 
 使用最近有效真实快照，启动或复用服务，打开 `http://127.0.0.1:6034`。默认不需要先启动 API、SSR，也不需要打开控制中心。详细规则见[真实预览](preview-and-snapshots.md)。
 
+交互终端保留调试台，按 `Ctrl+P` 查找操作，`Ctrl+F` 搜日志，`Q` 退出并保留预览。`hf tui` 仅连接，`hf --plain` 输出后退出。完整操作见[CLI 与 Agent](cli-and-agent.md#终端调试台)。
+
 未把仓库目录放进 PATH 时：
 
 - Windows：`hf.cmd`，或直接双击 `启动海风文库.cmd`。

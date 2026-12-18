@@ -22,6 +22,9 @@ hf status --agent
 | 现象 | 处理 |
 |---|---|
 | `SNAPSHOT_NOT_FOUND` | 执行 `hf refresh --agent`，让其同步来源；不要自动 seed |
+| 封面原图正常但 `-480.webp` 为 404 | 运行 `hf refresh` 后重新执行 `hf`。校验会检查封面缩略图，旧迁移库不能用于预览。 |
+| 预览登录返回 401 | 默认预览请先注册本机账号，使用登录账号和独立密码；官网身份不会同步。旧版已清理的临时账号需重新注册。 |
+| `PREVIEW_ACCOUNTS_FAILED` | 保留原运行目录与 `HF_HOME/private`，检查目录权限和磁盘空间后重试。 |
 | snapshot `verified:false` | 查看 errors，检查 manifest、origin、counts、图片/hash、数据库和外键 |
 | 网络断但快照已验证 | 使用 `hf --agent` 走已有快照，不重复 refresh |
 | 源站暂时无效且无快照 | 明确告诉用户需要公开真实数据，不用 fixtures 或数据库代替 |
@@ -33,7 +36,7 @@ hf doctor --agent
 hf logs --service sync --level error --agent
 ```
 
-旧迁移快照可能没有最新受管 manifest 的全部审计字段，不能把其降级校验等同于新 snapshot 的完整验证。
+旧迁移快照仅供归档，普通预览始终要求已发布并验证通过的官网快照。
 
 ## 3. 端口占用
 

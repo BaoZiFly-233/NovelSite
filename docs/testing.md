@@ -14,6 +14,7 @@
 | `pnpm test:ssr` | SSR HTML、错误、缓存、会话等 smoke | 全量视觉回归和真实源站完整验收 |
 | `pnpm test:browser` | 隔离站点的浏览器脚本场景 | 默认真实只读快照正确 |
 | `hf status/doctor` | HF 当前运行/部分配置与快照 | 业务权限、SSR 内容细节 |
+| `pnpm test:hf` | 临时目录内的终端交互、日志、命令协议、保护逻辑和异常快照 | 真实终端兼容性、联网同步和真实快照启动 |
 
 不把某测试文件自动发现数量固定写进文档；每次记录命令、环境和自己的实际结果。
 
@@ -38,6 +39,10 @@ pnpm test:budget
 
 ## 3. 按任务选验证
 
+正式设置需覆盖桌面侧栏、手机页签、字体下拉单独收起、字号预览、系统减少动态效果、动效开关持久化与关闭后的焦点恢复。
+
+社区组件选型运行 `pnpm test:motion-lab` 和 `pnpm build:storybook`，再用 `pnpm storybook` 选择「Language Lit → 设置交互检查」，按[动效实验室](motion-lab.md)逐项操作。类型和体积检查不覆盖浏览器交互。
+
 | 改动 | 必需/优先测试 | 必要补充 |
 |---|---|---|
 | shared contract | 两端 typecheck，相关 server 测试 | SSR、浏览器消费与 OpenAPI |
@@ -49,10 +54,12 @@ pnpm test:budget
 | 评论与通知 | server test、SSR/UI/browser 对应路径 | reply、通知游标、SSE、账号隔离/权限 |
 | 缓存/SQL | API tests + benchmark/计划检查 | 写入后读、缓存键、WVary、batch、错误/IO拥塞 |
 | 包依赖/bundle | build + budget | route requests、懒加载、SSR 是否重复字体 |
-| HF 启动 | Agent up/status/logs/down | 重复启动、无快照、端口冲突、Windows 停服 |
+| HF 启动 | `pnpm test:hf`、Agent up/status/logs/down | 重复启动、无快照、端口冲突、Windows 停服 |
 | HF 刷新 | refresh/status/doctor | 同步中断、损坏、旧版回滚、离线、pending/active 区分 |
 
 ## 4. 真实预览验证
+
+先用 `pnpm test:hf` 验证隔离环境下的命令、日志与键盘交互。手动验证时请指定独立的 `HF_HOME`、`HF_SNAPSHOT_DIR`、`DB_FILE`、`UPLOAD_DIR`，使用有效公开快照的副本。在交互终端执行 `hf --no-open --auto-ports`，依次检查 `Ctrl+P`、`/doctor`、`/logs api`、`Ctrl+F`、暂停、详情、退出。用 `hf status --agent` 确认服务仍健康，`hf tui` 接回，核对 `/restart api` 只重启 API、`/stop` 可取消、确认后 `status` 为 `notRunning`。验证可写副本保护时只用临时调试数据。
 
 这些命令操作 HF 受管预览，与测试专用 preview 分开：
 
@@ -71,7 +78,7 @@ hf logs --level error --agent
 hf --agent
 ```
 
-同代码/profile 的健康服务应 `alreadyRunning: true`，不应悄悄重新抓取或 seed。
+同代码、profile、快照 ID 和数据库哈希的健康服务应 `alreadyRunning: true`，不应悄悄重新抓取或 seed。
 
 ### 更新原子性和恢复
 
@@ -81,7 +88,8 @@ hf status --agent
 ```
 
 - 验证最新发布 ID 与 active ID 是否分别正确。
-- 通过界面选择新快照并重启，而不是刷新后立刻推翻之前假设。
+- 再次启动验证服务切换到新快照；移除隔离目录的发布指针时，即使仍有旧版快照也应拒绝启动。
+- 在隔离环境注册本机读者，验证登录、退出、错误密码、完整停服重启后的会话和重新登录。检查全部封面缩略图 HTTP 200，确认快照未写入本机账号。
 - 人为断网/中止仅在隔离测试环境操作；检查之前有效快照可继续启动。
 - 验证缺文件、hash不符、manifest计数不同、数据库 integrity/foreign key 检查和非公开来源不会替代当前指针。
 - 切换/回滚检查当前 preview 的 snapshot、章节和图像确实更新。
@@ -100,7 +108,7 @@ pnpm preview:isolated
 pnpm test:browser
 ```
 
-默认目标 `127.0.0.1:5724`，脚本会要求 `__isolated_preview` 标记，并通过 `ego-browser nodejs` 驱动。不要把它指向任意生产站点。
+默认目标 `127.0.0.1:5724`，脚本会要求 `__isolated_preview` 标记，并通过 `ego-browser nodejs` 驱动。日常预览也在用 `127.0.0.1` 时，建议设置 `PREVIEW_HOST=127.0.0.2`，浏览器回归使用 `BASE_URL=http://127.0.0.2:5724`。只换端口不能隔离 Cookie。
 
 `HAIFENG_LIBRARY` 可以将迁移文库复制到临时库；当前该测试入口还会创建固定读者/作者/管理员测试身份。无 library 时可以用测试 fixtures 启动。因此：
 
@@ -111,20 +119,37 @@ pnpm test:browser
 
 如修改浏览器测试，需要取 screen/snapshot、实际 URL 和请求证据，而不仅是测试脚本打印的“通过”。
 
+`scripts/navigation-smoke.mjs` 随主脚本检查主导航正反向、前进后退、滚动后的旧画面尺寸、同页不重播、快速连续切换十次后的选中条位置和请求数量。原生动画与禁用接口后的 WAAPI 分开校验；关闭动效时只检查静态落点。Chromium 中禁用接口不能代替真实 Firefox 或 WebKit 验收。
+
+从书库点回首页，逐帧比较主容器宽度、分类和精选区位置。确认骨架与书卡不会同时消失，书卡按顺序原位显现。登录后暂缓个人推荐响应，检查骨架在分类上方，释放响应后位置保持。
+
+设置检查记录齿轮按钮身份、弹窗挂载次数、各色板的进入次数和延迟上限。正文检查覆盖开关两种状态，滚到章节中部，再滚回同一段落，确认同一个节点不会重播。
+
+使用独立 HF 运行目录和已验证的公开快照检查漫画。在 ego-browser 当前任务空间内导入 `scripts/comic-motion-smoke.mjs`，调用 `checkComicTurns(page, chapter)`。参数 `chapter` 使用独立的本机回环别名 `http://hf-motion-<测试标识>.localhost:<预览端口>/read/<作品 ID>/<章节 ID>`，选至少三页的公开漫画。脚本暂缓目标图解码，逐帧比较画面坐标、覆盖宽度、高度、页码和滚动位置，再验证失败、重试、反向取消和减少动态效果。脚本切换至 390 × 844 的触摸视口，检查横滑、纵向滚动、单击放大、图库缩放和重新打开后的进度恢复。截图和逐帧几何检查互补，仍需在真实浏览器上检查合成画面。
+
+书架用例在同一会话打开两个标签页，一边填写分组，另一边保存阅读状态和静音。第一边必须保留未提交分组并同步其他字段，保存后另一页和刷新后的书架均须显示三项结果。`scripts/editorial-smoke.mjs` 与 `scripts/inbox-smoke.mjs` 由浏览器主脚本调用，分别验证双审发布、客服回复及跨页通知选择。
+
 ## 6. 性能与 bundle
 
 ```sh
+node --test scripts/loading.test.mjs
 pnpm test:budget
 pnpm test:performance
 ```
 
-`bundle-budget.mjs` 计算 home、browse、book、read、settings、creator cold start 的 JS/CSS 原始和 gzip 值并对比当前预算。提高 threshold 必须有测量和真实需求，不能拿来隐藏性能退步。
+`loading.test.mjs` 测试在途共享、独立取消、失败清理和重试。浏览器回归分别检查 3G 跳过预取和 4G 阅读至 70% 后预取。在预取返回前点击下一章，断言网络只取一次正文，预取期间不记阅读，真正翻章只记录一次。移动端滚到章节中段，保存后重新进入，检查实际段内位置在排版后误差小于 2 像素。漫画在慢速网络分别验证从头进入、跨页续读和图库关闭后的页码，检查没有下载无关画页。
+
+`bundle-budget.mjs` 计算 home、browse、book、read、settings、creator 静态 JS/CSS 闭包（去 URL 片段后计数），按原始字节、gzip 字节及脚本数量设限。缺少清单资源、阅读首屏拉入评论或工具面板也会失败。运行时懒加载要用实际浏览器另测。
+
+对照测试固定同一份已验证公开快照和生产构建，分别看首页、书库、详情、小说、漫画、书架、设置。记录桌面 1440×900 冷/热访问，再用 390×844、DPR 2、100 ms 延迟、下行 500 KB/s、上行 150 KB/s 测移动加载。冷加载只对测试页禁用缓存并绕过 Service Worker，热访问先预热同组页面，结束恢复覆盖项。禁用缓存可能重复请求预加载图片，另以未访问过的隔离地址核对首次访问。检查最大内容绘制、布局偏移、长任务、脚本/字体/图片传输量和交互样本；本机样本不能代替线上用户的 INP 或 LCP 分位数。
 
 `benchmark-ci.mjs` 由 `BENCHMARK_*` 控制目标、并发、请求量、P95/P99 门槛等。只向明确允许压测的本地/测试环境发起请求，避免生产或含写操作用户数据。
 
 性能报告需区分服务端 SQL/请求延迟、SSR stream、HTML payload、网络和浏览器内长任务；不能把“首页 curl 快”当整个 UI 优化完成。
 
 ## 7. 发布前完整建议
+
+`pnpm test:performance` 的隔离进程除公开读基准外，使用 4 个临时账号各自收藏再读 12 章，混合翻章、进度写入、书架、首页续读、通知和排行榜，共 292 个采样请求。校验每次续读指向、P95 小于 200 ms、无请求失败、无 SQLite busy 和 5xx。这个数字只用于本机回归，不代表反向代理、生产磁盘和真实流量的性能。
 
 ```sh
 pnpm typecheck

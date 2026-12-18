@@ -15,42 +15,44 @@
 - 控制中心与网站分离，不通过取消 frame CSP 来嵌套管理界面。
 - 默认 `hf` 是非流水线用户的直接入口，不需要 `pnpm hf` 前缀或先见控制 UI。
 
-## 本阶段完成：文档体系重建
+## HF 终端调试台
 
-- 保留根 `README.md` 的图文展示，仅将原跳转文字改为“文档中心”。
-- 移除旧单一文档内容，按主题建立文档索引和新系列 Markdown。
-- 建立 `AGENTS.md`：工作入口、任务阅读导航、硬约束及交付纪律。
-- 建立架构、开发环境/代码地图、前端、后端、数据契约、安全权限、测试、部署恢复、配置、排障、UI/素材等专题。
-- 建立真实预览、快照和 Agent 协议，明确 `hf --agent`、稳定 exit code、错误 recovery、Agent JSON 和独立 refresh 与 `up --refresh` 的差别。
-- 建立交接和 ADR 模板，并记录真实快照与统一生命周期两项基础决策。
+交互终端运行 `hf` 打开网站并保留调试台，`hf tui` 只连接，`hf --plain` 用于一次性输出。`Q` 保留服务，`/stop` 停服。管理动作复用 HF 核心、锁和真实快照校验；脚本使用 `--agent`。操作与回归入口见[CLI 手册](cli-and-agent.md#终端调试台)和[测试矩阵](testing.md)。
 
-## 事实依据
+## 本阶段完成：海风团 3.0 / 3.1 隔离验收
 
-本阶段源码信息来自当前 `package.json`、root `hf`/`hf.cmd`、`scripts/hf-cli.mjs`、`scripts/hf/`、`app/`、`server/src/`、`shared/contracts/`、`docker-compose.yml` 等实现；未依赖旧 README 的“已完成”描述判新功能完成。
+范围与状态见[任务与验收](roadmap.md)。本阶段使用独立临时库和上传目录。正式发布须按[部署与恢复](deployment-and-recovery.md)单独验收。
 
-现有根 README 中 `docs/screenshots/` 资源没有移动或删除；它们仍服务图文展示以及 [UI 截图导览](ui-and-content.md)。
+- 注册与站务：未配置邮件服务时默认开放读者注册；可显式要求验证。保留读者、作者、管理员，按岗位授予编辑、主编、运营和客服权限。双因素、恢复码、可信设备、会话和注销见[安全与权限](security-and-permissions.md)。
+- 创作与发布：默认直接发布，站务可开启双审。作者在 `/creator` 写作或导入存稿，编辑在 `/editor` 处理稿件，管理员在 `/admin` 管理站务。修订与公开版本分离，支持退修、撤回、存稿、排期、卷章管理和回收恢复。图文备份的导出上限高于导入上限，大包须单独核对。
+- 阅读与服务：新增书架分组、阅读状态、单书静音、未读及修订提示、分页历史与首页续读。通知按筛选跨页处理。客服队列 `/support?scope=inbox` 支持转交、私有附件及站内回复。换绑邮箱后旧邮件禁止重试，收件人摘要只在服务器核对。
+- 数据：`server:sync` 可预演和增量合并公开内容，遇到本地冲突保留原记录。既有账号、互动及草稿不通过整库替换更新。主要表和消费者见[数据与契约](data-and-contracts.md)。
 
-## 本次验证范围
+## 3.1 导航、动效与通知
 
-本次是文档任务，不是应用功能验收。验证要求：文档链接/文件引用检查、Markdown 结构盘点以及根 README 单链接差异检查。完整 lint、typecheck、server test、build、SSR/browser 测试需要随实际应用修改重新执行，不能由文档重建反推业务全部通过。
+- `src/motion/navigation.ts`、`src/motion/tokens.ts` 和 `src/lib/route-motion.ts` 统一导航、翻章与返回方向；`src/components/ui/motion.css` 使用独立的新旧页快照，避免宽度或滚动位置变化导致离场内容缩放。`src/motion/SelectionLine.tsx` 服务主导航和 COSS 内容页签。
+- `src/pages/NotificationsPage.tsx`、`src/components/notification/` 和铃铛复用消息行；`shared/contracts/notifications.ts` 与 `server/src/services/notification.service.ts` 统一分组、计数和批量范围。只扩展筛选参数，沿用原通知数据；部署先更新 API，回退先恢复界面。
 
-当前验证记录以本次交付结果与仓库检查结果为准；本文件不承诺哪些当前背景服务仍在运行，也不记录任何临时 PID 或 token。
+## Language Lit 正式站迁移
 
-## 尚未涵盖/需接手者自行验证
+- 正式控件经过 `src/components/ui/` 进入页面。Language Lit 用于按钮、开关、滑杆、筛选标签、章节列表和设置导航。COSS / Base UI 负责弹窗、菜单、选择器和折叠面板；阅读抽屉沿用 Vaul。旧库只在 Storybook 作对照。构建处理与升级注意事项见[动效实验室](motion-lab.md)。
+- 动效默认开启，个人开关与系统减少动态效果共同决定最终结果。阅读字体、筛选内容和书评回复按需加载。设置保留原地弹窗和独立路由。
+- 隔离验证：构建、类型、对比度、SSR、两组 Chromium 回归、Storybook 构建和六条路由预算通过。桌面与手机检查设置单次入场、切换、动效关闭、字体菜单、触摸取消和键盘焦点。真实 Firefox、WebKit 和低性能真机仍需复核。本轮未更改服务端数据契约。
 
-- 本文件没有把每一个 API endpoint、每一张表和每一个浏览器脚本 case 重新复制进 Markdown；分别由运行时 OpenAPI、SQLite schema、测试文件作事实来源。
-- 原始历史开发记录与每次 UI 迭代没有被改写成旧 ADR；新决策从当前必要约束开始。
-- 文档没有证明默认可用快照存在，也没有发起在线 refresh。未验证的环境依赖可按[排障](troubleshooting.md)处理。
-- API、源站内容、源码和配置会变化；接手者要在实现时重新阅读事实源而不是无条件信任日期较早的专题描述。
-- 不应由本阶段文档工作得出 M3E 全量迁移、全站性能验收或安全审查均已完成。
+## 3.1 原有验证范围
 
-## 下一位 Agent 建议顺序
+- `pnpm typecheck`、`pnpm server:typecheck`、`pnpm build`、`pnpm test:ssr` 通过。`pnpm lint` 退出 0，仍有 81 条警告；构建提示 `envFile` 弃用。
+- `pnpm server:test` 73 项通过，0 失败、0 跳过。`server/test/editorial-migration.test.ts` 覆盖旧审核表升级、离线回退和从恢复前安全副本找回变更；`server/test/content-sync.test.ts` 验证来源映射、增量合并和本地冲突保护。
+- `pnpm test:browser` 通过。ego-lite Chromium，隔离测试身份，浅色桌面 1584×816 和移动视口 390×844；覆盖设置、键盘、减少动效模拟、原生及禁用原生接口的阅读过场、投稿双审、客服回复、通知跨页排除和书架跨标签页合并。[截图画廊](ui-and-content.md)使用隔离身份与空站务队列。
+- `pnpm test:browser:v2` 通过后台、跨标签主题和书架、预取与断网阅读。额外复查深色收件箱、桌面侧栏和手机底部设置、焦点恢复与系统减少动效即时切换。原生和模拟缺失接口时各快速切换十次，最后都停在书架，指示线对齐、无横向溢出。
+- `pnpm test:contrast` 22 组与 `pnpm test:budget` 六条路由通过，设置页 JS gzip 293,556 字节。`pnpm test:performance` 隔离混合读写 4 并发、292 次采样，P95 4.45 ms、P99 5.79 ms，0 失败。范围见[测试与验证](testing.md)。
+- 帧率待真机复核：桌面按导航顺序切换十次，记录 6 个 `.data` 请求。帧间隔中位数 7 ms，P95 约 1 秒，与改动前相近。空白子文档只做原生转场也出现约 1 秒的间隔；本轮未证实持续帧率提升。
 
-1. 读根 `AGENTS.md`，按任务阅读相应专题。
-2. 如需真实预览，`hf status --agent`、`hf doctor --agent`；没有快照再明确刷新。
-3. 阅读受影响 route/service/contracts/test 与前端消费者，避免只改 UI 文字或数据模拟。
-4. 对照本次需求列出最小验证，完成行为和相关文档一起更新。
-5. 结果追加本文件的验证与未完成部分；已不成立的旧事项及时清除，而不是继续往后堆历史。
+## 上线前待办
+
+1. 在获授权的预发布环境检查注册策略、双审开关、岗位、验证器密钥保管、邮件投递和异常重试。当前邮件只用模拟服务验收，外部邮箱来信未自动归集。
+2. 用目标反向代理核对 SSE、私有图片、缓存隔离和峰值混合负载，并在真实 Firefox、WebKit 和移动设备复核。模拟缺少原生接口仅验证后备路径。
+3. 确认数据库、私有和公开媒体、密钥版本、应用镜像的同一时间点备份，完成整套恢复与回退演练，再决定切换。普通真实预览继续走 `hf`，本阶段未联网刷新公开快照。
 
 ## 通用阶段交接模板
 

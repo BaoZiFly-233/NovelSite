@@ -33,7 +33,8 @@ HF_PROFILE=real-lab hf --agent
 
 | 变量/配置 | 作用 |
 |---|---|
-| `HF_HOME` | RunState、日志、配置、runs、锁与默认 snapshots 的运行根；相对仓库根解析 |
+| `HF_HOME` | RunState、日志、配置、私有预览账号、runs、锁与默认 snapshots 的运行根；相对仓库根解析 |
+| `HF_PREVIEW_ACCOUNTS` | `hf` 随运行 ID 注入 API，默认预览 `local`，其余 `temporary`。仅供 `auth/options` 返回可选的 `previewAccounts` 提示，不决定权限。 |
 | `HF_SNAPSHOT_DIR` | 最高优先的快照目录覆盖 |
 | `HAIFENG_SNAPSHOT_DIR` | 同样用于快照目录覆盖 |
 | `HAIFENG_LIBRARY` | 旧兼容导入库目录或 library.db 路径；若指向文件所在 dir 则使用其父目录 |
@@ -43,6 +44,8 @@ HF_PROFILE=real-lab hf --agent
 | `HF_LOCK_TOKEN` | 后台同步内部使用，不作为正常用户配置 |
 
 Windows 旧快照可位于 `%LOCALAPPDATA%/NovelSite/Haifeng`，其他平台旧路径为 `~/.local/share/NovelSite/Haifeng`；不存在时默认使用 `HF_HOME` 下的 snapshots。
+
+真实预览只从官网联网同步，不接受 `HF_SYNC_SOURCE_DIR` 本地源替代。真实预览的 SSR 请求本次启动的本机 API，只有 `dev` 可覆盖 `advanced.apiUrl`。
 
 `HF_SNAPSHOT_DIR`、`HAIFENG_SNAPSHOT_DIR` 优先于 `HAIFENG_LIBRARY` 和 `profile.snapshotDir`。这里的覆盖规则不是声称任意 CLI 都能改写所有 profile 字段。`--auto-ports` 和 `--force-build` 是启动调用的显式动作覆盖。
 
@@ -85,12 +88,14 @@ Windows 旧快照可位于 `%LOCALAPPDATA%/NovelSite/Haifeng`，其他平台旧�
 | `VITE_API_URL` | 浏览器 API origin；同源部署留空，构建时注入 |
 | `CORS_ORIGINS` | 逗号分隔允许来源；默认值见 config，生产不使用宽泛 `*` |
 | `SESSION_DAYS` | 登录会话天数，默认 30 |
+| `TOTP_ENCRYPTION_KEY` | 验证器密钥加密用的独立随机密钥。32 个随机字节的标准 Base64（含末尾填充），仅注入 API 进程。缺失或格式错误时不能绑定或解密动态码，已启用的账号不会降级为仅密码登录。 |
 | `TRUST_PROXY` | 仅在可信反向代理下 true，影响代理 IP 等信任 |
 | `BODY_LIMIT` | 请求体默认 8 MiB |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | 限流窗口 60s / 240 默认 |
 | `SSE_MAX_CONNECTIONS` | SSE 连接上限，默认 5000 并有数值约束 |
 | `DISABLE_JOBS` | true 可关闭后台维护任务，测试环境使用谨慎 |
-| `RESEND_API_KEY` / `MAIL_FROM` | 邮件验证/找回服务，缺失时按 email service 行为处理 |
+| `RESEND_API_KEY` / `MAIL_FROM` | 两项都配置时开启邮件验证和密码找回 |
+| `EMAIL_VERIFICATION_REQUIRED` | 留空跟随邮件配置。设为 `false` 可仅凭账号、昵称、密码注册及评论。设为 `true` 强制注册和读者评论验证，发信未配置时暂停注册。其他非空值阻止启动。 |
 | `METRICS_TOKEN` | 保护指标端点的令牌，由 metrics route 检查 |
 | `ANON_CACHE_SECRET` | 匿名公开页面 nonce HMAC，多实例生产应共享随机值 |
 | `SEO_ENABLED` | 默认 true |
@@ -104,7 +109,7 @@ Windows 旧快照可位于 `%LOCALAPPDATA%/NovelSite/Haifeng`，其他平台旧�
 
 ## 5. 测试、基准与其它脚本变量
 
-- `HAIFENG_LIBRARY`、`PREVIEW_PORT`：旧隔离测试预览；不要继承到正常只读流程后再把测试身份当默认用户。
+- `HAIFENG_LIBRARY`、`PREVIEW_PORT`、`PREVIEW_HOST`：仅用于隔离测试预览。主机默认 `127.0.0.1`，也可选 `127.0.0.2` 隔离日常预览的 Cookie；运行浏览器回归时 `BASE_URL` 必须匹配。
 - `BASE_URL`、`SMOKE_TASK_NAME`：浏览器 smoke 目标与任务筛选；以具体脚本 usage 为准。
 - `BENCHMARK_*`：请求并发、次数、百分位阈值、budget 等测量配置。
 - `NO_OPEN`：人类入口不打开浏览器，Agent flag 本身已禁止打开网站。
@@ -112,6 +117,8 @@ Windows 旧快照可位于 `%LOCALAPPDATA%/NovelSite/Haifeng`，其他平台旧�
 基准只应在专用、可重复环境执行。不要在生产用户路径上对写接口做高并发 benchmark。
 
 ## 6. 密钥与路径管理
+
+验证器加密密钥按环境生成，所有同一业务库的 API 实例必须使用同一版本。使用密钥管理器保管并独立备份，禁止放入源代码、前端变量、快照或数据库备份包。恢复时先取回与数据库匹配的版本。没有完成密文迁移并验证前，不可直接替换密钥。邮件验证策略只影响注册与读者评论，邮箱换绑、密码找回、客服邮件仍需可用发信配置和相应验证。
 
 - 不将环境 secret 提交到 `.env`、profile、截图、Agent log、handoff 或 ADR。
 - 导出配置或一键诊断前确认其中没有完整密钥和私有审核资料。

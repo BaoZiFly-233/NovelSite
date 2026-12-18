@@ -10,6 +10,7 @@
 - [新成员理解架构](architecture.md)
 - [修改后应执行哪些检查](testing.md)
 - [查看当前交接状态](handoff.md)
+- [海风团 3.0 任务与验收](roadmap.md)
 
 所有命令以当前代码实际支持为准。主命令是直接 `hf`，不是默认 `pnpm hf`；pnpm 用于依赖安装、开发和项目测试脚本。
 
@@ -26,6 +27,7 @@
 - [架构与代码地图](architecture.md)
 - [开发手册](development.md)
 - [前端与 SSR](frontend.md)
+- [动效实验室与社区组件对比](motion-lab.md)
 - [后端与 API](backend.md)
 - [数据、数据库与契约](data-and-contracts.md)
 - [安全与权限](security-and-permissions.md)

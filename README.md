@@ -21,6 +21,8 @@
 | 游客书架 | 我的书架 |
 | --- | --- |
 | ![游客书架](docs/screenshots/shelf.jpg) | ![我的书架](docs/screenshots/library.jpg) |
+| 书架设置 | 阅读历史 |
+| ![书架设置](docs/screenshots/shelf-settings.jpg) | ![阅读历史](docs/screenshots/history.jpg) |
 | 账号菜单 | 通知预览 |
 | ![账号菜单](docs/screenshots/account-menu.jpg) | ![通知预览](docs/screenshots/bell.jpg) |
 | 登录 | 注册 |
@@ -29,6 +31,10 @@
 | ![找回密码](docs/screenshots/reset.jpg) | ![个人主页](docs/screenshots/profile.jpg) |
 | 通知中心 | 设置 |
 | ![通知中心](docs/screenshots/notifications.jpg) | ![设置](docs/screenshots/settings.jpg) |
+| 通知中心 · 深色 | 通知设置 |
+| ![深色收件箱](docs/screenshots/notifications-dark.jpg) | ![通知设置](docs/screenshots/notification-settings.jpg) |
+
+[手机通知中心](docs/screenshots/notifications-mobile.jpg)
 
 ## 创作与管理
 
@@ -37,6 +43,8 @@
 | ![创作中心](docs/screenshots/creator.jpg) | ![申请成为作者](docs/screenshots/author-application.jpg) |
 | 作者工作台 | 管理工作台 |
 | ![作者工作台](docs/screenshots/workspace.jpg) | ![管理工作台](docs/screenshots/admin.jpg) |
+| 编辑工作台 | 客服收件箱 |
+| ![编辑工作台](docs/screenshots/editor.jpg) | ![客服收件箱](docs/screenshots/inbox.jpg) |
 
 ## 同好与站务
 

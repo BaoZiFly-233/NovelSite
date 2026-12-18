@@ -46,8 +46,8 @@ SSR 内部请求必须走 `API_URL` 或 `PUBLIC_API_URL` 的回退，不能把�
 
 - 公开发现：首页、`spring`、`browse`、`book/:id`、`read/:bookId/:chapterId`、`ranking`、`search`。
 - 公开社区与站务：`community`、`circle`、`support`、`announcements`、`standards`、`u/:id`。
-- 个人和互动：`library`、`shelf`、`notifications`、`profile`、`settings`。
-- 创作与管理：`creator`、`studio`、`admin`。
+- 个人和互动：`library`、`shelf`、`history`、`notifications`、`profile`、`settings`。
+- 创作与管理：`creator`、`creator/write/:bookId`、`studio`、`editor`、`admin`。`support?scope=inbox` 为客服队列，普通用户只能查看有权访问的反馈。
 - 身份：`login`、`forgot-password`。
 - 兼容：`works/:id`、`authors/:id`、`read/:chapterId`。
 - 通配路由负责 not-found，不应偷偷返回成功首页。
@@ -76,7 +76,8 @@ SSR 内部请求必须走 `API_URL` 或 `PUBLIC_API_URL` 的回退，不能把�
 请求特点：
 
 - `index.ts` 创建 Node HTTP server，并设置 keep-alive、headers 和 request timeout。
-- `routes/index.ts` 注册 auth、users、catalog、social、me、notifications、misc、SEO、admin。
+- `routes/index.ts` 注册 auth、users、catalog、editorial、social、me、notifications、misc、SEO、admin。
+- 基础身份与在岗权限分开判断。作者通过创作接口保存草稿和提交修订；审核队列、租约及处理记录在 `editorial.service.ts`；公开版本由 `publication.service.ts` 维护。审核清单和内部意见不进入公开阅读数据。
 - `lib/http.ts` 实现路由、context、静态公开上传文件、统一错误和请求维护。
 - 正常业务主要放在 `services/`，避免路由承担复杂 SQL、缓存与权限拼接。
 - 资源和动态信息应配稳定 requestId；不要在日志序列化请求体或凭证。
@@ -95,7 +96,7 @@ http://127.0.0.1:8787/api/openapi.json
 
 ## 5. 共用契约 `shared/contracts/`
 
-按领域提供 account、comment、content、guide、profile、reader、site、support 的规则。内容类型和校验在此处共享，但不能把“类型对得上”当作完整权限审计。
+按领域提供账户与岗位、投稿与插图、目录、阅读与书架、策展、评论、通知和反馈等规则。内容类型和校验在此处共享，权限由 API 根据当前账号、岗位和资源归属校验。
 
 建议变更新契约时同时阅读：
 
@@ -133,6 +134,8 @@ http://127.0.0.1:8787/api/openapi.json
 - `services.mjs`：构建、端口、临时副本、健康检查和进程生命周期。
 - `run-state.mjs`：状态、历史、锁和日志。
 - `core.mjs`：对 CLI 和控制中心统一编排。
+- `terminal.mjs` / `terminal-session.mjs`：按需加载的 Ink 终端界面、键盘操作和状态。`terminal-actions.mjs` 在工作线程调用同一个 HF 核心，避免复制快照和构建阻塞界面。浏览器和 Agent 不加载 Ink。
+- `log-tail.mjs`：调试台和 `hf logs --follow` 共用的增量读取，处理断行、中文字符和日志轮转。服务状态常规轮询复用近期健康结果，手动诊断和启动验收仍执行真实检查。
 - `control-server.mjs` / `control.html`：只作为本地辅助管理界面。
 
 真实预览的服务 URL 与管理 UI URL 是两个不同来源；浏览页面不需要管理 token，`hf ui` 才是本地管理入口。

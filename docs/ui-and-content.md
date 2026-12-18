@@ -11,8 +11,10 @@
 | 小说/漫画阅读 | `/read/:bookId/:chapterId` | 正文/漫画、导航、纸张、字号、评论、进度和离线缓存 |
 | 同好与主题书目 | `/community`、`/circle` | 公开社区、书单与交流 |
 | 公告、公约与支持 | `/announcements`、`/standards`、`/support` | 站务信息、反馈及支持工单 |
-| 书架与个人 | `/shelf`、`/notifications`、`/settings`、`/u/:id` | 游客/登录书架、消息、主题与公开作者资料 |
-| 创作 | `/creator` | 创作计划、作品、章节和作者相关工具 |
+| 书架与个人 | `/shelf`、`/history`、`/notifications`、`/settings`、`/u/:id` | 收藏分组、阅读历史、消息、主题与公开作者资料 |
+| 创作 | `/creator`、`/creator/write/:bookId` | 图文写作、目录、版本、存稿、投稿、审核意见和排期 |
+| 稿件审核 | `/editor` | 领取、转交、对比、初审与复审 |
+| 客服 | `/support?scope=inbox` | 领取、分配、站内回复与邮件投递记录 |
 | 站务管理 | `/admin` | 审核、公告、站点展示和管理功能，仅授权角色 |
 | 登录与安全 | `/login`、`/forgot-password` | 账号入口、会话恢复和安全流程 |
 
@@ -22,7 +24,8 @@
 
 - AppShell、导航和全局对话框在 `src/components/layout/`。
 - COSS 和现有 UI primitives 分别在 `src/components/coss/`、`ui/`。相同场景先复用和补齐一个基础控件，不再新增同构第三套组件。
-- 现有 M3 expressive 组件和自定义 material 表现可继续使用，但不等于要求将对任务无关的全站控件一并替换。
+- Language Lit 负责可见的 MD3E 控件，COSS / Base UI 负责弹层、菜单、选项和折叠交互。Vaul 保留阅读抽屉的手势和并排段评。页面通过 `src/components/ui/` 接入。
+- 新控件先在[动效实验室](motion-lab.md)对比按压、反向中断、键盘、减弱动效和构建体积。候选库限开发环境使用。
 - `src/index.css`、`src/components/ui/*.css`、阅读器/组件局部 css 定义视觉 token。
 - 优化/minor修正不能破坏现有主题、动态正文排版和无障碍基础。
 
@@ -39,16 +42,19 @@
 
 `ViewTransitions`、`RouteLink`、`route-motion.ts` 负责应用级过渡；局部 expressive material 与 CSS surface 各自服务于已使用组件。`src/motion/` 集中语义时长、元素级动画所有权和按需加载的 Motion 视觉层。
 
-1. 动效偏好是 `system` / `full` / `off` 三态；`system` 跟随 `prefers-reduced-motion`。CSS 读取根节点的 `data-motion`，JS 统一通过 `useMotionMode()` 解析。
+1. 界面动效为单开关，默认开启。系统减少动态效果时关闭并暂时禁用开关，仍保留用户选择。CSS 读取 `data-motion`，JS 通过 `useMotionMode()` 解析。
 2. 优先 opacity/transform 等低成本属性；无测量不要为每个页面重写 choreography。
-3. 同一元素、同一通道只允许一个动画 owner；新的操作先取消旧动画，旧完成回调不得覆盖新目标。首页轮播使用原生 scroll-snap + 单次 smooth scroll，自动播放按操作 serial 失效。
+3. 同一元素、同一通道只允许一个动画 owner；新的操作先取消旧动画，旧完成回调不得覆盖新目标。首页轮播由 Embla 控制位移，自动播放按操作 serial 失效。
 4. 阅读翻章只动目标内容，不闪动阅读器整个 chrome、设置或评论。一次导航只有一个过场 owner：有原生 View Transition 快照时只走原生，没有快照时才走手工 fallback；封面共享元素只在导航期间标记。
 5. 动效关闭时同步停用 slideshow、viewer effects 和 JS choreography，而不仅 CSS duration。Motion 只在需要的页面按需加载，不提高逐路由 bundle 预算。
 6. dialog/drawer/sheet 要有可见标题、focus 管理、Escape，以及关闭后目标恢复。阅读目录在 Drawer 稳定后再定位章节，只滚动目录容器。
 7. 控件的主要文字可理解；图标按钮有 aria-label，不能只有 tooltip 而无键盘名字。
 8. 触摸、拖动和快捷键不能替代标准按钮与输入的键盘路径；复杂文字编辑需保留 text selection。
+9. 导航与横向内容页签共用可伸缩的短下划线；互动、系统等二级筛选继续用胶囊。导航顺序和过渡距离见[前端动效约定](frontend.md#7-动效交互和可访问性)。
 
 ## 5. 内容与图像
+
+管理员在「设置 → 站点展示 → 编排首页推荐」拖入模板、调整顺序并点击「应用到设置」，再保存并发布。最多 12 张，支持纯图、插画、作品、漫画、专题、自由编排（调整内容块顺序和显示）。时间按本地输入、UTC 保存，展示受首页缓存周期影响。没有在展内容时恢复自动推荐；双主视觉按奇偶位分组。
 
 - 首屏 hero/cover 要有尺寸、宽高比和优先加载，避免布局跳动；次要图片再 lazy-load。
 - 同图书的封面、作品标题链接目标一致，detail cover dialog 提供可靠的退出和当前页同步。
@@ -84,10 +90,14 @@
 | [漫画阅读](screenshots/comic.jpg) | [通知预览](screenshots/bell.jpg) |
 | [封面大图](screenshots/zoom.jpg) | [页面未找到](screenshots/missing.jpg) |
 
+通知中心：[窄屏](screenshots/notifications-mobile.jpg) · [深色](screenshots/notifications-dark.jpg) · [通知设置](screenshots/notification-settings.jpg)
+
 | 书架与账号 | 创作与管理 |
 |---|---|
 | [游客书架](screenshots/shelf.jpg) | [创作中心](screenshots/creator.jpg) |
 | [我的书架](screenshots/library.jpg) | [申请成为作者](screenshots/author-application.jpg) |
+| [书架设置](screenshots/shelf-settings.jpg) | [编辑工作台](screenshots/editor.jpg) |
+| [阅读历史](screenshots/history.jpg) | [客服收件箱](screenshots/inbox.jpg) |
 | [账号菜单](screenshots/account-menu.jpg) | [作者工作台](screenshots/workspace.jpg) |
 | [登录](screenshots/login.jpg) | [管理工作台](screenshots/admin.jpg) |
 | [注册](screenshots/register.jpg) |  |

@@ -6,13 +6,15 @@
 hf
 ```
 
-主入口读取最近有效真实公开快照，启动或复用 API、SSR 和网关，健康通过后直接打开：
+主入口只读取 `latest.json` 指向且通过校验的官网公开快照，启动或复用 API、SSR 和网关，健康通过后直接打开：
 
 ```text
 http://127.0.0.1:6034
 ```
 
 **默认不打开控制中心，不需要先同步，不选择 profile，不询问端口。** 数据或代码未变化时复用健康服务，避免重建与重启。
+
+交互终端会保留[终端调试台](cli-and-agent.md#终端调试台)。`Q` 或 `Ctrl+C` 退出面板、保留服务，`hf tui` 随时重新连接，`hf --plain` 保留一次性输出。需要停止并清理临时运行副本时使用 `/stop` 或 `hf down`。
 
 默认端口：
 
@@ -41,7 +43,9 @@ Windows 可直接运行 `hf.cmd` 或双击 `启动海风文库.cmd`；POSIX 未�
 
 ### 真实只读
 
-默认 `real-readonly`，profile `runMode=readonly`：预览真实公开内容，不主动创建本地测试登录身份，不将无约束写权限向公共网络开放。
+默认 `real-readonly` 保护官网公开快照。首次打开登录窗口，选「注册本机账号」，填写昵称、登录账号和独立密码。官网账号和演示账号不能直接登录。再次使用时，输入本机登录账号和密码；重名时请用登录账号。
+
+本机读者的身份、验证器和有效会话在更换运行副本前保存到 `HF_HOME/private/readers.sqlite`，重启或更新后恢复在新的运行副本中。保存失败会保留原运行副本并中止清理。不要共享这个私有文件。书架、评论、上传和其他互动仍只写临时运行副本。
 
 ### 临时调试
 
@@ -68,15 +72,15 @@ hf refresh --agent
 
 验证包含 SQLite `integrity_check`、`foreign_key_check`、schema/来源信息、UUID 与归属和顺序、作品/章节/图片计数、漫画页/插图关联和未解析段落、引用图片存在与 hash、封面 `-480.webp` 缩略图存在与可读，以及受管快照 seed/fixture/demo 章节标记检查。完整实现以 `scripts/hf/snapshots.mjs` 为准。
 
-_managed snapshot_ 具有额外 manifest 和 `librarySha256` 等一致性信息。之前的迁移文库可能没有完整 manifest，工具会显示 legacy 状态并降级检查能力；不假装旧文件已经完成了同样的严格生成流程。`latest.json` 用于当前指针，文件 mtime 不能代替已验证发布语义。
+_managed snapshot_ 具有额外 manifest 和 `librarySha256` 等一致性信息。仅作归档的旧迁移文库无法用于预览。没有发布指针或指向的快照无效时，启动失败并提示 `hf refresh`，不会自动选择其他目录。`latest.json` 用于当前指针，文件 mtime 不能代替已验证发布语义。
 
 ## 5. 刷新不打断旧预览
 
 - `latest.json` 指向的新 ready 快照和正在运行的 active snapshot 可以是两个不同 ID。
 - `hf refresh` 不因同步成功强制重启已有健康服务或刷新正在看的页面。
 - 状态可能包含 `pendingSnapshot`，它会给出 new snapshot、previous snapshot 和 diff。
-- 用户在控制中心高级页面切换并重启，之后由受管服务运行新快照。
-- 未运行预览时，随后 `hf` 将使用已发布的最新快照。
+- 在调试台使用 `/snapshot` 选择已验证的快照并确认，也可以在控制中心高级页面切换并重启，之后由受管服务运行新快照。
+- 再次运行 `hf` 就会使用新发布的快照。仅在配置、代码、快照 ID 和数据库哈希一致时复用运行实例。
 - 失败时保留旧有效快照；不原子覆盖成功的产物。
 
 保留策略默认 2 份受管快照，可在高级配置调整。删除运行副本不等于删除快照；保留下载数据以支持离线使用和回滚。
@@ -123,7 +127,7 @@ hf status --agent
 hf refresh --agent
 ```
 
-返回 `newSnapshotReady` 不等于 active snapshot 已完成切换。用 `hf status --agent` 分别看 `latestSnapshotId` 与 `activeSnapshotId`，再于控制中心主动切换。
+返回 `newSnapshotReady` 不等于 active snapshot 已完成切换。用 `hf status --agent` 分别看 `latestSnapshotId` 与 `activeSnapshotId`，再运行 `hf` 切换，或在控制中心主动切换。
 
 停止：
 
