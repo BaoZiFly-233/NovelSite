@@ -1,0 +1,55 @@
+.lit-stage {
+  --lit-tint: color-mix(in oklab, var(--primary) 6%, var(--popover));
+  --lit-accent: color-mix(in oklab, var(--primary) 16%, var(--popover));
+  --lit-subtle: color-mix(in oklab, var(--foreground) 68%, var(--popover));
+  --lit-panel: color-mix(in oklab, var(--primary) 2.5%, var(--popover));
+  --lit-font: "Source Han Sans SC", "Noto Sans SC Variable", "Microsoft YaHei", sans-serif;
+  font: 15px/1.5 var(--lit-font);
+  color: var(--foreground);
+}
+.lit-stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  background: var(--lit-tint);
+}
+.lit-start {
+  display: grid;
+  justify-items: center;
+  gap: 22px;
+  padding: 32px 56px;
+  border-radius: 32px;
+  background: var(--lit-panel);
+}
+.lit-start strong, .lit-launch { display: inline-flex; align-items: center; gap: 9px; }
+.lit-start strong { font-size: 22px; color: var(--primary); }
+.lit-launch {
+  padding: 12px 22px;
+  border-radius: 28px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  cursor: pointer;
+}
+.lit-start a { color: var(--lit-subtle); font-size: 13px; }
+.lit-start a:hover { text-decoration: underline; }
+
+.lit-panel.m3e-theme {
+  --m3e-ref-typeface-plain: var(--lit-font);
+  --m3e-ref-typeface-brand: var(--lit-font);
+  --m3e-sys-color-primary: var(--primary);
+  --m3e-sys-color-on-primary: var(--primary-foreground);
+  --m3e-sys-color-primary-container: var(--palette-container);
+  --m3e-sys-color-on-primary-container: var(--foreground);
+  --m3e-sys-color-secondary: var(--primary);
+  --m3e-sys-color-on-secondary: var(--primary-foreground);
+  --m3e-sys-color-secondary-container: var(--lit-accent);
+  --m3e-sys-color-on-secondary-container: color-mix(in oklab, var(--primary) 55%, var(--foreground));
+  --m3e-sys-color-surface: var(--lit-panel);
+  --m3e-sys-color-on-surface: var(--foreground);
+  --m3e-sys-color-on-surface-variant: var(--lit-subtle);
+  --m3e-sys-color-surface-container-highest: var(--lit-accent);
+  --m3e-sys-color-outline: var(--lit-subtle);
+  --m3e-sys-color-outline-variant: var(--border);
+}

@@ -1,0 +1,91 @@
+.lab {
+  --ink: #15333f;
+  --subtle: #506975;
+  --tint: #e7f3f6;
+  --paper: #fff;
+  --edge: #dce9eb;
+  color: var(--ink);
+  min-height: 100vh;
+  background: linear-gradient(145deg, #d7f1fb, transparent 45%), #f1f6f7;
+  font: 15px/1.5 "Source Han Sans SC", "Noto Sans SC Variable", "Microsoft YaHei", sans-serif;
+}
+.dark .lab {
+  --ink: #edf7fa;
+  --subtle: #adbec8;
+  --tint: #203d47;
+  --paper: #14292f;
+  --edge: #29424a;
+  background: linear-gradient(145deg, #133b4b, transparent 45%), #08191f;
+  color-scheme: dark;
+}
+.lab-inner { max-width: 1112px; margin: auto; padding: 22px 36px 32px; }
+.lab-top, .lab-top > *, .lab-tools, .lab-tools > div, .lab-card header, .lab-card header a,
+.lab-row, .lab-tools button, .lab-top button { display: flex; align-items: center; gap: 8px; }
+.lab-top, .lab-row, .lab-tools { justify-content: space-between; }
+.lab-top strong { color: var(--primary); font-size: 18px; }
+.lab-top strong span { color: var(--subtle); font-size: 14px; font-weight: 500; }
+.lab-top button, .lab-tools button {
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: 22px;
+  padding: 0 14px;
+  height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color .16s, color .16s, border-radius .2s var(--shape-ease);
+}
+.lab-top button:active, .lab-tools button:active { border-radius: 10px; }
+.lab-top button:hover, .lab-tools button:hover { background: var(--tint); }
+.lab-top button svg { width: 18px; height: 18px; }
+.lab-top button:first-child { padding: 0 11px; }
+.lab h1 { margin: 25px 0 5px; font-size: clamp(26px, 3.5vw, 36px); font-weight: 700; letter-spacing: -.035em; }
+.lab p { color: var(--subtle); font-size: 14px; }
+.lab-link { display: inline-flex; gap: 4px; align-items: center; margin: 4px 0 12px; color: var(--primary); font-weight: 600; }
+.lab-link:hover { text-decoration: underline; }
+.lab-tools { margin: 21px 0 16px; flex-wrap: wrap; }
+.lab-tools > div { padding: 4px; border-radius: 25px; background: var(--paper); gap: 2px; }
+.lab-tools > div button { height: 34px; padding: 0 20px; }
+.lab-tools button[aria-pressed="true"] { color: var(--primary-foreground); background: var(--primary); }
+.lab-tools .lab-sync { margin-left: auto; color: var(--primary); font-weight: 600; }
+.lab-tools .lab-motion::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.lab .lab-warning { margin-top: 8px; color: var(--primary); }
+.lab-tools button:disabled { cursor: default; }
+.lab-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.lab-card { background: var(--paper); border-radius: 26px; padding: 20px 24px; min-width: 0; }
+.lab-card header { padding-bottom: 14px; border-bottom: 1px solid var(--edge); }
+.lab-card h2 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+.lab-card header span { padding: 3px 9px; border-radius: 14px; font-size: 12px; color: var(--primary); background: var(--tint); }
+.lab-card header a { margin-left: auto; font-size: 12px; color: var(--subtle); gap: 3px; }
+.lab-card header a:hover { color: var(--primary); text-decoration: underline; }
+.lab-rows { color: var(--ink); font: 500 14px/1.5 "Source Han Sans SC", "Noto Sans SC Variable", sans-serif; }
+.lab-row { min-height: 56px; }
+.lab-row small { display: inline-block; color: var(--subtle); font-size: 13px; font-weight: 400; padding-left: 9px; }
+.lab-row output { color: var(--primary); font-variant-numeric: tabular-nums; }
+.lab-range .lab-row { min-height: 32px; }
+.lab-range > :nth-child(2) { width: 100%; }
+.lab-excerpt {
+  display: grid;
+  align-items: center;
+  min-height: 62px;
+  padding: 4px 18px;
+  border-radius: 16px;
+  margin-top: 8px;
+  font-weight: 400;
+  background: var(--tint);
+}
+.lab-note { margin-top: 18px; }
+@media (max-width: 780px) {
+  .lab-inner { padding: 14px; }
+  .lab-grid { grid-template-columns: 1fr; gap: 12px; }
+  .lab-top strong span { display: none; }
+  .lab-card { padding: 17px 18px; }
+  .lab-tools > div button { padding: 0 10px; }
+  .lab-tools .lab-sync { margin-left: 0; }
+  .lab-tools > button { padding: 0 10px; }
+  .lab h1 { margin-top: 18px; }
+}
+@media (max-width: 390px) {
+  .lab-card header a { font-size: 11px; }
+  .lab-card h2 { font-size: 17px; }
+  .lab-card header { gap: 4px; }
+}
