@@ -21,6 +21,7 @@ import {
   listNotes,
   listShelf,
   logReading,
+  personalDiscovery,
   pinShelf,
   readingStats,
   removeBookmark,
@@ -29,6 +30,7 @@ import {
   setProgress,
   setShelf,
   updateNote,
+  updateShelf,
   updateSettings,
 } from '../services/me.service.ts'
 import { all, count, get } from '../db/client.ts'
@@ -78,6 +80,9 @@ export function registerMeRoutes(router: Router): void {
   router.get('/api/v1/me/library/books', (ctx) => libraryBooks(user(ctx).id), {
     summary: '书架展示所需的作品摘要', auth: true, tags: ['me'],
   })
+  router.get('/api/v1/me/discovery', ctx => personalDiscovery(user(ctx).id), {
+    summary: '继续阅读与个人推荐', auth: true, tags: ['me'],
+  })
   router.get('/api/v1/me/shelf', (ctx) => {
     const p = page(ctx, 24)
     const result = listShelf(user(ctx).id, ctx.user, p)
@@ -96,9 +101,10 @@ export function registerMeRoutes(router: Router): void {
     tags: ['me'],
   })
 
-  router.patch('/api/v1/me/shelf/:bookId', (ctx) =>
-    pinShelf(user(ctx), param(ctx, 'bookId'), queryBool(ctx, 'pinned')),
-  { summary: '置顶 / 取消置顶书架作品', auth: true, tags: ['me'] })
+  router.patch('/api/v1/me/shelf/:bookId', ctx => ctx.query.has('pinned')
+    ? pinShelf(user(ctx), param(ctx, 'bookId'), queryBool(ctx, 'pinned'))
+    : updateShelf(user(ctx), param(ctx, 'bookId'), body(ctx)),
+  { summary: '置顶、分组、阅读状态与单书提醒', auth: true, tags: ['me'] })
 
   /* ── 历史 ── */
   router.get('/api/v1/me/history', (ctx) => {

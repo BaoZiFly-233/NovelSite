@@ -6,11 +6,13 @@ import { operationalMetrics, prometheusMetrics } from '../lib/operational-metric
 import { connectedUsers } from '../lib/sse.ts'
 import { nowIso } from '../lib/utils.ts'
 import { processImage } from '../services/upload.service.ts'
+import { readChapterArt } from '../services/illustration.service.ts'
 import { promoStats, cancelMyPromoRequest, getMyPromoRequest, listAnnouncements, listCredits, listMyPromoRequests, listPromoSlots, listPromos, submitPromoRequest } from '../services/promo.service.ts'
-import { CATEGORIES } from '../services/creator.service.ts'
+import { categorySettings } from '../services/curation.service.ts'
 import { overviewStats, topicList } from '../services/catalog.service.ts'
 import { cachedResponse } from '../lib/cached-response.ts'
-import { createTicket, tickets, ticketThread, replyTicket } from '../services/support.service.ts'
+import { assignTicket, createTicket, supportInbox, tickets, ticketThread, replyTicket } from '../services/support.service.ts'
+import { sendReplyMail } from '../services/support-mail.service.ts'
 
 import { siteIdentity as SITE } from '../../../shared/contracts/site.ts'
 
@@ -43,12 +45,18 @@ export function registerMiscRoutes(router: Router): void {
     const { offset, pageSize } = page(ctx, 20)
     return tickets(user(ctx), offset, pageSize, query(ctx, 'ticket'), query(ctx, 'scope') === 'mine')
   }, { ...support, summary: '可查看的反馈' })
+  router.get('/api/v1/support/inbox', ctx => {
+    const { offset, pageSize } = page(ctx, 20)
+    return supportInbox(user(ctx), offset, pageSize, ctx.query)
+  }, { ...support, summary: '客服收件箱' })
+  router.patch('/api/v1/support/:id/assignment', ctx => assignTicket(user(ctx), param(ctx,'id'), body(ctx)), { ...support, summary: '领取、转交或释放反馈' })
+  router.post('/api/v1/support/:id/mail/:message', ctx => sendReplyMail(user(ctx), param(ctx,'id'), Number(param(ctx,'message')), true), { ...support, summary: '重试明确失败的邮件' })
   router.get('/api/v1/support/:id', ctx => ticketThread(user(ctx), param(ctx,'id')), { ...support, summary: '反馈记录' })
   router.post('/api/v1/support/:id', ctx => replyTicket(user(ctx), param(ctx,'id'), body(ctx)), { ...support, summary: '回复反馈' })
   /* ── 站点信息 ── */
   router.get('/api/v1/site', (ctx) => cachedResponse(ctx, 'site:all', () => ({
     site: SITE,
-    categories: CATEGORIES,
+    categories: categorySettings().filter(item => item.enabled).map(item => item.id),
     announcements: listAnnouncements(),
     promoSlots: listPromoSlots(),
     stats: overviewStats(),
@@ -127,7 +135,11 @@ export function registerMiscRoutes(router: Router): void {
     return processImage(buffer, me.id, purpose)
   }
   router.post('/api/v1/uploads', ctx => upload(ctx), { summary: '上传图片（multipart file / 兼容 base64 JSON）', auth: true, tags: ['uploads'] })
-  router.post('/api/v1/creator/comic-pages', ctx => upload(ctx, true), { summary: '上传单张漫画画页', auth: true, tags: ['creator'] })
+  router.post('/api/v1/creator/comic-pages', ctx => upload(ctx, true), { summary: '上传插画或漫画画页', auth: true, tags: ['creator'] })
+  router.get('/api/v1/art/:hash', async ctx => {
+    const bytes = await readChapterArt(ctx.user, param(ctx, 'hash'))
+    sendText(ctx.res, 200, bytes, 'image/webp', { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
+  }, { summary: '按章节公开状态与投稿权限显示插画', tags: ['uploads'] })
 
   router.get('/api/v1/uploads/limits', () => ({
     maxBytes: 4 * 1024 * 1024,

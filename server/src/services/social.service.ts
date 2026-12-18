@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
-import { all, count, get, json, run, transaction } from '../db/client.ts'
+import { afterCommit, all, count, get, json, run, transaction } from '../db/client.ts'
+import { checkPublication, recordPublication } from './publication.service.ts'
+import { arrangeIllustrations, writeChapterArt } from './illustration.service.ts'
+import type { Illustration } from '../../../shared/contracts/reader.ts'
 import { HttpError } from '../lib/http.ts'
 import { excerpt, jsonArray, nowIso, splitParagraphs, uid } from '../lib/utils.ts'
 import { accountRole, type AuthUser, type BookRow, type ChapterRow, type CommentRow } from '../types.ts'
@@ -136,7 +139,7 @@ function targetExists(targetType: string, targetId: string, chapterId?: string, 
     return { bookId: null as string | null, chapterId: null as string | null, paraIndex: null as number | null, ownerId: get<{ author_id: string }>('SELECT author_id FROM posts WHERE id = ?', targetId)?.author_id }
   }
   if (targetType === 'review') {
-    const r = get<{ author_id: string; book_id: string }>('SELECT author_id, book_id FROM reviews WHERE id = ? AND status = ?', targetId, 'visible')
+    const r = get<{ author_id: string; book_id: string }>("SELECT r.author_id,r.book_id FROM reviews r JOIN books b ON b.id=r.book_id WHERE r.id=? AND r.status='visible' AND b.visibility='public'", targetId)
     if (!r) throw new HttpError(404, '书评不存在', 'REVIEW_NOT_FOUND')
     return { bookId: r.book_id, chapterId: null, paraIndex: null, ownerId: r.author_id }
   }
@@ -144,7 +147,8 @@ function targetExists(targetType: string, targetId: string, chapterId?: string, 
     const cid = chapterId ?? targetId
     const c = get<ChapterRow>('SELECT * FROM chapters WHERE id = ? AND status = ?', cid, 'published')
     if (!c) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
-    const b = get<BookRow>('SELECT * FROM books WHERE id = ?', c.book_id)
+    const b = get<BookRow>("SELECT * FROM books WHERE id=? AND visibility='public'", c.book_id)
+    if (!b) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
     return { bookId: c.book_id, chapterId: c.id, paraIndex: null as number | null, ownerId: b?.author_id }
   }
   if (targetType === 'paragraph') {
@@ -158,7 +162,8 @@ function targetExists(targetType: string, targetId: string, chapterId?: string, 
     if (chapterVersion !== undefined && chapterVersion !== c.updated_at) throw new HttpError(409, '正文已修订，请刷新并核对段落后再发送，草稿已保留', 'PARAGRAPH_CHANGED')
     const para = get('SELECT 1 FROM paragraphs WHERE chapter_id = ? AND para_index = ?', cid, index)
     if (!para) throw new HttpError(404, '段落不存在', 'PARAGRAPH_NOT_FOUND')
-    const b = get<BookRow>('SELECT * FROM books WHERE id = ?', c.book_id)
+    const b = get<BookRow>("SELECT * FROM books WHERE id=? AND visibility='public'", c.book_id)
+    if (!b) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
     return { bookId: c.book_id, chapterId: c.id, paraIndex: index, ownerId: b?.author_id }
   }
   throw new HttpError(400, '不支持的评论目标类型', 'INVALID_TARGET_TYPE')
@@ -519,6 +524,7 @@ export function paraStats(chapterId: string) {
 }
 
 export function hotParaComments(bookId: string, limit = 8) {
+  if (assertBook(bookId).visibility !== 'public') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const rows = all<CommentRow>(
     `SELECT c.*, ${mediaColumn} FROM comments c WHERE book_id = ? AND target_type = 'paragraph' AND status = 'visible'
      AND reply_to_id IS NULL ORDER BY likes DESC LIMIT ?`,
@@ -789,7 +795,7 @@ export function listReviews(opts: {
   offset: number
   viewer?: AuthUser | null
 }) {
-  const where = ["r.status = 'visible'"]
+  const where = ["r.status = 'visible'", "EXISTS(SELECT 1 FROM books pub WHERE pub.id=r.book_id AND pub.visibility='public')"]
   const params: unknown[] = []
   if (opts.bookId) {
     where.push('r.book_id = ?')
@@ -824,6 +830,7 @@ export function listReviews(opts: {
 
 export function createReview(user: AuthUser, input: { bookId: string; title: string; content: string; rating: number }) {
   const book = assertBook(input.bookId)
+  if (book.visibility !== 'public') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const rating = Math.round(Number(input.rating))
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     throw new HttpError(400, '评分需要在 1-5 之间', 'INVALID_RATING')
@@ -1130,7 +1137,7 @@ export function addBookToList(user: AuthUser, listId: string, bookId: string) {
   const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', listId)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   if (row.creator_id !== user.id) throw new HttpError(403, '只能编辑自己的书单', 'FORBIDDEN')
-  assertBook(bookId)
+  if (assertBook(bookId).visibility !== 'public') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const pos = Number(get<{ n: number }>('SELECT COUNT(*) AS n FROM booklist_items WHERE list_id = ?', listId)?.n ?? 0)
   run('INSERT OR IGNORE INTO booklist_items(list_id, book_id, position) VALUES(?, ?, ?)', listId, bookId, pos)
   return getBooklist(listId, user)
@@ -1241,9 +1248,10 @@ export function createReport(user: AuthUser, input: { targetType: string; target
 export function publishChapter(
   user: AuthUser,
   bookId: string,
-  input: { title: string; content: string; index?: number; requestId?: string; pages?: unknown },
+  input: { title: string; content: string; index?: number; requestId?: string; pages?: unknown; illustrations?: unknown },
   manuscriptId?: string,
   expectedSchedule?: { version: string; dueAt: string },
+  revisionId?: string,
 ) {
   if ((user.role !== 'author' && user.role !== 'admin') || user.status !== 'active') {
     throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
@@ -1255,11 +1263,11 @@ export function publishChapter(
   }
   if (book.visibility === 'deleted') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const { requestId } = input
-  if (requestId !== undefined && !/^[\w-]{8,80}$/.test(requestId)) {
+  if (requestId !== undefined && (!/^[\w-]{8,80}$/.test(requestId) || (!revisionId && !manuscriptId && /^(approved|manuscript)-/.test(requestId)))) {
     throw new HttpError(400, '发布请求编号无效', 'INVALID_REQUEST_ID')
   }
   const comic = book.format === 'comic'
-  if (comic && (!requestId || input.content || !Array.isArray(input.pages) || !input.pages.length || input.pages.length > 100)) {
+  if (comic && (!requestId || input.content || input.illustrations !== undefined || !Array.isArray(input.pages) || !input.pages.length || input.pages.length > 100)) {
     throw new HttpError(400, '漫画每话需要上传 1 至 100 页，并提供发布编号', 'INVALID_COMIC')
   }
   if (!comic && input.pages !== undefined) throw new HttpError(400, '只有漫画可以按页发布', 'INVALID_FORMAT')
@@ -1269,16 +1277,17 @@ export function publishChapter(
     `SELECT url, width, height FROM comic_uploads WHERE user_id = ? AND url IN (${pageUrls.map(() => '?').join(',')})`,
     user.id, ...pageUrls,
   ).map(row => [row.url, row])) : new Map<string, { url: string; width: number; height: number }>()
-  const pictures = pages.map((url, anchor) => {
+  const pictures: Illustration[] = comic ? pages.map((url, anchor) => {
     const image = typeof url === 'string' ? uploadedPages.get(url) : undefined
     if (!image || typeof url !== 'string') throw new HttpError(400, `第 ${anchor + 1} 页未上传或已过期`, 'INVALID_PAGE')
     return { anchor, ...image, position: 'after', sizePercent: 100, align: 'center', caption: '' }
-  })
+  }) : arrangeIllustrations(user.id, input.content, input.illustrations)
   const paragraphs = comic ? pictures.map(page => `第 ${page.anchor + 1} 页`) : splitParagraphs(String(input.content ?? ''))
   const contentMessage = !comic && chapterContentError(String(input.content ?? ''))
   if (contentMessage) throw new HttpError(400, contentMessage, 'EMPTY_CHAPTER')
   const wordCount = comic ? 0 : paragraphs.join('').replace(/\s+/g, '').length
-  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, comic ? pages : input.content, input.index])).digest('hex')
+  const fingerprint = createHash('sha256').update(JSON.stringify([bookId, input.title, comic ? pages : input.content, input.index,
+    ...(!comic && pictures.length ? [pictures] : [])])).digest('hex')
   const notificationInputs: PushInput[] = []
   const preparedNotifications: PreparedNotification[] = []
   const result = transaction(() => {
@@ -1308,6 +1317,7 @@ export function publishChapter(
         return { chapter: getChapter(receipt.chapter_id, user).chapter, replayed: true }
       }
     }
+    checkPublication(bookId, revisionId)
     const maxIndex = Number(
       get<{ n: number }>('SELECT COALESCE(MAX(chapter_index), -1) AS n FROM chapters WHERE book_id = ?', bookId)?.n ?? -1,
     )
@@ -1323,16 +1333,10 @@ export function publishChapter(
     run(
       `INSERT INTO chapters(id, book_id, chapter_index, title, word_count, published_at, updated_at, is_demo, status, page_count)
        VALUES(?, ?, ?, ?, ?, ?, ?, 0, 'published', ?)`,
-      id, bookId, index, title, wordCount, now, now, pictures.length,
+      id, bookId, index, title, wordCount, now, now, comic ? pictures.length : 0,
     )
-    if (comic) {
-      run('INSERT INTO chapter_art(chapter_id,pictures) VALUES(?,?)', id, JSON.stringify(pictures))
-      if (pictures.length) {
-        run(`INSERT OR IGNORE INTO comic_assets(chapter_id,url)
-          SELECT ?, json_extract(value, '$.url') FROM json_each(?)`, id, JSON.stringify(pictures))
-      }
-      run('UPDATE books SET page_count = page_count + ? WHERE id = ?', pictures.length, bookId)
-    }
+    if (pictures.length) writeChapterArt(id, pictures)
+    if (comic) run('UPDATE books SET page_count = page_count + ? WHERE id = ?', pictures.length, bookId)
     if (paragraphs.length) {
       run(`INSERT INTO paragraphs(chapter_id, para_index, content)
         SELECT ?, json_extract(value, '$.index'), json_extract(value, '$.content') FROM json_each(?)`,
@@ -1346,14 +1350,16 @@ export function publishChapter(
       run('INSERT INTO publication_receipts(user_id, request_id, fingerprint, chapter_id) VALUES (?, ?, ?, ?)',
         user.id, requestId, fingerprint, id)
     }
-    if (!manuscriptId) run('DELETE FROM drafts WHERE user_id = ? AND book_id = ? AND trim(title) = ? AND content = ?', user.id, bookId, input.title.trim(), input.content)
+    recordPublication(id, revisionId)
+    if (!manuscriptId && !revisionId && !comic) run('DELETE FROM drafts WHERE user_id = ? AND book_id = ? AND trim(title) = ? AND content = ? AND illustrations = ?', user.id, bookId, input.title.trim(), input.content, JSON.stringify(pictures))
     if (manuscriptId) {
       run("UPDATE creator_manuscripts SET status = 'published', published_chapter_id = ?, last_error = NULL, updated_at = ? WHERE id = ?", id, now, manuscriptId)
       notificationInputs.push({ userId: user.id, type: 'system', title: '存稿已发布', content: `《${book.title}》· ${input.title}`, link: `/read/${bookId}/${id}`, bookId })
     }
     const followers = all<{ user_id: string }>(
-      'SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?',
-      bookId, book.author_id,
+      `SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?
+       EXCEPT SELECT user_id FROM shelf_preferences WHERE book_id = ? AND notify = 0`,
+      bookId, book.author_id, bookId,
     )
     for (const follower of followers) {
       if (follower.user_id === user.id) continue
@@ -1372,9 +1378,9 @@ export function publishChapter(
       notificationInputs.forEach((item, itemIndex) => preparedNotifications.push({ userId: item.userId, notification: notifications[itemIndex]! }))
     }
     return { chapter: { id, bookId, index, title: input.title.trim(), paragraphs, wordCount, publishedAt: now, isDemo: false,
-      ...(comic && { illustrations: pictures, pageCount: pictures.length }) }, replayed: false }
+      ...(pictures.length && { illustrations: pictures }), ...(comic && { pageCount: pictures.length }) }, replayed: false }
   })
-  if (!result.replayed) {
+  if (!result.replayed) afterCommit(() => {
     try {
       completeGrowth(user.id, 'publish')
       awardExp(user.id, '发布章节', 10)
@@ -1382,7 +1388,7 @@ export function publishChapter(
     try {
       emitNotificationBatch(preparedNotifications)
     } catch (error) { logger.error('publication.event.failed', { err: String(error) }) }
-  }
+  })
   return result
 }
 

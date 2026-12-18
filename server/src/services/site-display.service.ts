@@ -4,6 +4,7 @@ import { audit } from '../lib/audit.ts'
 import { cache } from '../lib/cache.ts'
 import { HttpError } from '../lib/http.ts'
 import type { AuthUser } from '../types.ts'
+import { parseHero } from './hero.service.ts'
 
 const key = 'site.display'
 
@@ -24,8 +25,10 @@ export function saveSiteDisplay(actor: AuthUser, input: Record<string, unknown>,
     const current = siteDisplay()
     if (revision !== current.revision) throw new HttpError(409, '站点展示已更新，请重新加载后再修改', 'DISPLAY_CHANGED')
     const next: SiteDisplay = { title: title.trim(), subtitle: subtitle.trim(), theme: theme as SiteDisplay['theme'], showAnnouncements, autoplay, revision: revision + 1 }
+    const hero = input.hero === undefined ? current.hero : input.hero
+    if (hero != null) next.hero = parseHero(hero)
     setMeta(key, JSON.stringify(next))
-    audit({ actorId: actor.id, action: 'admin.display.update', targetType: 'site', targetId: key, detail: next, ip })
+    audit({ actorId: actor.id, action: 'admin.display.update', targetType: 'site', targetId: key, detail: { revision: next.revision, slides: next.hero?.slides.length }, ip })
     return next
   })
   cache.invalidate('home:', 'site-display')

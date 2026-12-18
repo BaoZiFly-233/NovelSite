@@ -6,7 +6,9 @@ import { levelOf, rewardDaily, voteQuota } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
 import { recordChapterView } from '../lib/chapter-views.ts'
 import { siteDisplay } from './site-display.service.ts'
-import { fantasyCategories, type CategoryCount, type GuideCharacter, type ReadingGuide } from '../../../shared/contracts/guide.ts'
+import { activeSlides } from './hero.service.ts'
+import type { CategoryCount, GuideCharacter, ReadingGuide } from '../../../shared/contracts/guide.ts'
+import { categorySettings, featuredLists } from './curation.service.ts'
 
 export interface BookDto {
   id: string
@@ -97,7 +99,7 @@ export function coverThumbUrl(coverUrl: string | null | undefined): string | nul
 }
 
 export function bookTags(bookId: string): string[] {
-  return all<{ tag: string }>('SELECT tag FROM book_tags WHERE book_id = ? ORDER BY tag', bookId).map((r) => r.tag)
+  return all<{ tag: string }>('SELECT tag FROM catalog_tags WHERE book_id = ? ORDER BY tag', bookId).map((r) => r.tag)
 }
 
 export function withBookViewer<T extends BookDto>(books: T[], viewer?: AuthUser | null): T[] {
@@ -117,7 +119,7 @@ export function bookDtos(rows: BookRow[], viewer?: AuthUser | null): BookDto[] {
   ).map((row) => [row.id, authorDto(row)]))
   const tags = new Map<string, string[]>()
   for (const row of all<{ book_id: string; tag: string }>(
-    `SELECT book_id, tag FROM book_tags WHERE book_id IN (${rows.map(() => '?').join(',')}) ORDER BY tag`, ...rows.map((row) => row.id),
+    `SELECT book_id, tag FROM catalog_tags WHERE book_id IN (${rows.map(() => '?').join(',')}) ORDER BY tag`, ...rows.map((row) => row.id),
   )) {
     const list = tags.get(row.book_id) ?? []
     list.push(row.tag)
@@ -203,24 +205,19 @@ export interface BookQuery {
 }
 
 function categoryClause(category: string, params: unknown[]) {
-  if (category === '玄幻奇幻') {
-    params.push(...fantasyCategories)
-    return 'category IN (?, ?)'
-  }
-  params.push(category)
-  return 'category = ?'
+  params.push(category, category)
+  return '(category=? OR category IN (SELECT id FROM categories WHERE parent_id=?))'
 }
 
 export function categoryCounts(): CategoryCount[] {
-  const rows = all<CategoryCount>(`SELECT category AS id, COUNT(*) AS count FROM books
-    WHERE visibility = 'public' GROUP BY category ORDER BY category`)
-  const children = rows.filter(item => fantasyCategories.some(id => id === item.id))
-  if (!children.length) return rows
-  return [
-    { id: '玄幻奇幻', count: children.reduce((sum, item) => sum + item.count, 0) },
-    ...children.map(item => ({ ...item, parent: '玄幻奇幻' })),
-    ...rows.filter(item => !children.includes(item)),
-  ]
+  return categorySettings().filter(item => item.count > 0).map(({ id, parent, count }) => ({ id, parent, count }))
+}
+
+function expandTags(tags: string[]) {
+  if (!tags.length) return []
+  const pairs = all<{ alias: string; tag: string }>('SELECT alias,tag FROM tag_aliases')
+  const aliases = new Map(pairs.map(row => [row.alias, row.tag]))
+  return [...new Set(tags.map(tag => aliases.get(tag) ?? tag))].map(tag => [tag, ...pairs.filter(item => item.tag === tag).map(item => item.alias)])
 }
 
 export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
@@ -257,15 +254,10 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
   if (query.words === 'lt30') where.push('b.word_count < 30')
   if (query.words === '30-60') where.push('b.word_count BETWEEN 30 AND 60')
   if (query.words === 'gt60') where.push('b.word_count > 60')
-  const tags = query.tags ?? (query.tag ? [query.tag] : [])
-  if (tags.length && query.tagMode === 'any') {
-    where.push(`EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag IN (${tags.map(() => '?').join(',')}))`)
-    params.push(...tags)
-  } else {
-    for (const tag of tags) {
-      where.push('EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag = ?)')
-      params.push(tag)
-    }
+  const groups = expandTags(query.tags ?? (query.tag ? [query.tag] : []))
+  for (const tags of query.tagMode === 'any' && groups.length ? [groups.flat()] : groups) {
+    where.push(`EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag IN (SELECT value FROM json_each(?)))`)
+    params.push(JSON.stringify(tags))
   }
   const trait = query.trait?.trim()
   if (query.route || query.heroines !== undefined || trait) {
@@ -287,9 +279,8 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
     where.push(`EXISTS (SELECT 1 FROM reading_guides guide WHERE ${conditions.join(' AND ')})`)
   }
   if (query.excludeTags?.length) {
-    const placeholders = query.excludeTags.map(() => '?').join(',')
-    where.push(`NOT EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag IN (${placeholders}))`)
-    params.push(...query.excludeTags)
+    where.push('NOT EXISTS (SELECT 1 FROM book_tags t WHERE t.book_id = b.id AND t.tag IN (SELECT value FROM json_each(?)))')
+    params.push(JSON.stringify(expandTags(query.excludeTags).flat()))
   }
   const clause = where.join(' AND ')
   const order: Record<BookSort, string> = {
@@ -568,6 +559,17 @@ export function getChapter(chapterId: string, viewer?: AuthUser | null): import(
 export function trackChapterView(chapter: ChapterRow, viewer?: AuthUser | null) {
   recordChapterView(chapter.id, chapter.book_id)
   if (!viewer) return
+  transaction(() => recordReaderVisit(chapter, viewer))
+}
+
+function recordReaderVisit(chapter: ChapterRow, viewer: AuthUser) {
+  const now = nowIso()
+  run(`INSERT INTO chapter_reads(user_id,chapter_id,read_at,seen_version)
+    SELECT ?,c.id,?,COALESCE(pub.revision_id,c.updated_at) FROM chapters c JOIN books b ON c.book_id=b.id
+    LEFT JOIN chapter_publications pub ON pub.chapter_id=c.id
+    WHERE c.id=? AND c.status='published' AND b.visibility='public'
+    ON CONFLICT(user_id,chapter_id) DO UPDATE SET read_at=excluded.read_at,seen_version=excluded.seen_version`,
+    viewer.id, now, chapter.id)
   run(
     `INSERT INTO history_items(user_id, book_id, chapter_id, chapter_index, chapter_title, read_at)
      VALUES(?, ?, ?, ?, ?, ?)
@@ -579,7 +581,7 @@ export function trackChapterView(chapter: ChapterRow, viewer?: AuthUser | null) 
     chapter.id,
     chapter.chapter_index,
     chapter.title,
-    nowIso(),
+    now,
   )
   run(
     `INSERT INTO reading_progress(user_id, book_id, chapter_id, chapter_index, percent, updated_at)
@@ -591,9 +593,9 @@ export function trackChapterView(chapter: ChapterRow, viewer?: AuthUser | null) 
     chapter.book_id,
     chapter.id,
     chapter.chapter_index,
-    nowIso(),
+    now,
   )
-  if (viewer) rewardDaily(viewer.id, 'read', '阅读章节')
+  rewardDaily(viewer.id, 'read', '阅读章节')
 }
 
 export function chapterByIndex(bookId: string, index: number) {
@@ -634,7 +636,7 @@ export function rankBooks(type: string, category: string | undefined, limit: num
 }
 
 export function similarBooks(bookId: string, limit = 6, viewer?: AuthUser | null) {
-  const book = get<BookRow>('SELECT * FROM books WHERE id = ?', bookId)
+  const book = get<BookRow>("SELECT * FROM books WHERE id=? AND visibility='public'", bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const tags = bookTags(bookId)
   const rows = all<BookRow>(
@@ -785,6 +787,7 @@ export function urgeBook(user: AuthUser, bookId: string) {
 }
 
 interface HomeHeroSlide {
+  design?: import('../../../shared/contracts/hero.ts').HeroSlide
   id: string
   kind: string
   badge: string
@@ -800,7 +803,14 @@ interface HomeHeroSlide {
 
 function homePromoData() {
   const now = nowIso()
-  const hero: HomeHeroSlide[] = all<{
+  const display = siteDisplay()
+  const configured = display.hero?.slides ?? []
+  if (display.hero) display.hero = { ...display.hero, slides: [] }
+  const hero: HomeHeroSlide[] = configured.length ? activeSlides(configured, now).map(design => ({
+    id: design.id, design, kind: design.bookIds.length ? 'book' : 'notice', icon: 'BookOpen',
+    badge: design.badge, title: design.title, subtitle: design.subtitle, desc: null,
+    cta: design.cta, href: design.href, bookId: design.bookIds[0] ?? null, image: design.image,
+  })) : all<{
     id: string
     kind: string
     badge: string
@@ -845,11 +855,11 @@ function homePromoData() {
     bookId: p.book_id,
   }))
   const announcements = all("SELECT * FROM announcements WHERE active = 1 AND COALESCE(href, '') NOT LIKE '/promote%' ORDER BY sort_order, created_at DESC")
-  return { hero, promos, announcements }
+  return { hero, promos, announcements, display }
 }
 
 /** 各区段先只取 BookRow，随后合并去重并只做一次 bookDtos。 */
-function homeBookRows(hero: Array<{ bookId: string | null }>) {
+function homeBookRows(hero: HomeHeroSlide[]) {
   const featuredRows = all<BookRow>("SELECT * FROM books WHERE visibility = 'public' AND status = 'serial' ORDER BY hot DESC LIMIT 12")
   const freshRows = all<BookRow>("SELECT * FROM books WHERE visibility = 'public' ORDER BY created_at DESC LIMIT 6")
   const updatedRows = all<BookRow>("SELECT * FROM books WHERE visibility = 'public' ORDER BY updated_at DESC LIMIT 10")
@@ -858,7 +868,7 @@ function homeBookRows(hero: Array<{ bookId: string | null }>) {
   const riseRows = rankBookRows('rise', undefined, 10)
   const newRows = rankBookRows('new', undefined, 10)
   const included = new Set([featuredRows, freshRows, updatedRows, doneRows, hotRows, riseRows, newRows].flat().map(book => book.id))
-  const missing = [...new Set(hero.flatMap(slide => slide.bookId && !included.has(slide.bookId) ? [slide.bookId] : []))]
+  const missing = [...new Set(hero.flatMap(slide => slide.design?.bookIds ?? (slide.bookId ? [slide.bookId] : [])).filter(id => !included.has(id)))]
   const heroRows = missing.length ? all<BookRow>(
     "SELECT * FROM books WHERE visibility = 'public' AND id IN (SELECT value FROM json_each(?))",
     JSON.stringify(missing),
@@ -870,7 +880,7 @@ function homeBookRows(hero: Array<{ bookId: string | null }>) {
 }
 
 export function homeFeed(viewer?: AuthUser | null) {
-  const { hero, promos, announcements } = homePromoData()
+  const { hero, promos, announcements, display } = homePromoData()
   const rows = homeBookRows(hero)
   const dtoById = new Map(bookDtos(rows.uniqueRows, viewer).map(book => [book.id, book]))
   const pick = (list: BookRow[]) => list.flatMap(row => dtoById.has(row.id) ? [dtoById.get(row.id)!] : [])
@@ -900,7 +910,8 @@ export function homeFeed(viewer?: AuthUser | null) {
     `SELECT c.id, c.content, c.likes, c.created_at, c.book_id, c.chapter_id, c.para_index,
             u.id AS author_id, u.name AS author_name, u.hue AS author_hue, b.title AS book_title
      FROM comments c JOIN users u ON u.id = c.author_id JOIN books b ON b.id = c.book_id
-     WHERE c.target_type = 'paragraph' AND c.status = 'visible' AND c.reply_to_id IS NULL
+     JOIN chapters ch ON ch.id=c.chapter_id AND ch.status='published'
+     WHERE b.visibility='public' AND c.target_type = 'paragraph' AND c.status = 'visible' AND c.reply_to_id IS NULL
      ORDER BY c.likes DESC LIMIT 8`,
   ).map((c) => ({
     id: c.id,
@@ -914,7 +925,7 @@ export function homeFeed(viewer?: AuthUser | null) {
     bookTitle: c.book_title,
   }))
   return {
-    display: siteDisplay(),
+    display,
     hero,
     heroBooks: pick(rows.heroRows),
     promos,
@@ -941,7 +952,7 @@ export function homeFeed(viewer?: AuthUser | null) {
 
 /** 首页归一化响应：书籍/作者实体只出现一次，各区块仅保留引用与名次，避免重复查询与重复序列化。 */
 export function homeFeedNormalized() {
-  const { hero, promos, announcements } = homePromoData()
+  const { hero, promos, announcements, display } = homePromoData()
   const rows = homeBookRows(hero)
   const dtoById = new Map(bookDtos(rows.uniqueRows).map(book => [book.id, book]))
   const books = new Map<string, BookDto>()
@@ -957,7 +968,7 @@ export function homeFeedNormalized() {
     for (const row of list) add(row.id)
   }
   return {
-    display: siteDisplay(),
+    display,
     hero,
     promos,
     announcements: announcements.map((a) => ({
@@ -967,6 +978,7 @@ export function homeFeedNormalized() {
       href: a.href,
     })),
     categories: categoryCounts(),
+    selections: featuredLists(),
     entities: { books: [...books.values()], users: [...users.values()] },
     sections: {
       featured: rows.featuredRows.map(row => row.id),
@@ -1024,8 +1036,10 @@ export function assertBook(id: string): BookRow {
   return row
 }
 
-export function assertChapter(id: string): ChapterRow {
-  const row = get<ChapterRow>('SELECT * FROM chapters WHERE id = ?', id)
+export function assertChapter(id: string, viewer?: AuthUser | null): ChapterRow {
+  const row = get<ChapterRow>(`SELECT c.* FROM chapters c JOIN books b ON b.id=c.book_id
+    WHERE c.id=? AND c.status='published' AND (b.visibility='public' OR b.author_id=? OR ?='admin')`,
+    id, viewer?.id ?? '', viewer?.role ?? '')
   if (!row) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
   return row
 }

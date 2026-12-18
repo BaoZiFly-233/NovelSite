@@ -84,8 +84,9 @@ export function listAdminUsers(opts: {
   const clause = where.join(' AND ')
   const order = opts.sort === 'new' ? 'u.created_at DESC' : opts.sort === 'followers' ? 'u.followers_count DESC' : 'u.exp DESC'
   const total = count(`SELECT COUNT(*) AS n FROM users u WHERE ${clause}`, ...params)
-  const rows = all<DbUserRow & { last_active: string | null }>(
-    `SELECT u.*, (SELECT MAX(last_used_at) FROM sessions s WHERE s.user_id = u.id) AS last_active
+  const rows = all<DbUserRow & { last_active: string | null; duties: string }>(
+    `SELECT u.*, (SELECT MAX(last_used_at) FROM sessions s WHERE s.user_id = u.id) AS last_active,
+       (SELECT json_group_array(duty) FROM staff_duties WHERE user_id=u.id) AS duties
      FROM users u WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`,
     ...params,
     opts.limit,
@@ -98,6 +99,7 @@ export function listAdminUsers(opts: {
       handle: u.handle,
       email: u.email,
       role: accountRole(u.role),
+      duties: jsonArray(u.duties),
       status: u.status,
       hue: u.hue,
       bio: u.bio,
@@ -124,6 +126,7 @@ export function updateAdminUser(
   const row = get<DbUserRow>('SELECT * FROM users WHERE id = ?', targetId)
   if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
   const allowedRoles = ['reader', 'author', 'admin']
+  if (get("SELECT 1 FROM closure_requests WHERE user_id=? AND status='approved'",targetId)) throw new HttpError(409,'账号已注销','ACCOUNT_CLOSED')
   const allowedStatus = ['active', 'muted', 'banned', 'deleted']
   const fields: string[] = []
   const params: unknown[] = []
@@ -144,6 +147,7 @@ export function updateAdminUser(
     changes.status = patch.status
     if (patch.status !== 'active') {
       run('UPDATE sessions SET revoked_at = ? WHERE user_id = ?', nowIso(), targetId)
+      run('DELETE FROM trusted_devices WHERE user_id=?', targetId)
     }
   }
   if (patch.exp !== undefined) {
@@ -203,6 +207,7 @@ export function listAdminSessions(userId: string) {
 
 export function revokeUserSessions(actor: AuthUser, userId: string, ip?: string) {
   const res = run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), userId)
+  run('DELETE FROM trusted_devices WHERE user_id=?', userId)
   audit({ actorId: actor.id, action: 'admin.sessions.revoke', targetType: 'user', targetId: userId, detail: { count: Number(res.changes) }, ip })
   return { revoked: Number(res.changes) }
 }
@@ -436,6 +441,7 @@ export function reviewPromoRequest(
 ) {
   const row = get<Record<string, unknown>>('SELECT * FROM promo_requests WHERE id = ?', id)
   if (!row) throw new HttpError(404, '申请不存在', 'PROMO_NOT_FOUND')
+  if (row.user_id === actor.id) throw new HttpError(403, '不能审核本人的申请', 'FORBIDDEN')
   if (row.status !== 'pending') throw new HttpError(409, '该申请已处理', 'ALREADY_REVIEWED')
   const status = action === 'approve' ? 'approved' : 'rejected'
   transaction(() => {

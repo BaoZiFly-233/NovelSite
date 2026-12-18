@@ -20,7 +20,7 @@ const handler = createRequestHandler({
   onStatic: (ctx: Context) => {
     if (ctx.url.pathname.startsWith('/uploads/')) {
       const relative = ctx.url.pathname.slice('/uploads/'.length)
-      if (relative === 'private' || relative.startsWith('private/')) return false
+      if (/^private(?:[\\/]|$)/i.test(relative)) return false
       return serveStatic(ctx.req, ctx.res, config.uploadDir, relative)
     }
     return false

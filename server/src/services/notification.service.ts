@@ -1,9 +1,11 @@
-import { all, get, run } from '../db/client.ts'
+import { afterCommit, all, get, run, transaction } from '../db/client.ts'
+import { noticeGroups, noticeTypesFor, notificationTypes, type NoticePage, type NoticeType } from '../../../shared/contracts/notifications.ts'
+import { HttpError } from '../lib/http.ts'
 import { emit } from '../lib/sse.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
 
-export type NotificationType = 'system' | 'like' | 'comment' | 'follow' | 'update' | 'level' | 'mention'
+export type NotificationType = NoticeType
 
 export interface NotificationPrefs {
   like: boolean
@@ -13,6 +15,11 @@ export interface NotificationPrefs {
   system: boolean
   level: boolean
   mention: boolean
+  review: boolean
+  creation: boolean
+  support: boolean
+  management: boolean
+  retentionDays: number
   quiet: boolean
   quietStart: string
   quietEnd: string
@@ -27,6 +34,7 @@ const DEFAULT_PREFS: NotificationPrefs = {
   system: true,
   level: true,
   mention: true,
+  review: true, creation: true, support: true, management: true, retentionDays: 0,
   quiet: false,
   quietStart: '23:00',
   quietEnd: '08:00',
@@ -95,6 +103,11 @@ export interface PrefRow {
   system_enabled: number
   level_enabled: number
   mention_enabled: number
+  review_enabled: number
+  creation_enabled: number
+  support_enabled: number
+  management_enabled: number
+  retention_days: number
   quiet: number
   quiet_start: string
   quiet_end: string
@@ -111,6 +124,8 @@ export function prefsFromRow(row: PrefRow | undefined): NotificationPrefs {
     system: !!row.system_enabled,
     level: !!row.level_enabled,
     mention: !!row.mention_enabled,
+    review: !!row.review_enabled, creation: !!row.creation_enabled, support: !!row.support_enabled,
+    management: !!row.management_enabled, retentionDays: row.retention_days,
     quiet: !!row.quiet,
     quietStart: row.quiet_start,
     quietEnd: row.quiet_end,
@@ -138,9 +153,12 @@ export function updatePrefs(userId: string, patch: Partial<NotificationPrefs>): 
   const next = { ...cur, ...patch }
   run(
     `INSERT INTO notification_prefs(user_id, like_enabled, comment_enabled, follow_enabled, update_enabled,
-       system_enabled, level_enabled, mention_enabled, quiet, quiet_start, quiet_end, email_digest, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       system_enabled, level_enabled, mention_enabled, quiet, quiet_start, quiet_end, email_digest, updated_at,
+       review_enabled, creation_enabled, support_enabled, management_enabled, retention_days)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
+       review_enabled=excluded.review_enabled,creation_enabled=excluded.creation_enabled,support_enabled=excluded.support_enabled,
+       management_enabled=excluded.management_enabled,retention_days=excluded.retention_days,
        like_enabled = excluded.like_enabled, comment_enabled = excluded.comment_enabled,
        follow_enabled = excluded.follow_enabled, update_enabled = excluded.update_enabled,
        system_enabled = excluded.system_enabled, level_enabled = excluded.level_enabled,
@@ -160,6 +178,7 @@ export function updatePrefs(userId: string, patch: Partial<NotificationPrefs>): 
     next.quietEnd,
     next.emailDigest ? 1 : 0,
     nowIso(),
+    Number(next.review),Number(next.creation),Number(next.support),Number(next.management),next.retentionDays,
   )
   return next
 }
@@ -207,7 +226,7 @@ export function pushNotification(input: PushInput): NotificationDto {
     const prefs = getPrefs(input.userId)
     const enabled = prefs[input.type]
     if (enabled && !inQuietHours(prefs)) {
-      emit(input.userId, 'notification', serializeNotification(row))
+      afterCommit(() => emit(input.userId, 'notification', serializeNotification(row)))
     }
   }
   return serializeNotification(row)
@@ -245,7 +264,7 @@ export function pushNotifications(inputs: PushInput[], options: { emit?: boolean
   const dtos = rows.map(serializeNotification)
   if (options.emit !== false) {
     const prepared = rows.flatMap((row, index) => inputs[index]?.silent ? [] : [{ userId: row.user_id, notification: dtos[index]! }])
-    emitNotificationBatch(prepared)
+    afterCommit(() => emitNotificationBatch(prepared))
   }
   return dtos
 }
@@ -271,26 +290,98 @@ export function notifyMany(
   return unique.length
 }
 
+function noticeFilter(type: unknown, conditions: string[], params: unknown[]) {
+  if (type === 'all') return
+  const types = typeof type === 'string' && noticeTypesFor(type)
+  if (!types) throw new HttpError(400, '请选择有效的通知分类', 'INVALID_SELECTION')
+  conditions.push(types.length === 1 ? 'type = ?' : `type IN (${types.map(() => '?').join(',')})`)
+  params.push(...types)
+}
+
 export function listNotifications(
   userId: string,
-  opts: { type?: string; unread?: boolean; page: number; pageSize: number; offset: number },
+  opts: { type?: string; unread?: boolean; page: number; pageSize: number; offset: number; through?: number },
 ): { items: NotificationDto[]; total: number } {
   const where = ['user_id = ?']
   const params: unknown[] = [userId]
-  if (opts.type && opts.type !== 'all') {
-    where.push('type = ?')
-    params.push(opts.type)
-  }
+  if (opts.type) noticeFilter(opts.type, where, params)
   if (opts.unread) where.push('is_read = 0')
+  if (opts.through !== undefined) { where.push('(SELECT sequence FROM notice_order WHERE notice_id=notifications.id)<=?'); params.push(opts.through) }
   const clause = where.join(' AND ')
   const total = Number(get<{ n: number }>(`SELECT COUNT(*) AS n FROM notifications WHERE ${clause}`, ...params)?.n ?? 0)
   const rows = all<NotificationRow>(
-    `SELECT * FROM notifications WHERE ${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    `SELECT * FROM notifications WHERE ${clause} ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?`,
     ...params,
     opts.pageSize,
     opts.offset,
   )
   return { items: rows.map(serializeNotification), total }
+}
+
+export function notificationCounts(userId: string) {
+  const counts: Record<string,number> = { all: 0, ...Object.fromEntries(notificationTypes.map(type => [type,0])) }
+  for (const row of all<{ type: string; n: number }>('SELECT type,COUNT(*) AS n FROM notifications WHERE user_id=? AND is_read=0 GROUP BY type', userId)) {
+    counts[row.type] = row.n
+    counts.all! += row.n
+  }
+  for (const [name, types] of Object.entries(noticeGroups)) {
+    counts[name] = types.reduce((total, type) => total + (counts[type] ?? 0), 0)
+  }
+  return counts
+}
+
+function unreadVersion(userId: string) {
+  return get<{version:number}>('SELECT version FROM notice_read_versions WHERE user_id=?', userId)?.version ?? 0
+}
+
+export function noticePage(userId: string, opts: Parameters<typeof listNotifications>[1]): NoticePage<NotificationDto> {
+  const through = opts.through ?? get<{ last: number }>('SELECT COALESCE(MAX(o.sequence),0) AS last FROM notifications n CROSS JOIN notice_order o ON n.id=o.notice_id WHERE n.user_id=?',userId)!.last
+  if (!Number.isSafeInteger(through) || through < 0) throw new HttpError(400,'无效的通知范围','INVALID_SELECTION')
+  return { ...listNotifications(userId,{ ...opts,through }),through,unreadVersion:unreadVersion(userId),counts:notificationCounts(userId) }
+}
+
+export function batchNotifications(userId: string, input: Record<string,unknown>) {
+  const { ids,action,selection } = input
+  let expectedVersion: number | undefined
+  const invalid = new HttpError(400,'请重新选择需要操作的通知','INVALID_SELECTION')
+  if (!['read','unread','delete'].includes(String(action)) || typeof action !== 'string') throw invalid
+  const conditions = ['user_id=?']
+  const params: unknown[] = [userId]
+  const list = (values: unknown) => {
+    if (!Array.isArray(values) || values.length > 1000 || values.some(id => typeof id !== 'string' || !id || id.length>128)) throw invalid
+    return JSON.stringify(values)
+  }
+  if (ids !== undefined && selection === undefined) {
+    if (!Array.isArray(ids) || !ids.length) throw invalid
+    conditions.push('id IN (SELECT value FROM json_each(?))')
+    params.push(list(ids))
+  } else if (ids === undefined && selection && typeof selection === 'object') {
+    const { through,type,unread,except } = selection as Record<string,unknown>
+    if (typeof through !== 'number' || !Number.isSafeInteger(through) || through < 1 || typeof unread !== 'boolean') throw invalid
+    noticeFilter(type, conditions, params)
+    if (unread) {
+      const version = (selection as Record<string,unknown>).unreadVersion
+      if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0)) throw invalid
+      expectedVersion = version
+      conditions.push('is_read=0')
+    }
+    conditions.push('(SELECT sequence FROM notice_order WHERE notice_id=notifications.id)<=? AND id NOT IN (SELECT value FROM json_each(?))')
+    params.push(through,list(except))
+  } else throw invalid
+  return transaction(() => {
+    if (expectedVersion !== undefined && expectedVersion !== unreadVersion(userId)) {
+      throw new HttpError(409, '未读范围已变化，请核对后重新选择', 'NOTICE_SELECTION_CHANGED')
+    }
+    const clause = conditions.join(' AND ')
+    const result = action === 'delete' ? run('DELETE FROM notifications WHERE ' + clause,...params)
+      : run('UPDATE notifications SET is_read=?,read_at=? WHERE ' + clause + ' AND is_read!=?',Number(action==='read'),action==='read' ? nowIso() : null,...params,Number(action==='read'))
+    return { changed:Number(result.changes), unread:unreadCount(userId) }
+  })
+}
+
+export function pruneNotifications(now = new Date()) {
+  return Number(run(`DELETE FROM notifications WHERE rowid IN (SELECT n.rowid FROM notification_prefs p JOIN notifications n ON n.user_id=p.user_id
+    WHERE p.retention_days>0 AND n.is_read=1 AND COALESCE(n.read_at,n.created_at)<strftime('%Y-%m-%dT%H:%M:%fZ',?,'-'||p.retention_days||' days') LIMIT 500)`,now.toISOString()).changes)
 }
 
 export function unreadCount(userId: string): number {
@@ -301,7 +392,7 @@ export function unreadCount(userId: string): number {
 
 export function markRead(userId: string, id: string): boolean {
   const res = run(
-    'UPDATE notifications SET is_read = 1, read_at = ? WHERE id = ? AND user_id = ?',
+    'UPDATE notifications SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id = ? AND user_id = ?',
     nowIso(),
     id,
     userId,
@@ -312,8 +403,8 @@ export function markRead(userId: string, id: string): boolean {
 export function markAllRead(userId: string, type?: string): number {
   const res =
     type && type !== 'all'
-      ? run('UPDATE notifications SET is_read = 1, read_at = ? WHERE user_id = ? AND type = ?', nowIso(), userId, type)
-      : run('UPDATE notifications SET is_read = 1, read_at = ? WHERE user_id = ?', nowIso(), userId)
+      ? run('UPDATE notifications SET is_read = 1, read_at = ? WHERE user_id = ? AND type = ? AND is_read=0', nowIso(), userId, type)
+      : run('UPDATE notifications SET is_read = 1, read_at = ? WHERE user_id = ? AND is_read=0', nowIso(), userId)
   return Number(res.changes)
 }
 

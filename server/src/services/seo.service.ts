@@ -297,7 +297,7 @@ function buildSeoPage(path: string): SeoPage {
   }
 
   // 不应被搜索引擎收录的页面
-  const privatePaths = ['/shelf', '/notifications', '/creator', '/settings', '/level', '/search']
+  const privatePaths = ['/shelf', '/history', '/support', '/admin', '/editor', '/notifications', '/creator', '/settings', '/level', '/search']
   if (privatePaths.includes(path)) {
     const meta = baseMeta({
       path,
@@ -638,7 +638,7 @@ export function buildSitemapIndex(): string {
 }
 
 export function buildRobots(): string {
-  return `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /seo/\nDisallow: /uploads/\nDisallow: /shelf\nDisallow: /notifications\nDisallow: /creator\nDisallow: /settings\nDisallow: /level\nDisallow: /search\n\nSitemap: ${abs('/sitemap.xml')}\n`
+  return `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /seo/\nDisallow: /uploads/\nDisallow: /shelf\nDisallow: /history\nDisallow: /support\nDisallow: /admin\nDisallow: /editor\nDisallow: /notifications\nDisallow: /creator\nDisallow: /settings\nDisallow: /level\nDisallow: /search\n\nSitemap: ${abs('/sitemap.xml')}\n`
 }
 
 function recentChapters(limit = 30): Array<{

@@ -5,6 +5,8 @@ import { db } from '../db/client.ts'
 import { startChapterViewFlush, stopChapterViewFlush } from './chapter-views.ts'
 import { cleanupUploads } from '../services/upload.service.ts'
 import { processScheduledManuscripts } from '../services/manuscript.service.ts'
+import { processApprovedSubmissions } from '../services/submission.service.ts'
+import { pruneNotifications } from '../services/notification.service.ts'
 
 /** 轻量后台任务：清理过期会话、刷新热度、维护搜索日志。 */
 const timers: NodeJS.Timeout[] = []
@@ -61,6 +63,10 @@ export function startJobs(): void {
   schedule('cleanupSearchLogs', 6 * 3600_000, () => batched('search_logs', 'DELETE FROM search_logs WHERE created_at < ?', new Date(Date.now() - 120 * 86_400_000).toISOString()))
   schedule('refreshHotScores', 300_000, refreshHotScores, true)
   schedule('scheduledManuscripts', 30_000, processScheduledManuscripts, true)
+  schedule('approvedSubmissions', 30_000, processApprovedSubmissions, true)
+  schedule('notificationCleanup', 3600_000, async () => {
+    while (!stopping && pruneNotifications() === 500) await yieldLoop()
+  })
   const checkpointTimer = setInterval(() => {
     try { db.exec('PRAGMA wal_checkpoint(PASSIVE)') } catch (error) { logger.error('job.checkpoint.failed', { err: String(error) }) }
   }, 3600_000)

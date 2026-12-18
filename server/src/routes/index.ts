@@ -1,5 +1,6 @@
 import { Router } from '../lib/http.ts'
 import { registerAdminRoutes } from './admin.routes.ts'
+import { registerEditorialRoutes } from './editorial.routes.ts'
 import { registerAuthRoutes } from './auth.routes.ts'
 import { registerCatalogRoutes } from './catalog.routes.ts'
 import { registerMeRoutes } from './me.routes.ts'
@@ -20,5 +21,6 @@ export function createRouter(): Router {
   registerMiscRoutes(router)
   registerSeoRoutes(router)
   registerAdminRoutes(router)
+  registerEditorialRoutes(router)
   return router
 }

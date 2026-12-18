@@ -1,10 +1,11 @@
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
+import { groupNameLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
 import { verifyPassword } from '../lib/auth.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, nowIso, uid, type PageInput } from '../lib/utils.ts'
-import type { AuthUser } from '../types.ts'
-import { bookDto, type BookDto } from './catalog.service.ts'
+import type { AuthUser, BookRow } from '../types.ts'
+import { bookDtos } from './catalog.service.ts'
 import { completeGrowth, rewardDaily } from './level.service.ts'
 import { getPrefs, notifyActor, pushNotification } from './notification.service.ts'
 
@@ -21,37 +22,44 @@ const DEFAULT_READER_SETTINGS = {
   ttsRate: 1,
 }
 
-export interface ShelfRow {
-  book_id: string
-  added_at: string
-  pinned: number
+const shelfColumns = `s.book_id AS bookId, s.added_at AS addedAt, s.pinned,
+  COALESCE(pref.group_name, '') AS groupName, COALESCE(pref.notify, 1) AS notify,
+  COALESCE(pref.reading_state, CASE WHEN prog.chapter_id IS NULL THEN 'planned' ELSE 'reading' END) AS readingState`
+const shelfFrom = `FROM shelf_items s JOIN books b ON b.id=s.book_id
+  LEFT JOIN shelf_preferences pref ON pref.book_id=s.book_id AND pref.user_id=s.user_id
+  LEFT JOIN reading_progress prog ON prog.book_id=s.book_id AND prog.user_id=s.user_id`
+const shelfOrder = 'ORDER BY s.pinned DESC,s.added_at DESC,s.book_id'
+
+function shelfData(userId: string, details = false, bookId?: string, page?: PageInput) {
+  const rows = all<ShelfItem>(`SELECT ${shelfColumns} ${shelfFrom}
+    WHERE s.user_id=? AND b.visibility='public' ${bookId ? 'AND s.book_id=?' : ''} ${shelfOrder}
+    ${page ? 'LIMIT ? OFFSET ?' : ''}`, userId, ...(bookId ? [bookId] : []), ...(page ? [page.pageSize,page.offset] : []))
+  const changes = new Map<string, {unread:number; revised:number; revisedChapterId:string|null}>()
+  if (details && rows.length) {
+    const progress = all<{bookId:string; chapters:number; opened:number; revised:number; revisedChapterId:string|null}>(`
+      SELECT b.id AS bookId,b.chapters_count AS chapters,COUNT(seen.chapter_id) AS opened,
+        COUNT(*) FILTER (WHERE seen.seen_version != COALESCE(pub.revision_id,c.updated_at)) AS revised,
+        MAX(CASE WHEN seen.seen_version != COALESCE(pub.revision_id,c.updated_at) THEN c.id END) AS revisedChapterId
+      FROM chapter_reads seen JOIN chapters c ON c.id=seen.chapter_id
+      JOIN books b ON b.id=c.book_id LEFT JOIN chapter_publications pub ON pub.chapter_id=c.id
+      WHERE seen.user_id=? AND c.status='published' AND b.id IN (SELECT value FROM json_each(?)) GROUP BY b.id`,
+      userId, JSON.stringify(rows.map(item => item.bookId)))
+    for (const entry of progress) changes.set(entry.bookId, { unread: Math.max(0,entry.chapters-entry.opened), revised: entry.revised, revisedChapterId: entry.revisedChapterId })
+  }
+  return rows.map(row => ({ ...row, pinned: !!row.pinned, notify: !!row.notify, ...changes.get(row.bookId) }))
 }
 
 export function listShelf(userId: string, viewer: AuthUser | null, page: PageInput) {
-  const total = count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', userId)
-  const rows = all<{ book_id: string; added_at: string; pinned: number }>(
-    'SELECT book_id, added_at, pinned FROM shelf_items WHERE user_id = ? ORDER BY pinned DESC, added_at DESC LIMIT ? OFFSET ?',
-    userId,
-    page.pageSize,
-    page.offset,
-  )
-  const items = rows
-    .map((r) => {
-      const book = get<Parameters<typeof bookDto>[0]>('SELECT * FROM books WHERE id = ?', r.book_id)
-      return book
-        ? {
-            ...bookDto(book, viewer),
-            addedAt: r.added_at,
-            pinned: !!r.pinned,
-          }
-        : null
-    })
-    .filter((x): x is BookDto & { addedAt: string; pinned: boolean } => !!x)
+  const from = "FROM shelf_items s JOIN books b ON s.book_id=b.id WHERE s.user_id=? AND b.visibility='public'"
+  const total = count(`SELECT COUNT(*) AS n ${from}`, userId)
+  const rows = all<BookRow>(`SELECT b.* ${from} ${shelfOrder} LIMIT ? OFFSET ?`, userId, page.pageSize, page.offset)
+  const shelf = shelfData(userId, true, undefined, page)
+  const items = bookDtos(rows, viewer).map((book, index) => ({ ...book, ...shelf[index] }))
   return { items, total, page }
 }
 
 export function setShelf(user: AuthUser, bookId: string, inShelf: boolean) {
-  const book = get<{ id: string; title: string; author_id: string }>('SELECT id, title, author_id FROM books WHERE id = ?', bookId)
+  const book = get<{ id: string; title: string; author_id: string }>("SELECT id, title, author_id FROM books WHERE id=? AND (visibility='public' OR ?=0)", bookId, Number(inShelf))
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const changed = transaction(() => {
     const result = inShelf
@@ -71,53 +79,60 @@ export function setShelf(user: AuthUser, bookId: string, inShelf: boolean) {
       bookId,
     })
   }
-  return { inShelf, followers: get<{ followers: number }>('SELECT followers FROM books WHERE id = ?', bookId)!.followers }
+  return { inShelf, item: inShelf ? shelfData(user.id,true,bookId)[0] : undefined, followers: get<{ followers: number }>('SELECT followers FROM books WHERE id = ?', bookId)!.followers }
+}
+
+export function updateShelf(user: AuthUser, bookId: string, input: Record<string, unknown>) {
+  const { groupName, readingState, notify } = input
+  if (Object.keys(input).length === 0 || Object.keys(input).some(key => !['groupName','readingState','notify'].includes(key)) ||
+      (groupName !== undefined && (typeof groupName !== 'string' || groupName.trim().length > groupNameLimit || /[\r\n\t]/.test(groupName))) ||
+      (readingState !== undefined && (typeof readingState !== 'string' || !Object.hasOwn(readingStates,readingState))) ||
+      (notify !== undefined && typeof notify !== 'boolean')) throw new HttpError(400, '请检查书架分组、阅读状态和提醒设置', 'INVALID_SHELF_PREFS')
+  return transaction(() => {
+    if (!get(`SELECT 1 FROM shelf_items s JOIN books b ON s.book_id=b.id WHERE s.user_id=? AND s.book_id=? AND b.visibility='public'`, user.id,bookId)) {
+      throw new HttpError(404, '书架中没有这本书', 'SHELF_ITEM_NOT_FOUND')
+    }
+    run('INSERT OR IGNORE INTO shelf_preferences(user_id,book_id) VALUES(?,?)', user.id,bookId)
+    run(`UPDATE shelf_preferences SET group_name=COALESCE(?,group_name),reading_state=COALESCE(?,reading_state),notify=COALESCE(?,notify)
+      WHERE user_id=? AND book_id=?`, typeof groupName === 'string' ? groupName.trim() : null, readingState ?? null,
+      notify === undefined ? null : Number(notify), user.id,bookId)
+    return shelfData(user.id,false,bookId)[0]
+  })
 }
 
 export function pinShelf(user: AuthUser, bookId: string, pinned: boolean) {
-  const res = run('UPDATE shelf_items SET pinned = ? WHERE user_id = ? AND book_id = ?', pinned ? 1 : 0, user.id, bookId)
-  if (!Number(res.changes)) throw new HttpError(404, '书架中没有这本书', 'SHELF_ITEM_NOT_FOUND')
-  const totalPinned = count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ? AND pinned = 1', user.id)
-  if (totalPinned > 8) {
-    run('UPDATE shelf_items SET pinned = 0 WHERE user_id = ? AND book_id = ?', user.id, bookId)
-    throw new HttpError(409, '最多置顶 8 本书', 'PIN_LIMIT')
-  }
-  return { pinned }
+  return transaction(() => {
+    const res = run('UPDATE shelf_items SET pinned = ? WHERE user_id = ? AND book_id = ?', pinned ? 1 : 0, user.id, bookId)
+    if (!Number(res.changes)) throw new HttpError(404, '书架中没有这本书', 'SHELF_ITEM_NOT_FOUND')
+    if (pinned && count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ? AND pinned = 1', user.id) > 8) {
+      throw new HttpError(409, '最多置顶 8 本书', 'PIN_LIMIT')
+    }
+    return { pinned }
+  })
 }
 
+const historyFrom = `FROM history_items h JOIN books b ON h.book_id=b.id
+  LEFT JOIN chapters c ON c.id=h.chapter_id AND c.book_id=b.id AND c.status='published'
+  WHERE h.user_id=? AND b.visibility='public'`
+
 export function listHistory(userId: string, viewer: AuthUser | null, page: PageInput) {
-  const total = count('SELECT COUNT(*) AS n FROM history_items WHERE user_id = ?', userId)
-  const rows = all<{
-    book_id: string
-    chapter_id: string | null
-    chapter_index: number
-    chapter_title: string
-    read_at: string
-  }>(
-    'SELECT book_id, chapter_id, chapter_index, chapter_title, read_at FROM history_items WHERE user_id = ? ORDER BY read_at DESC LIMIT ? OFFSET ?',
-    userId,
-    page.pageSize,
-    page.offset,
-  )
-  const items = rows
-    .map((r) => {
-      const book = get<Parameters<typeof bookDto>[0]>('SELECT * FROM books WHERE id = ?', r.book_id)
-      return book
-        ? {
-            book: bookDto(book, viewer),
-            chapterId: r.chapter_id,
-            chapterIndex: Number(r.chapter_index),
-            chapterTitle: r.chapter_title,
-            at: r.read_at,
-          }
-        : null
-    })
-    .filter((x): x is NonNullable<typeof x> => !!x)
+  const from = historyFrom
+  const total = count(`SELECT COUNT(*) AS n ${from}`, userId)
+  const rows = all<BookRow & { chapter_id: string | null; chapter_index: number; chapter_title: string; read_at: string }>(
+    `SELECT b.*,c.id AS chapter_id,h.chapter_index,COALESCE(c.title,'该章节暂不可读') AS chapter_title,h.read_at ${from} ORDER BY h.read_at DESC,h.book_id LIMIT ? OFFSET ?`,
+    userId, page.pageSize, page.offset)
+  const items = bookDtos(rows, viewer).map((book, index) => {
+    const row = rows[index]
+    return { book, chapterId: row.chapter_id, chapterIndex: row.chapter_index, chapterTitle: row.chapter_title, at: row.read_at }
+  })
   return { items, total, page }
 }
 
 export function clearHistory(userId: string) {
-  return { deleted: Number(run('DELETE FROM history_items WHERE user_id = ?', userId).changes) }
+  return transaction(() => {
+    run('DELETE FROM chapter_reads WHERE user_id=?', userId)
+    return { deleted: Number(run('DELETE FROM history_items WHERE user_id = ?', userId).changes) }
+  })
 }
 
 export function setProgress(user: AuthUser, bookId: string, input: Record<string, unknown>) {
@@ -151,7 +166,9 @@ export function setProgress(user: AuthUser, bookId: string, input: Record<string
 }
 
 const progressSql = `SELECT p.*, a.para_index AS paraIndex, a.para_offset AS paraOffset
-  FROM reading_progress p LEFT JOIN reading_anchors a USING(user_id, book_id, chapter_id)`
+  FROM reading_progress p LEFT JOIN reading_anchors a USING(user_id, book_id, chapter_id)
+  JOIN chapters c ON c.id=p.chapter_id AND c.book_id=p.book_id AND c.status='published'
+  JOIN books b ON b.id=p.book_id AND b.visibility='public'`
 
 export function getProgress(userId: string, bookId: string) {
   return (
@@ -183,10 +200,9 @@ export function library(userId: string) {
     bookmarks: listBookmarks(userId).items,
     notes: listNotes(userId).items,
     readingLog: Object.fromEntries(readingStats(userId, 7).days.map((item) => [item.date, item.minutes])),
-    shelf: all(`SELECT book_id AS bookId, added_at AS addedAt, pinned FROM shelf_items
-      WHERE user_id = ? ORDER BY pinned DESC, added_at DESC`, userId).map((row) => ({ ...row, pinned: !!row.pinned })),
-    history: all(`SELECT book_id AS bookId, chapter_id AS chapterId, chapter_index AS chapterIndex,
-      chapter_title AS chapterTitle, read_at AS at FROM history_items WHERE user_id = ? ORDER BY read_at DESC LIMIT 60`, userId),
+    shelf: shelfData(userId, true),
+    history: all(`SELECT h.book_id AS bookId, c.id AS chapterId, h.chapter_index AS chapterIndex,
+      COALESCE(c.title,'该章节暂不可读') AS chapterTitle, h.read_at AS at ${historyFrom} ORDER BY h.read_at DESC,h.book_id LIMIT 60`, userId),
     progress: allProgress(userId),
   }
 }
@@ -221,11 +237,7 @@ export function interactions(userId: string, filters?: InteractionFilters) {
 /** 登录初始化只返回首屏必需的书架与少量通知状态，其余数据按页面按需加载。 */
 export function bootstrap(userId: string) {
   return {
-    shelf: all<{ bookId: string; addedAt: string; pinned: number }>(
-      `SELECT book_id AS bookId, added_at AS addedAt, pinned FROM shelf_items
-       WHERE user_id = ? ORDER BY pinned DESC, added_at DESC`,
-      userId,
-    ).map((row) => ({ ...row, pinned: !!row.pinned })),
+    shelf: shelfData(userId),
     notifications: {
       unread: count('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0', userId),
       prefs: getPrefs(userId),
@@ -234,14 +246,34 @@ export function bootstrap(userId: string) {
 }
 
 export function libraryBooks(userId: string) {
-  return all(`SELECT id, title, author, category, cover_url AS coverUrl,
+  return all<{tags:string}>(`SELECT id, title, author, category, cover_url AS coverUrl,
+    (SELECT json_group_array(tag) FROM catalog_tags WHERE book_id=books.id) AS tags,
     CASE WHEN cover_url LIKE '%/uploads/%.webp' AND cover_url NOT LIKE '%-480.webp' THEN replace(cover_url, '.webp', '-480.webp') ELSE NULL END AS coverThumbUrl,
     status, format, chapters_count AS chapters, updated_at AS updatedAt,
     (SELECT id FROM chapters WHERE book_id = books.id AND status = 'published' ORDER BY chapter_index LIMIT 1) AS firstChapterId
     FROM books WHERE visibility = 'public' AND id IN (
       SELECT book_id FROM shelf_items WHERE user_id = ? UNION SELECT book_id FROM history_items WHERE user_id = ?
       UNION SELECT book_id FROM bookmarks WHERE user_id = ? UNION SELECT book_id FROM notes WHERE user_id = ?
-    )`, userId, userId, userId, userId)
+    )`, userId, userId, userId, userId).map(row => ({ ...row, tags: json<string[]>(row.tags,[]) }))
+}
+
+export function personalDiscovery(userId: string): PersonalDiscovery {
+  const columns = `b.id,b.title,b.author,b.category,b.cover_url AS coverUrl`
+  const resume = get<NonNullable<PersonalDiscovery['resume']>>(`SELECT ${columns},
+    c.id AS chapterId,c.title AS chapterTitle,h.read_at AS at ${historyFrom} AND c.id IS NOT NULL
+    ORDER BY h.read_at DESC,h.book_id LIMIT 1`, userId) ?? null
+  const picks = all<ReadingSuggestion>(`WITH recent AS (
+      SELECT book_id FROM history_items WHERE user_id=? ORDER BY read_at DESC LIMIT 20
+    ), interests AS (
+      SELECT book_id FROM recent UNION SELECT book_id FROM shelf_items WHERE user_id=?
+    ), favorites AS (
+      SELECT category, COUNT(*) AS weight FROM books WHERE id IN (SELECT book_id FROM interests) AND visibility='public'
+      GROUP BY category ORDER BY weight DESC,category LIMIT 4
+    ) SELECT ${columns} FROM books b JOIN favorites f ON b.category=f.category
+    WHERE b.visibility='public' AND b.chapters_count>0 AND NOT EXISTS(SELECT 1 FROM shelf_items WHERE user_id=? AND book_id=b.id)
+      AND NOT EXISTS(SELECT 1 FROM history_items WHERE user_id=? AND book_id=b.id)
+    ORDER BY f.weight DESC,b.hot DESC,b.updated_at DESC,b.id LIMIT 4`, userId,userId,userId,userId)
+  return { resume, picks }
 }
 
 /* ───────────────────────── 书签 ───────────────────────── */
@@ -460,13 +492,16 @@ export function readingStats(userId: string, days = 30) {
   const today = new Date()
   const first = new Date(today)
   first.setDate(first.getDate() - 399)
-  const rows = all<{ day: string; minutes: number }>(
-    'SELECT day, minutes FROM reading_logs WHERE user_id = ? AND day >= ? AND day <= ? ORDER BY day DESC',
-    userId,
-    dayKey(first),
-    dayKey(today),
-  )
-  const byDay = new Map(rows.map((r) => [r.day, Number(r.minutes)]))
+  const since = new Date(today)
+  since.setDate(since.getDate() - requestedDays + 1)
+  since.setHours(0,0,0,0)
+  const activity = get<{ openedChapters:number; openedWords:number; minutes:string }>(`SELECT COUNT(*) AS openedChapters,
+    COALESCE(SUM(c.word_count),0) AS openedWords,
+    (SELECT json_group_object(day,minutes) FROM reading_logs WHERE user_id=? AND day BETWEEN ? AND ?) AS minutes
+    FROM chapter_reads r JOIN chapters c ON c.id=r.chapter_id JOIN books b ON b.id=c.book_id
+    WHERE r.user_id=? AND r.read_at>=? AND c.status='published' AND b.visibility='public'`,
+    userId,dayKey(first),dayKey(today),userId,since.toISOString())!
+  const byDay = new Map(Object.entries(json<Record<string, number>>(activity.minutes, {})))
   const out: Array<{ date: string; minutes: number }> = []
   for (let i = requestedDays - 1; i >= 0; i--) {
     const d = new Date(today)
@@ -477,6 +512,8 @@ export function readingStats(userId: string, days = 30) {
   const total = out.reduce((n, x) => n + x.minutes, 0)
   const best = out.reduce((m, x) => Math.max(m, x.minutes), 0)
   return {
+    openedChapters: activity.openedChapters,
+    openedWords: activity.openedWords,
     days: out,
     total,
     average: Math.round((total / requestedDays) * 10) / 10,
@@ -549,6 +586,8 @@ export function exportData(user: AuthUser) {
     exportedAt: nowIso(),
     user: get('SELECT id, name, handle, email, bio, role, exp, created_at FROM users WHERE id = ?', user.id),
     shelf: safe('shelf_items'),
+    shelfPreferences: safe('shelf_preferences'),
+    chapterReads: safe('chapter_reads'),
     history: safe('history_items'),
     progress: safe('reading_progress'),
     bookmarks: safe('bookmarks'),

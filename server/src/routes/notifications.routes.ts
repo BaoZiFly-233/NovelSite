@@ -1,11 +1,16 @@
-import { all, get } from '../db/client.ts'
+import { get } from '../db/client.ts'
+import { notificationTypes, retentionDays } from '../../../shared/contracts/notifications.ts'
 import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, user } from '../lib/params.ts'
 import { subscribe } from '../lib/sse.ts'
 import { consumeStreamTicket, issueStreamTicket } from '../lib/stream-tickets.ts'
 import { extractBearer } from '../lib/auth.ts'
+import { cookieToken } from '../lib/session.ts'
 import {
   clearRead,
+  noticePage,
+  notificationCounts,
+  batchNotifications,
   getPrefs,
   listNotifications,
   markAllRead,
@@ -31,24 +36,25 @@ export function registerNotificationRoutes(router: Router): void {
   }, { summary: '通知列表（可按类型 / 未读筛选）', auth: true, tags: ['notifications'] })
 
   router.get('/api/v1/notifications/counts', (ctx) => {
-    const me = user(ctx).id
-    const counts: Record<string, number> = { all: 0, comment: 0, like: 0, follow: 0, update: 0, system: 0, level: 0, mention: 0 }
-    for (const row of all<{ type: string; n: number }>(
-      'SELECT type, COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0 GROUP BY type', me,
-    )) {
-      counts[row.type] = Number(row.n)
-      counts.all! += Number(row.n)
-    }
+    const counts = notificationCounts(user(ctx).id)
     return { unread: counts.all, byType: counts }
   }, { summary: '未读通知分类计数', auth: true, tags: ['notifications'] })
 
+  router.get('/api/v1/notifications/inbox',ctx => noticePage(user(ctx).id,{ ...page(ctx,20), type:query(ctx,'type'),unread:query(ctx,'unread')==='1',
+    through:ctx.query.has('through') ? Number(query(ctx,'through')) : undefined }),{ auth:true,summary:'分页通知与全量未读数',tags:['notifications'] })
+  router.post('/api/v1/notifications/batch',ctx => batchNotifications(user(ctx).id,body(ctx)),{ auth:true,summary:'批量已读、未读或删除',tags:['notifications'] })
+
   router.post('/api/v1/notifications/stream-ticket', (ctx) => {
     ctx.res.setHeader('cache-control', 'no-store')
-    return issueStreamTicket(extractBearer(String(ctx.req.headers.authorization))!)
+    const credential = extractBearer(String(ctx.req.headers.authorization)) ?? cookieToken(ctx.req)
+    if (!credential) throw new HttpError(401,'请重新登录','UNAUTHORIZED')
+    return issueStreamTicket(credential)
   }, { summary: '签发 30 秒有效的一次性通知连接凭证', auth: true, tags: ['notifications'] })
 
   router.get('/api/v1/notifications/stream', (ctx) => {
-    const me = ctx.user ?? consumeStreamTicket(query(ctx, 'ticket') ?? '')
+    const ticket = query(ctx,'ticket')
+    const me = ticket ? consumeStreamTicket(ticket) : ctx.user
+    if (!me || ctx.user && ctx.user.id !== me.id) throw new HttpError(401,'通知会话已变化','UNAUTHORIZED')
     subscribe(me.id, ctx.res)
     return undefined
   }, { summary: 'SSE 实时通知流（EventSource 使用一次性 ?ticket=）', tags: ['notifications'] })
@@ -62,13 +68,20 @@ export function registerNotificationRoutes(router: Router): void {
   router.put('/api/v1/notifications/prefs', (ctx) => {
     const input = body(ctx)
     const patch: Record<string, unknown> = {}
-    for (const key of ['like', 'comment', 'follow', 'update', 'system', 'level', 'mention', 'quiet', 'emailDigest']) {
-      if (input[key] !== undefined) patch[key] = Boolean(input[key])
+    for (const key of [...notificationTypes, 'quiet', 'emailDigest']) {
+      if (input[key] !== undefined) {
+        if (typeof input[key] !== 'boolean') throw new HttpError(400,'通知开关无效','INVALID_PREFS')
+        patch[key] = input[key]
+      }
+    }
+    if (input.retentionDays !== undefined) {
+      if (!retentionDays.some(days => input.retentionDays === days)) throw new HttpError(400,'清理周期无效','INVALID_PREFS')
+      patch.retentionDays = input.retentionDays
     }
     for (const key of ['quietStart', 'quietEnd']) {
       if (input[key] !== undefined) {
         const value = String(input[key])
-        if (!/^\d{2}:\d{2}$/.test(value)) throw new HttpError(400, '时间格式应为 HH:MM', 'INVALID_TIME')
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new HttpError(400, '时间格式应为 HH:MM', 'INVALID_TIME')
         patch[key] = value
       }
     }

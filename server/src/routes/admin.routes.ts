@@ -1,5 +1,6 @@
 import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, required, user } from '../lib/params.ts'
+import { requireDuty, setDuties } from '../services/staff.service.ts'
 import {
   adminOverview,
   broadcast,
@@ -32,19 +33,34 @@ import {
 import { pendingApplications, reviewApplication } from '../services/author-application.service.ts'
 import { pendingGuides, reviewGuide } from '../services/guide.service.ts'
 import { pendingTieba, reviewTieba, tiebaProof } from '../services/tieba.service.ts'
-import { importNovel, importTargets, previewNovel } from '../services/novel-import.service.ts'
+import { confirmNovel, importTargets, previewNovel } from '../services/novel-import.service.ts'
 import { saveSiteDisplay, siteDisplay } from '../services/site-display.service.ts'
+import { curation, updateCuration } from '../services/curation.service.ts'
+import { closureQueue, reviewClosure } from '../services/closure.service.ts'
 
 const ADMIN = { auth: true, admin: true } as const
 
 export function registerAdminRoutes(router: Router): void {
-  router.get('/api/v1/admin/display', siteDisplay, { ...ADMIN, summary: '站点展示设置', tags: ['admin'] })
-  router.patch('/api/v1/admin/display', ctx => saveSiteDisplay(user(ctx), body(ctx), ctx.ip), { ...ADMIN, summary: '保存站点展示设置', tags: ['admin'] })
+  router.get('/api/v1/admin/closures', ctx => closureQueue(user(ctx)), { ...ADMIN, summary: '注销申请队列' })
+  router.patch('/api/v1/admin/closures/:id', ctx => reviewClosure(user(ctx),param(ctx,'id'),body(ctx),ctx.ip), { ...ADMIN, summary: '审核注销申请' })
+  router.get('/api/v1/admin/curation', ctx => curation(user(ctx)), { auth: true, summary: '读取书库运营配置', tags: ['admin'] })
+  router.patch('/api/v1/admin/curation', ctx => updateCuration(user(ctx), body(ctx), ctx.ip), { auth: true, summary: '更新书库运营配置', tags: ['admin'] })
+  router.get('/api/v1/admin/display', ctx => {
+    requireDuty(user(ctx), 'operations')
+    return siteDisplay()
+  }, { auth: true, summary: '站点展示设置（运营）', tags: ['admin'] })
+  router.patch('/api/v1/admin/display', ctx => {
+    requireDuty(user(ctx), 'operations')
+    return saveSiteDisplay(user(ctx), body(ctx), ctx.ip)
+  }, { auth: true, summary: '保存站点展示设置（运营）', tags: ['admin'] })
+  router.patch('/api/v1/admin/users/:id/duties', ctx => setDuties(user(ctx), param(ctx, 'id'), body(ctx), ctx.ip), {
+    ...ADMIN, summary: '更新人员岗位（管理员）', tags: ['admin'],
+  })
   router.get('/api/v1/admin/guides', pendingGuides, { ...ADMIN, summary: '收录资料核查队列', tags: ['admin'] })
   router.patch('/api/v1/admin/guides/:id', ctx => reviewGuide(param(ctx, 'id'), user(ctx), body(ctx), ctx.ip), { ...ADMIN, summary: '核查收录资料', tags: ['admin'] })
   router.get('/api/v1/admin/novel-import/books', ctx => importTargets(query(ctx, 'q')), { ...ADMIN, summary: '搜索导入目标作品' })
   router.post('/api/v1/admin/novel-import/preview', ctx => previewNovel(body(ctx).file), { ...ADMIN, summary: '解析小说并预览分章' })
-  router.post('/api/v1/admin/novel-import', ctx => importNovel(user(ctx), body(ctx), ctx.ip), { ...ADMIN, summary: '分章导入作者存稿箱' })
+  router.post('/api/v1/admin/novel-import', ctx => confirmNovel(user(ctx), body(ctx), ctx.ip), { ...ADMIN, summary: '分章导入作者存稿箱' })
   router.get('/api/v1/admin/tieba-applications', pendingTieba, { ...ADMIN, summary: '待审核吧友申请', tags: ['admin'] })
   router.get('/api/v1/admin/tieba-applications/:id/proof', ctx => tiebaProof(param(ctx, 'id')), { ...ADMIN, summary: '查看待审吧友截图', tags: ['admin'] })
   router.patch('/api/v1/admin/tieba-applications/:id', (ctx) => reviewTieba(user(ctx), param(ctx, 'id'), body(ctx), ctx.ip), {

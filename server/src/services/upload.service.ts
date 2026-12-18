@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import { all, db, run } from '../db/client.ts'
+import { all, db, getMeta, run } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { storage } from '../lib/storage.ts'
 
@@ -26,9 +26,12 @@ export async function processImage(buffer: Buffer, ownerId: string, purpose: str
       comicSize = { width: result.info.width, height: result.info.height }
     } else processed = await image.resize(1920, 1920, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()
   } catch { throw new HttpError(400, '图片无法解码或尺寸过大', 'INVALID_IMAGE') }
-  const hash = createHash('sha256').update(processed).digest('hex')
-  const key = `${hash.slice(0, 2)}/${hash}.webp`
-  const url = await storage.put(key, processed, 'image/webp')
+  const digest = createHash('sha256')
+  if (comicSize) digest.update(`chapter:${ownerId}:`)
+  const hash = digest.update(processed).digest('hex')
+  const key = `${comicSize ? 'private/chapters/' : ''}${hash.slice(0, 2)}/${hash}.webp`
+  const stored = await storage.put(key, processed, 'image/webp')
+  const url = comicSize ? '/api/v1/art/' + hash : stored
   let thumbnailUrl: string | undefined
   if (thumbnail) thumbnailUrl = await storage.put(`${hash.slice(0, 2)}/${hash}-480.webp`, thumbnail, 'image/webp')
   const uploadedAt = new Date().toISOString()
@@ -40,7 +43,7 @@ export async function processImage(buffer: Buffer, ownerId: string, purpose: str
     run('INSERT OR IGNORE INTO comic_uploads(user_id,url,width,height) VALUES(?,?,?,?)', ownerId, url, comicSize?.width, comicSize?.height)
   }
   if (purpose === 'banner') run('INSERT INTO profile_banners(user_id, url) VALUES(?, ?) ON CONFLICT(user_id) DO UPDATE SET url = excluded.url', ownerId, url)
-  return { url, thumbnailUrl, size: processed.length, mimeType: 'image/webp', ownerId, uploadedAt }
+  return { url, thumbnailUrl, size: processed.length, mimeType: 'image/webp', ownerId, uploadedAt, ...comicSize }
 }
 
 const REFERENCE_BATCH = 500
@@ -51,15 +54,15 @@ function collectReferenceUrls(): Set<string> {
     const value = raw.trim()
     if (!value) return
     const pathOnly = value.split(/[?#]/, 1)[0]!
+    if (pathOnly.startsWith('/api/v1/art/')) urls.add(pathOnly)
     if (pathOnly.startsWith('/uploads/')) {
       urls.add(pathOnly)
       if (pathOnly.endsWith('-480.webp')) urls.add(pathOnly.replace(/-480\.webp$/, '.webp'))
     }
   }
   const addValue = (value: unknown) => {
-    if (typeof value !== 'string' || !value.includes('/uploads/')) return
-    if (value.trim().startsWith('/uploads/')) addUrl(value)
-    for (const match of value.matchAll(/\/uploads\/[A-Za-z0-9_./%-]+/g)) addUrl(match[0])
+    if (typeof value !== 'string') return
+    for (const match of value.matchAll(/\/(?:uploads|api\/v1\/art)\/[A-Za-z0-9_./%-]+/g)) addUrl(match[0])
   }
   const scan = (sql: string, rowidColumn = 'rowid') => {
     let cursor = 0
@@ -79,8 +82,14 @@ function collectReferenceUrls(): Set<string> {
   scan('SELECT rowid, avatar_url AS value FROM users WHERE avatar_url IS NOT NULL')
   scan('SELECT rowid, cover_url AS value FROM books WHERE cover_url IS NOT NULL')
   scan('SELECT rowid, image AS value FROM promos WHERE image IS NOT NULL')
+  addValue(getMeta('site.display'))
   scan('SELECT rowid, url AS value FROM profile_banners')
   scan('SELECT rowid, url AS value FROM comic_assets')
+  scan('SELECT rowid, url AS value FROM submission_assets')
+  for (const table of ['drafts', 'draft_versions', 'chapter_versions', 'creator_manuscripts', 'chapter_revisions']) {
+    scan(`SELECT rowid, illustrations AS value FROM ${table} WHERE illustrations != '[]'`)
+  }
+  scan("SELECT rowid, pages AS value FROM chapter_revisions WHERE pages != '[]'")
   scan('SELECT rowid, url AS value FROM comment_uploads WHERE saved_at IS NOT NULL')
   scan('SELECT m.rowid AS rowid, m.url AS value FROM comment_media m JOIN comments c ON c.id = m.comment_id WHERE c.status = \'visible\'', 'm.rowid')
   return urls
