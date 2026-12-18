@@ -59,6 +59,8 @@ export function AuthDialog() {
   const navigate = useNavigate()
   const [resetLink, setResetLink] = useState<URLSearchParams>()
   const [sent, setSent] = useState(false)
+  const [bindEmail, setBindEmail] = useState(false)
+  const [factor, setFactor] = useState(false)
   useEffect(() => {
     if (!open || pathname !== '/forgot-password') return
     setTab('reset')
@@ -70,13 +72,17 @@ export function AuthDialog() {
   }, [open, pathname, hash, navigate])
   const [problem, setProblem] = useState<{ id: string; message: string }>()
   const options = useMailOptions(open)
+  const preview = options?.previewAccounts
   const mail = options?.mailEnabled
   const unavailable = !options || (options.emailRequired && !mail)
+  const verifyEmail = mail && (options.emailRequired || bindEmail)
   const reset = tab === 'reset'
   const register = tab === 'register'
   const changeTab = (next: string) => {
     setTab(next)
     setSent(false)
+    setBindEmail(false)
+    setFactor(false)
     setResetLink(undefined)
     setProblem(undefined)
   }
@@ -103,7 +109,7 @@ export function AuthDialog() {
     if (register || reset) {
       const invalid = (register || resetLink) && validateNewPassword(form, register ? 'reg' : 'reset')
       if (invalid) return report(invalid.id, invalid.message)
-      if (reset || mail || email) {
+      if (reset || verifyEmail || email) {
         const message = emailError(email)
         if (message) return report(`${tab}-email`, message)
         if (register && !/^\d{6}$/.test(code)) return report(`${tab}-code`, '请输入 6 位邮箱验证码')
@@ -129,7 +135,8 @@ export function AuthDialog() {
         toast.success('密码已重置，请用新密码登录')
         return
       }
-      const result = register ? await apiRegister({ name, handle, password, invitation: read('invitation').trim(), ...(email ? { email, code } : {}) }) : await apiLogin(name, password)
+      const result = register ? await apiRegister({ name, handle, password, invitation: read('invitation').trim(), ...(email ? { email, code } : {}) })
+        : await apiLogin(name, password, read('login-factor'), form.has('remember'))
       useUserService.getState().upsertApiUser(result.user)
       setOpen(false)
       changeTab('login')
@@ -137,6 +144,10 @@ export function AuthDialog() {
       toast.success(register ? `注册成功，欢迎加入海风团，${result.user.name}` : `欢迎回来，${result.user.name}`)
     } catch (error) {
       const code = error instanceof ApiError ? error.code : ''
+      if (code === 'FACTOR_REQUIRED' || code === 'INVALID_FACTOR') {
+        setFactor(true)
+        return report('login-factor', accountError(error))
+      }
       const target = targets[code] ?? (code === 'INVALID_CODE' ? `${tab}-code` : code.includes('EMAIL') ? `${tab}-email` : '')
       const uncertain = register && (error instanceof DOMException || error instanceof TypeError)
       report(target, uncertain ? '未收到注册结果，请先尝试登录，避免重复注册。' : accountError(error))
@@ -154,21 +165,34 @@ export function AuthDialog() {
       <DialogContent showCloseButton={!loading} className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain p-5 sm:max-w-[420px] sm:p-6">
         <DialogHeader>
           <DialogTitle className="text-xl">{reset ? '找回密码' : register ? '加入海风团' : '欢迎回到海风团'}</DialogTitle>
-          <DialogDescription>{reset ? '仅限已验证邮箱，重置后所有设备将退出登录。' : register ? '注册为读者，作者认证请前往创作中心申请。' : '登录后继续上次的阅读。'}</DialogDescription>
+          <DialogDescription>
+            {reset ? '仅限已验证邮箱，重置后所有设备将退出登录。'
+              : preview === 'local' ? (register ? '账号保存在本机，重启后仍可登录。请使用独立密码。' : '本机预览与官网账号独立。首次使用请先注册。')
+              : preview === 'temporary' ? '临时调试账号仅在这次预览中有效。请单独注册，使用独立密码。'
+              : register ? '注册为读者，作者认证请前往创作中心申请。' : '登录后继续上次的阅读。'}
+          </DialogDescription>
         </DialogHeader>
         <Tabs value={tab} onValueChange={changeTab}>
-          {!reset && <TabsList className="w-full">
+          {!reset && <TabsList aria-label="账号入口" className="w-full [&_[role=tab]]:flex-1">
             <TabsTrigger disabled={loading} value="login">登录</TabsTrigger>
-            <TabsTrigger disabled={loading} value="register">注册</TabsTrigger>
+            <TabsTrigger disabled={loading} value="register">{preview === 'local' ? '注册本机账号' : '注册'}</TabsTrigger>
           </TabsList>}
           <TabsContent value={tab} key={tab} className="mt-2 min-w-0">
             <form onSubmit={submit} onInput={() => setProblem(undefined)} noValidate aria-busy={loading}>
-              <fieldset disabled={loading} className="min-w-0 space-y-3.5">
+              <fieldset data-reveal-list="option" disabled={loading} className="min-w-0 space-y-3.5">
                 {register ? (
                   <>
                     <RegistrationIdentity problem={problem} />
                     <NewPasswordFields prefix="reg" />
-                    {mail && <EmailFields purpose="register" />}
+                    {mail && !options.emailRequired && (
+                      <label className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" className="size-4 accent-primary" checked={bindEmail} onChange={event => setBindEmail(event.target.checked)} />
+                        同时验证邮箱（选填，可用于找回密码）
+                      </label>
+                    )}
+                    {verifyEmail && <EmailFields purpose="register" />}
+                    {options && !options.emailRequired && !verifyEmail && <p className="text-xs text-muted-foreground">未绑定邮箱时无法自助找回密码，请妥善保管登录信息。</p>}
+                    {options === null && <p role="alert" className="text-sm text-destructive">读取注册设置失败，请检查网络后重新打开登录窗口。</p>}
                     {options && unavailable && <p role="status" className="text-sm text-muted-foreground">暂时无法验证邮箱，注册暂停。已有账号可照常登录。</p>}
                     <details className="text-sm">
                       <summary className="cursor-pointer text-primary">使用邀请码（选填）</summary>
@@ -184,8 +208,12 @@ export function AuthDialog() {
                   </>
                 ) : (
                   <>
-                    <AccountField id="login-name" label="账号" autoComplete="username" autoCapitalize="none" required placeholder="登录账号、昵称或邮箱" />
+                    <AccountField id="login-name" label="账号" autoComplete="username" autoCapitalize="none" required placeholder={preview ? '预览账号或昵称' : '登录账号、昵称或邮箱'} />
                     <AccountField id="login-password" label="密码" type="password" required autoComplete="current-password" />
+                    {factor && <>
+                      <AccountField id="login-factor" label="动态码或一次性恢复码" required autoComplete="one-time-code" spellCheck={false} />
+                      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="remember" />使用动态码后，信任此设备 30 天</label>
+                    </>}
                   </>
                 )}
                 {problem && !['reg-name', 'reg-handle'].includes(problem.id) && <p role="alert" className="text-sm text-destructive">{problem.message}</p>}

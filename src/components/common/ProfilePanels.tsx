@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { apiRequest, assetUrl, uploadImage } from '@/lib/api'
+import { ProgressiveImage } from './ProgressiveImage'
 import { ProfileImagePicker } from './ProfileImagePicker'
 import { cn } from '@/lib/utils'
 import { PROFILE_BANNERS, type ProfileBanner, type ReadingStats } from '../../../shared/contracts/profile'
@@ -13,9 +14,11 @@ import { PROFILE_BANNERS, type ProfileBanner, type ReadingStats } from '../../..
 const bannerNames: Record<ProfileBanner, string> = { coast: '海岸来信', summer: '盛夏微风', cafe: '街角咖啡', books: '书页之间' }
 
 export function ProfileBannerPanel({ banner = 'coast', url, editable }: { banner?: ProfileBanner; url?: string; editable: boolean }) {
-  const label = url ? '自定义横幅' : bannerNames[banner]
+  const [failed, setFailed] = useState<string>()
+  const source = url ? assetUrl(url) : `/breeze/${banner}.webp`
+  const label = failed === source ? bannerNames.coast : url ? '自定义横幅' : bannerNames[banner]
   return <header data-profile-banner="" className="relative h-40 overflow-hidden rounded-2xl bg-muted sm:h-56">
-    <img src={url ? assetUrl(url) : `/breeze/${banner}.webp`} alt={label} className="h-full w-full object-cover object-[center_46%] dark:brightness-75" fetchPriority="high" />
+    <ProgressiveImage src={failed === source ? '/breeze/coast.webp' : source} onUnavailable={() => setFailed(source)} onError={() => setFailed(source)} alt={label} className="h-full w-full object-cover object-[center_46%] dark:brightness-75" fetchPriority="high" />
     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/30 to-transparent" />
     {!url && <p className="absolute top-4 left-4 rounded-full bg-white/85 px-3 py-1 text-[11px] text-slate-700">海风据点 · {label}</p>}
     {editable && <BannerEditor banner={url ? undefined : banner} />}
@@ -74,10 +77,11 @@ export function PrivateReadingFootprint({ userId }: { userId: string }) {
       <h2 className="font-semibold">我的阅读足迹</h2>
       <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><LockKeyhole className="size-3" />仅自己可见 · 最近 90 天</span>
     </div>
-    {error ? <p className="mt-4 text-sm text-muted-foreground">阅读足迹暂时无法加载。<Button variant="link" size="sm" onClick={() => setAttempt(value => value + 1)}>重试</Button></p> : !result ? <p role="status" className="mt-4 text-sm text-muted-foreground">正在整理你的阅读时光…</p> : <>
+    {error ? <p className="mt-4 text-sm text-muted-foreground">阅读足迹暂时无法加载。<Button variant="link" size="sm" onClick={() => setAttempt(value => value + 1)}>重试</Button></p> : !result ? <p data-loading-placeholder="" role="status" className="mt-4 text-sm text-muted-foreground">正在整理你的阅读时光…</p> : <>
       <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
         {[['阅读时长', `${result.total} 分钟`], ['日均阅读', `${result.average} 分钟`], ['最长一天', `${result.best} 分钟`], ['连续阅读', `${result.streak} 天`]].map(([label, value]) => <div key={label}><p className="text-lg font-semibold tabular-nums">{value}</p><p className="text-xs text-muted-foreground">{label}</p></div>)}
       </div>
+      <p className="mt-4 text-sm text-muted-foreground">打开过 {result.openedChapters} 个章节 · 正文共 {result.openedWords.toLocaleString('zh-CN')} 字（重复阅读只计一次）</p>
       <div className="mt-5 flex flex-wrap gap-1" role="list" aria-label="每日阅读时长">
         {result.days.map(day => <span role="listitem" key={day.date} title={`${day.date} · ${day.minutes} 分钟`} aria-label={`${day.date} 阅读 ${day.minutes} 分钟`} className={cn('size-3 rounded-[3px]', day.minutes === 0 ? 'bg-muted' : day.minutes < 15 ? 'bg-primary/30' : day.minutes < 45 ? 'bg-primary/60' : 'bg-primary')} />)}
       </div>

@@ -66,11 +66,11 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-[1120px] px-4 pt-5 sm:px-6 sm:pt-7">
-      <ProfileBannerPanel banner={user.profileBanner} url={user.profileBannerUrl} editable={isMe} />
+      <ProfileBannerPanel key={user.id} banner={user.profileBanner} url={user.profileBannerUrl} editable={isMe} />
       <section className="relative mx-2 -mt-8 rounded-2xl border bg-card p-4 shadow-sm sm:mx-6 sm:-mt-10 sm:p-6">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-            <UserAvatar user={user} size="xl" className="ring-4 ring-background max-sm:size-16! max-sm:text-2xl!" />
+            <UserAvatar user={user} size="xl" className="ring-4 ring-background max-sm:size-16" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold [overflow-wrap:anywhere] sm:text-2xl">{user.name}</h1>

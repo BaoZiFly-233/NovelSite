@@ -4,17 +4,17 @@ import { useEffect, useState, type ComponentProps } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { emailError, passwordError, passwordHint } from '../../../shared/contracts/account-rules.ts'
+import { emailError, passwordError, passwordHint, type MailOptions } from '../../../shared/contracts/account-rules.ts'
 import { ApiError, apiRequest, authPost, publicRequest } from '@/lib/api'
 
 export function useMailOptions(active = true) {
-  const [options, setOptions] = useState<{ mailEnabled: boolean; emailRequired: boolean }>()
+  const [options, setOptions] = useState<MailOptions | null>()
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
-    void publicRequest<{ mailEnabled: boolean; emailRequired: boolean }>('auth/options', 'GET', controller.signal)
+    void publicRequest<MailOptions>('auth/options', 'GET', controller.signal)
       .then(result => { if (!controller.signal.aborted) setOptions(result) })
-      .catch(() => { if (!controller.signal.aborted) setOptions({ mailEnabled: false, emailRequired: true }) })
+      .catch(() => { if (!controller.signal.aborted) setOptions(null) })
     return () => controller.abort()
   }, [active])
   return options

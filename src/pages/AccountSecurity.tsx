@@ -6,11 +6,14 @@ import { Button } from '@/components/ui/button'
 import { apiRequest } from '@/lib/api'
 import { useUserService } from '@/services/user.service'
 import type { User } from '@/types'
+import { SecurityDevices } from './SecurityDevices'
+import { ClosureForm } from './AccountClosure'
 
 export function AccountSecurity({ user }: { user: User }) {
   const mail = useMailEnabled()
   const [mode, setMode] = useState<'password' | 'email' | null>(null)
   const [working, setWorking] = useState(false)
+  const [factor, setFactor] = useState(false)
   const [problem, setProblem] = useState('')
   const [invitation, setInvitation] = useState<{ code: string; expiresAt: number }>()
   async function invite() {
@@ -41,11 +44,11 @@ export function AccountSecurity({ user }: { user: User }) {
     setWorking(true)
     try {
       if (mode === 'password') {
-        const result = await apiRequest<{ changed: boolean }>('auth/change-password', 'POST', { oldPassword: password, newPassword: form.get('change-password') })
+        const result = await apiRequest<{ changed: boolean }>('auth/change-password', 'POST', { oldPassword: password, newPassword: form.get('change-password'), factorCode: form.get('security-code') })
         if (!result?.changed) throw new Error('未收到密码修改确认')
         toast.success('密码已更新，其他设备已退出登录')
       } else {
-        const result = await apiRequest<User>('auth/bind-email', 'POST', { email: form.get('email'), code: form.get('code'), password })
+        const result = await apiRequest<User>('auth/bind-email', 'POST', { email: form.get('email'), code: form.get('code'), password, factorCode: form.get('security-code') })
         if (result?.id !== user.id || !result.emailVerified) throw new Error('未收到邮箱验证确认')
         useUserService.getState().upsertApiUser(result)
         toast.success('邮箱已验证')
@@ -86,6 +89,7 @@ export function AccountSecurity({ user }: { user: User }) {
             <NewPasswordFields prefix="change" />
             <p className="text-xs text-muted-foreground">修改成功后，其他设备将退出登录。</p>
           </>}
+          {factor && <AccountField id="security-code" label="动态码或一次性恢复码" autoComplete="one-time-code" required />}
           {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={working}>{working ? '正在保存…' : mode === 'password' ? '确认修改密码' : '确认绑定邮箱'}</Button>
@@ -93,6 +97,8 @@ export function AccountSecurity({ user }: { user: User }) {
           </div>
         </fieldset>
       </form>}
+      {!mode && <SecurityDevices onChange={setFactor} />}
+      {!mode && user.role !== 'admin' && <ClosureForm factor={factor} />}
     </section>
   )
 }

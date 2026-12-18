@@ -6,7 +6,7 @@ import { apiRequest } from '@/lib/api'
 import { useMounted } from '@/hooks/use-mounted'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PanelSelect } from '@/components/ui/panel-select'
 import { Textarea } from '@/components/ui/textarea'
 import { useUIStore } from '@/services/ui.service'
 
@@ -81,17 +81,15 @@ export function FeedbackForm({ initialCategory, origin, signedIn, onSubmitted }:
   }}>
     <div>
       <h2 className="text-xl font-bold">{chapter ? '报告本章问题' : '提交网站问题'}</h2>
-      <p className="mt-1 text-sm leading-6 text-muted-foreground">{chapter ? '请注明错字、缺图或排版问题所在的位置。本书作者和管理员可以查看这条反馈。' : '界面、加载、阅读和账号使用遇到问题，都可以在这里告诉我们。'}</p>
+      <p className="mt-1 text-sm leading-6 text-muted-foreground">{chapter ? '请注明错字、缺图或排版问题所在的位置。' : '界面、加载、阅读和账号使用遇到问题，都可以在这里告诉我们。'}</p>
     </div>
     <fieldset disabled={busy} className="min-w-0 space-y-5">
       <div className="grid gap-4 sm:grid-cols-[1fr_2fr]">
         <div className="min-w-0">
           <label className="support-label" htmlFor="feedback-kind">问题类型</label>
           {chapter ? <Input id="feedback-kind" value="章节问题" readOnly /> :
-            <Select value={category} onValueChange={setCategory} disabled={busy}>
-              <SelectTrigger id="feedback-kind" className="w-full"><SelectValue>{siteCategories[category as keyof typeof siteCategories]}</SelectValue></SelectTrigger>
-              <SelectContent className="support-categories">{Object.entries(siteCategories).map(([key, name]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectContent>
-            </Select>}
+            <PanelSelect label="问题类型" id="feedback-kind" value={category} onChange={setCategory} disabled={busy}
+              items={Object.entries(siteCategories).map(([value, label]) => ({ value, label }))} />}
         </div>
         <div className="min-w-0">
           <label className="support-label" htmlFor="feedback-subject">简短标题</label>
@@ -126,7 +124,7 @@ export function FeedbackForm({ initialCategory, origin, signedIn, onSubmitted }:
       </div>}
       <div className="flex flex-wrap items-center gap-3">
         <Button size="lg" type={signedIn ? 'submit' : 'button'} onClick={signedIn ? undefined : () => showLogin(true)} disabled={busy}>{busy ? '提交中…' : signedIn ? '提交反馈' : '登录后反馈'}</Button>
-        <p className="text-xs text-muted-foreground">{chapter ? '本书作者和管理员可查看问题与截图。' : '仅你和管理员可查看问题与截图。'}</p>
+        <p className="text-xs text-muted-foreground">{chapter ? '仅你、本书作者、客服和管理员可查看问题与截图。' : '仅你、客服和管理员可查看问题与截图。'}</p>
       </div>
     </fieldset>
   </form>
