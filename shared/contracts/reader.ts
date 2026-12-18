@@ -1,19 +1,21 @@
 export type WorkFormat = 'novel' | 'illustrated' | 'comic'
 
+export interface Illustration {
+  anchor: number
+  position: 'before' | 'after'
+  url: string
+  width: number
+  height: number
+  caption: string
+  sizePercent: number
+  align: 'left' | 'center' | 'right'
+}
+
 export interface ChapterContent extends ChapterSummary {
   version?: string
   bookId: string
   paragraphs: string[]
-  illustrations?: Array<{
-    anchor: number
-    position: 'before' | 'after'
-    url: string
-    width: number
-    height: number
-    caption: string
-    sizePercent: number
-    align: string
-  }>
+  illustrations?: Illustration[]
   hot?: Record<number, string[]>
   bookTitle?: string
   authorId?: string

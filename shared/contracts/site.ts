@@ -12,6 +12,7 @@ export const homeThemes = {
 }
 
 export interface SiteDisplay {
+  hero?: import('./hero.ts').HeroSettings
   title: string
   subtitle: string
   theme: keyof typeof homeThemes

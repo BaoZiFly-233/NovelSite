@@ -19,7 +19,11 @@ export function feedbackPath(value: unknown) {
   const path = value.trim().split(/[?#]/, 1)[0]
   return /^\/[\w/-]{0,300}$/.test(path) && !path.includes('//') ? path : ''
 }
-export const ticketStates = { open: '待处理', processing: '处理中', resolved: '已解决' }
+export const ticketStates = { open: '待处理', processing: '处理中', waiting: '等待读者回复', resolved: '已解决', closed: '已结束' }
+export const deliveryStates = { sending: '发送中', sent: '邮件服务已接收', failed: '发送失败', unknown: '投递结果待核对' }
+export const supportQueues = { active: '待跟进', assigned: '我负责的', unassigned: '未分配', all: '全部' }
+export interface TicketAgent { id: string; name: string }
+export interface SupportInbox { items: Ticket[]; agents: TicketAgent[]; hasMore: boolean }
 export interface Ticket {
   id: string
   category: keyof typeof ticketCategories
@@ -32,10 +36,12 @@ export interface Ticket {
   subject: string | null
   chapterTitle: string | null
   summary: string
+  assignee?: string | null
 }
 export interface TicketThread {
   image?: string
   additionalImages?: string[]
   device?: { browser: string; screen: string }
-  messages: { id: number; name: string; content: string; createdAt: string }[]
+  canEmail?: boolean
+  messages: { id: number; name: string; content: string; createdAt: string; delivery?: keyof typeof deliveryStates; canRetry?: boolean }[]
 }

@@ -1,3 +1,9 @@
+export interface MailOptions {
+  mailEnabled: boolean
+  emailRequired: boolean
+  previewAccounts?: 'local' | 'temporary'
+}
+
 export const handleHint = '3–40 位，英文字母开头，只能使用字母、数字和下划线'
 export const passwordHint = '10–128 个字符，建议使用独立的长密码'
 

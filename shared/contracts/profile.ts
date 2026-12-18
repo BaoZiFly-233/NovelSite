@@ -6,6 +6,8 @@ export function isProfileBanner(value: unknown): value is ProfileBanner {
 }
 
 export interface ReadingStats {
+  openedChapters: number
+  openedWords: number
   days: { date: string; minutes: number }[]
   total: number
   average: number
