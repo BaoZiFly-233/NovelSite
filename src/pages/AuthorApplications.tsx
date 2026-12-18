@@ -83,9 +83,9 @@ function AuthorApplicationForm() {
       <PageHeading title="申请成为作者" artwork="creator" description="注册后可直接阅读，无需邀请码。提交创作计划，由网站管理员审核作者资格。">
         <Button variant="outline" asChild><a href="/standards" target="_blank" rel="noreferrer">收录公约<ExternalLink /></a></Button>
       </PageHeading>
-      <form className="breeze-m3 space-y-4 rounded-3xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void submit() }}>
+      <form data-reveal-list="option" className="breeze-m3 space-y-4 rounded-3xl border bg-card p-4 sm:p-6" onSubmit={event => { event.preventDefault(); void submit() }}>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {application === undefined && !error && <p role="status">正在获取申请状态…</p>}
+      {application === undefined && !error && <p role="status" data-loading-placeholder="">正在获取申请状态…</p>}
       {pending && <div className="space-y-3">
         <p role="status" className="font-medium text-primary">已提交，等待管理员审核 · <TimeAgo date={application.createdAt} /></p>
         <p className="whitespace-pre-wrap rounded-2xl bg-muted p-4 text-sm leading-7 [overflow-wrap:anywhere]">{application.statement}</p>
@@ -101,9 +101,9 @@ function AuthorApplicationForm() {
             placeholder="介绍你的创作计划" />
         </div>
       )}
-      <MaterialButtonGroup variant="connected" size="sm" aria-label="作者申请操作" className="flex-wrap gap-y-2 [&_svg]:fill-none">
-        {application !== undefined && !pending && <MaterialButton size="sm" startIcon={<Send />} disabled={busy || !!authorStatementError(statement)} type="submit">{application?.status === 'rejected' ? '重新提交申请' : '提交作者申请'}</MaterialButton>}
-        <MaterialButton type="button" size="sm" variant="tonal" startIcon={<RefreshCw className={busy ? 'animate-spin' : undefined} />} disabled={busy} onClick={() => { setError(''); setBusy(true); setRevision(value => value + 1) }}>刷新申请结果</MaterialButton>
+      <MaterialButtonGroup aria-label="作者申请操作" className="flex-wrap gap-y-2 [&_svg]:fill-none">
+        {application !== undefined && !pending && <MaterialButton leadingIcon={<Send />} disabled={busy || !!authorStatementError(statement)} type="submit">{application?.status === 'rejected' ? '重新提交申请' : '提交作者申请'}</MaterialButton>}
+        <MaterialButton type="button" variant="tonal" leadingIcon={<RefreshCw className={busy ? 'animate-spin' : undefined} />} disabled={busy} onClick={() => { setError(''); setBusy(true); setRevision(value => value + 1) }}>刷新申请结果</MaterialButton>
       </MaterialButtonGroup>
       </form>
     </section>
@@ -132,7 +132,7 @@ function ReviewRow({ item, onReviewed }: { item: Pending; onReviewed: () => void
     }
   }
   return (
-    <article className="space-y-3 border-b py-5">
+    <article data-reveal="row" className="space-y-3 border-b py-5">
       <h3 className="break-words font-semibold">{item.name} <span className="text-xs font-normal text-muted-foreground">@{item.handle} · <TimeAgo date={item.createdAt} /></span></h3>
       {tieba ? <>
         <p className="break-all text-sm">贴吧昵称：{item.nickname}</p>
@@ -191,7 +191,7 @@ function ApplicationQueue({ kind }: { kind: 'author' | 'tieba' }) {
         <h2 className="text-lg font-semibold">{kind === 'author' ? '待审核作者' : '待审核吧友'}</h2>
         <Button size="sm" variant="ghost" onClick={refresh}><RefreshCw />刷新</Button>
       </div>
-      {error ? <p role="alert">暂时无法获取审核队列</p> : !items ? <p role="status">正在加载…</p> : !items.length ? (
+      {error ? <p role="alert">暂时无法获取审核队列</p> : !items ? <p role="status" data-loading-placeholder="">正在加载…</p> : !items.length ? (
         <p className="py-8 text-sm text-muted-foreground">暂无待审核申请</p>
       ) : items.map((item) => <ReviewRow key={item.id} item={item} onReviewed={refresh} />)}
     </section>

@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PanelSelect } from '@/components/ui/panel-select'
 import { apiPublishComic, assetUrl, getApiToken, uploadImage } from '@/lib/api'
 import { readDraft, useBookService } from '@/services/book.service'
+import { SubmitButton } from './SubmissionTools'
 import type { Book, Chapter } from '@/types'
 
 interface ComicDraft {
@@ -28,6 +29,7 @@ function restore(key: string): ComicDraft {
 }
 
 interface ComicEditorProps {
+  review: boolean
   draftKey: string
   book: Book
   books: Book[]
@@ -35,7 +37,7 @@ interface ComicEditorProps {
   onPublished: (chapter: Chapter) => void
 }
 
-export function ComicEditor({ draftKey, book, books, onBookChange, onPublished }: ComicEditorProps) {
+export function ComicEditor({ draftKey, book, books, onBookChange, onPublished, review }: ComicEditorProps) {
   const [draft, setDraft] = useState(() => restore(draftKey))
   const { title, pages } = draft
   const [busy, setBusy] = useState('')
@@ -121,10 +123,8 @@ export function ComicEditor({ draftKey, book, books, onBookChange, onPublished }
 
   return <section className="space-y-5 rounded-3xl border bg-card p-4 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <Select value={book.id} onValueChange={onBookChange} disabled={!!busy}>
-        <SelectTrigger aria-label="切换作品" className="max-w-full"><SelectValue /></SelectTrigger>
-        <SelectContent>{books.map(item => <SelectItem key={item.id} value={item.id}>{item.title}</SelectItem>)}</SelectContent>
-      </Select>
+      <PanelSelect label="切换作品" value={book.id} disabled={!!busy} onChange={onBookChange}
+        items={books.map(item => ({ value: item.id, label: item.title }))} />
       <span className="text-sm text-muted-foreground" role="status">{busy || `第 ${book.chapters + 1} 话 · ${pages.length} / 100 页`}</span>
     </div>
     <Input aria-label="本话标题" placeholder="输入本话标题" maxLength={80} value={title} disabled={!!busy} onChange={event => save({ title: event.target.value, pages })} />
@@ -155,7 +155,8 @@ export function ComicEditor({ draftKey, book, books, onBookChange, onPublished }
     </ol>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-xs text-muted-foreground">标题和页序保存在本机。未发布的图片上传 7 天后可能被清理。</p>
-      <Button disabled={!!busy || !!remaining.length || !title.trim() || !pages.length} onClick={() => void publish()}><Send />{draft.requestId ? '重试发布' : '发布本话'}</Button>
+      {review ? <SubmitButton bookId={book.id} draft={{ kind: 'chapter', title, pages }} disabled={!!busy || !!remaining.length || !title.trim() || !pages.length} />
+        : <Button disabled={!!busy || !!remaining.length || !title.trim() || !pages.length} onClick={() => void publish()}><Send />{draft.requestId ? '重试发布' : '发布本话'}</Button>}
     </div>
   </section>
 }

@@ -1,10 +1,9 @@
-import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine, Save, Send } from 'lucide-react'
+import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeading } from '@/components/common/PageHeading'
 import { MaterialButton } from '@/components/ui/material-button'
-import { useConfirmation } from '@/components/ui/use-confirmation'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -14,24 +13,26 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PanelSelect } from '@/components/ui/panel-select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { CATEGORIES } from '@/config/site'
-import { countWords, formatCount } from '@/lib/utils'
-import { AuthorApplication, ReviewQueue } from './AuthorApplications'
-import { GuideEditor, GuideQueue } from './GuideSubmissions'
-import { readDraft, useBookService, type Draft } from '@/services/book.service'
+import type { CategorySetting } from '../../shared/contracts/curation'
+import { formatCount } from '@/lib/utils'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { AuthorApplication } from './AuthorApplications'
+import { GuideEditor } from './GuideSubmissions'
+import { SubmissionPanel } from './SubmissionTools'
+import type { PublicationOptions } from '../../shared/contracts/editorial'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
-import { ApiError, apiCreateBook, apiPublishChapter, apiRequest, getApiToken } from '@/lib/api'
-import { DraftTools } from './DraftTools'
-import { ManuscriptBox } from './ManuscriptBox'
-import { ChapterHistory } from './ChapterHistory'
+import { apiCreateBook, apiRequest, getApiToken } from '@/lib/api'
 import { ComicEditor } from './ComicEditor'
 import { toast } from 'sonner'
-import { bookTitleError, chapterContentError, synopsisError } from '../../shared/contracts/content-rules.ts'
+import { bookTitleError, synopsisError } from '../../shared/contracts/content-rules.ts'
 import type { Book, CategoryId, Chapter } from '@/types'
+
+const ChapterEditor = lazy(() => import('./ChapterEditor'))
+const OutlinePanel = lazy(() => import('./OutlinePanel'))
 
 export default function CreatorPage() {
   const me = useCurrentUser()
@@ -58,23 +59,41 @@ export default function CreatorPage() {
     )
   }
 
-  return <Workspace key={me.id} userId={me.id} admin={me.role === 'admin'} />
+  return <Workspace key={me.id} userId={me.id} />
 }
 
-function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
+function Workspace({ userId }: { userId: string }) {
+  const [params, setParams] = useSearchParams()
+  const { bookId: focusedId } = useParams()
+  const navigate = useNavigate()
+  const [review, setReview] = useState(false)
   const [myBooks, setMyBooks] = useState<Book[]>([])
   const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading')
   const [revision, setRevision] = useState(0)
-  const [tab, setTab] = useState('works')
+  const requestedTab = params.get('tab') ?? ''
+  const tab = ['write', 'outline', 'stats', 'submissions', 'promo'].includes(requestedTab) ? requestedTab : 'works'
   const [createOpen, setCreateOpen] = useState(false)
-  const [bookId, setBookId] = useState('')
-  const activeBook = myBooks.find((b) => b.id === bookId) ?? myBooks[0]
+  const bookId = params.get('book')
+  const activeBook = myBooks.find((book) => book.id === (focusedId ?? bookId)) ?? (focusedId ? undefined : myBooks[0])
   const draftKey = userId + ':' + activeBook?.id
+
+  function openTab(next: string, id = activeBook?.id) {
+    const search = new URLSearchParams()
+    if (next !== 'works') search.set('tab', next)
+    if (id) search.set('book', id)
+    setParams(search, { preventScrollReset: true })
+  }
+
+  function selectBook(id: string) {
+    if (focusedId) void navigate('/creator/write/' + encodeURIComponent(id))
+    else openTab(tab, id)
+  }
 
   useEffect(() => {
     let active = true
-    apiRequest<Book[]>('creator/books').then((books) => {
+    Promise.all([apiRequest<Book[]>('creator/books'), apiRequest<PublicationOptions>('creator/publishing')]).then(([books, policy]) => {
       if (!active) return
+      setReview(policy.policy === 'double')
       setMyBooks(books)
       setLoadState('ready')
     }).catch(() => { if (active) setLoadState('error') })
@@ -89,10 +108,21 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   }
 
   if (loadState !== 'ready') return (
-    <div className="py-16 text-center" role="status">
+    <div data-loading-placeholder={loadState === 'loading' || undefined} className="py-16 text-center" role="status">
       {loadState === 'loading' ? '正在加载作品…' : <Button variant="outline" onClick={() => { setLoadState('loading'); setRevision((r) => r + 1) }}>作品加载失败，重试</Button>}
     </div>
   )
+  const writing = !activeBook ? <EmptyState icon="book" title={focusedId ? '作品不存在或不属于当前账号' : '先创建一部作品，再来写章节'}
+    action={focusedId ? <Button asChild><Link to="/creator">返回创作中心</Link></Button> : undefined} /> :
+    activeBook.format === 'comic' ? <ComicEditor key={draftKey} review={review} draftKey={`${draftKey}:comic`} book={activeBook} books={myBooks} onBookChange={selectBook} onPublished={onPublished} /> :
+    <Suspense fallback={<p role="status" data-loading-placeholder="" className="py-10 text-center">正在打开编辑器…</p>}>
+      <ChapterEditor key={draftKey} focused={!!focusedId} draftKey={draftKey} book={activeBook} onBookChange={selectBook}
+        review={review} onReviewRequired={() => setReview(true)} books={myBooks} onPublished={onPublished} />
+    </Suspense>
+  if (focusedId) return <div className="mx-auto max-w-5xl px-3 py-6 sm:px-6">
+    {activeBook?.format === 'comic' && <Button variant="ghost" asChild><Link to="/creator">返回创作中心</Link></Button>}
+    {writing}
+  </div>
   return (
     <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
       <PageHeading title="创作中心" artwork="creator" description={`我的作品 ${myBooks.length} 部 · 管理章节、草稿与收录资料`}>
@@ -102,7 +132,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
         </Button>
       </PageHeading>
 
-      <Tabs className="mt-5" value={tab} onValueChange={setTab}>
+      <Tabs className="mt-5" value={tab} onValueChange={next => openTab(next)}>
         <TabsList variant="line" className="h-9 w-full justify-start overflow-x-auto">
           <TabsTrigger value="works" className="gap-1.5">
             <FileText className="size-3.5" />
@@ -112,6 +142,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
             <PenLine className="size-3.5" />
             {activeBook?.format === 'comic' ? '上传漫画' : '写章节'}
           </TabsTrigger>
+          <TabsTrigger value="outline">卷章管理</TabsTrigger>
           <TabsTrigger value="stats" className="gap-1.5">
             <BarChart3 className="size-3.5" />
             数据看板
@@ -120,13 +151,18 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
             <Megaphone className="size-3.5" />
             推广位申请
           </TabsTrigger>
-          {admin && <TabsTrigger value="applications">作者审核</TabsTrigger>}
-          {admin && <TabsTrigger value="guides">收录核查</TabsTrigger>}
-          {admin && <TabsTrigger value="tieba">吧友审核</TabsTrigger>}
+          <TabsTrigger value="submissions">投稿记录</TabsTrigger>
         </TabsList>
-        {admin && <TabsContent value="applications" className="mt-4"><ReviewQueue kind="author" /></TabsContent>}
-        {admin && <TabsContent value="guides" className="mt-4"><GuideQueue /></TabsContent>}
-        {admin && <TabsContent value="tieba" className="mt-4"><ReviewQueue kind="tieba" /></TabsContent>}
+        <TabsContent value="outline" className="mt-4">
+          <Suspense fallback={<p role="status" data-loading-placeholder="">正在打开目录…</p>}>
+            {activeBook ? <OutlinePanel key={activeBook.id} book={activeBook} books={myBooks} onBookChange={selectBook} review={review} onChanged={() => setRevision(value => value + 1)} />
+              : <EmptyState icon="book" title="创建作品后可在这里管理卷章" />}
+          </Suspense>
+        </TabsContent>
+        <TabsContent value="submissions" className="mt-4">
+          {activeBook ? <SubmissionPanel key={activeBook.id} book={activeBook} books={myBooks} onBookChange={selectBook} />
+            : <EmptyState icon="book" title="创建作品后可在这里查看投稿进度" />}
+        </TabsContent>
 
         {/* 作品 */}
         <TabsContent value="works" className="mt-4">
@@ -164,10 +200,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
                       <GuideEditor book={b} />
                       <Button
                         size="xs"
-                        onClick={() => {
-                          setBookId(b.id)
-                          setTab('write')
-                        }}
+                        onClick={() => openTab('write', b.id)}
                       >
                         <PenLine className="size-3" />
                         {b.format === 'comic' ? '上传漫画' : '写章节'}
@@ -185,14 +218,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
 
         {/* 写作 */}
         <TabsContent value="write" className="mt-4">
-          {!activeBook ? (
-            <EmptyState icon="book" title="先创建一部作品，再来写章节" />
-          ) : activeBook.format === 'comic' ? (
-            <ComicEditor key={draftKey} draftKey={`${draftKey}:comic`} book={activeBook} books={myBooks} onBookChange={setBookId} onPublished={onPublished} />
-          ) : (
-            <div className="space-y-6"><ChapterEditor key={draftKey} draftKey={draftKey} book={activeBook} onBookChange={setBookId}
-              books={myBooks} onPublished={onPublished} /><ChapterHistory key={activeBook.id} bookId={activeBook.id} /></div>
-          )}
+          {writing}
         </TabsContent>
 
         {/* 数据 */}
@@ -208,324 +234,8 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
 
       <CreateBookDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={(book) => {
         setMyBooks((books) => [book, ...books])
-        setBookId(book.id)
-        setTab('write')
+        openTab('write', book.id)
       }} />
-    </div>
-  )
-}
-
-function measureManuscript(content: string) {
-  return {
-    words: countWords(content),
-    paragraphs: content.split(/\n\s*\n|\n/).filter((part) => part.trim()).length,
-  }
-}
-
-function ChapterEditor({
-  draftKey,
-  book,
-  onPublished,
-  books,
-  onBookChange,
-}: {
-  book: Book
-  draftKey: string
-  onPublished: (chapter: Chapter) => void
-  books: { id: string; title: string }[]
-  onBookChange: (id: string) => void
-}) {
-  const bookId = book.id
-  const { ask, confirmation } = useConfirmation()
-  const [draft] = useState(() => readDraft(draftKey))
-  const pending = useRef<Draft | undefined>(draft)
-  const [publicationPending, setPublicationPending] = useState(!!draft?.requestId)
-  const [session] = useState(getApiToken)
-  const path = 'creator/drafts/' + encodeURIComponent(bookId)
-  const [sync, setSync] = useState<'loading' | 'offline' | 'dirty' | 'saving' | 'saved' | 'conflict'>('loading')
-  const [remote, setRemote] = useState<Draft | null>(null)
-  const version = useRef(draft?.baseVersion ?? null)
-  const busy = useRef(false)
-  const edited = useRef(false)
-  const alive = useRef(true)
-  const [publishing, setPublishing] = useState(false)
-  const [title, setTitle] = useState(draft?.title ?? '')
-  const [content, setContent] = useState(draft?.content ?? '')
-  const [savedAt, setSavedAt] = useState<string | null>(draft?.updatedAt ?? null)
-  const measuredContent = useRef(draft?.content ?? '')
-  const [stats, setStats] = useState(() => measureManuscript(measuredContent.current))
-
-  function refreshStats(nextContent: string) {
-    if (nextContent === measuredContent.current) return
-    measuredContent.current = nextContent
-    const measured = measureManuscript(nextContent)
-    setStats(previous => previous.words === measured.words && previous.paragraphs === measured.paragraphs ? previous : measured)
-  }
-
-  function save(synced = false) {
-    refreshStats(content)
-    const updatedAt = new Date().toISOString()
-    try {
-      const previous = pending.current
-      const requestId = previous?.title === title && previous.content === content ? previous.requestId : undefined
-      pending.current = { title, content, updatedAt, requestId, baseVersion: version.current, synced }
-      useBookService.getState().saveDraft(draftKey, pending.current)
-      setSavedAt(updatedAt)
-    } catch {
-      setSavedAt(null)
-      toast.error('未能保存本机草稿，请先备份正文')
-    }
-  }
-
-  function change(nextTitle: string, nextContent: string) {
-    if (pending.current?.requestId) return
-    edited.current = true
-    setTitle(nextTitle)
-    setContent(nextContent)
-    setSavedAt(null)
-    setSync(previous => previous === 'saved' ? 'dirty' : previous)
-  }
-
-  function adopt(value: Draft | null) {
-    setPublicationPending(false)
-    version.current = value?.updatedAt ?? null
-    edited.current = false
-    setTitle(value?.title ?? '')
-    setContent(value?.content ?? '')
-    setSavedAt(value?.updatedAt ?? null)
-    refreshStats(value?.content ?? '')
-    pending.current = value ? { ...value, baseVersion: value.updatedAt, synced: true } : undefined
-    try {
-      if (pending.current) useBookService.getState().saveDraft(draftKey, pending.current)
-      else useBookService.getState().clearDraft(draftKey)
-    } catch { toast.warning('本机副本更新失败') }
-    setSync('saved')
-  }
-
-  const reconcile = useEffectEvent((value: Draft | null) => {
-    const prior = pending.current
-    if (!edited.current && !prior?.requestId && (!prior || prior.synced)) return adopt(value)
-    if (prior?.requestId) {
-      setRemote(value)
-      setSync('conflict')
-    } else if (value && value.title === title && value.content === content) {
-      version.current = value.updatedAt
-      save(true)
-      setSync('saved')
-    } else if ((value?.updatedAt ?? null) !== version.current || prior?.requestId) {
-      setRemote(value)
-      setSync('conflict')
-    } else setSync('dirty')
-  })
-
-  const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    alive.current = true
-    const controller = new AbortController()
-    if (session === getApiToken()) {
-      void apiRequest<Draft | null>(path, 'GET', undefined, controller.signal).then(value => {
-        if (!controller.signal.aborted) reconcile(value)
-      }).catch(() => { if (!controller.signal.aborted) setSync('offline') })
-    }
-    return () => { controller.abort(); alive.current = false }
-  }, [path, refresh, session])
-
-  function retry() {
-    setSync('loading')
-    setRefresh(previous => previous + 1)
-  }
-
-  useEffect(() => {
-    if (sync !== 'offline') return
-    window.addEventListener('online', retry)
-    return () => window.removeEventListener('online', retry)
-  }, [sync])
-
-  const acknowledge = useEffectEvent((result: Draft) => {
-    version.current = result.updatedAt
-    const matches = result.title === title && result.content === content
-    edited.current = !matches
-    save(matches)
-    setSync(matches ? 'saved' : 'dirty')
-  })
-
-  useEffect(() => {
-    if (sync !== 'dirty' || publishing || pending.current?.requestId) return
-    const timer = window.setTimeout(() => {
-      if (busy.current || session !== getApiToken()) return
-      busy.current = true
-      setSync('saving')
-      void apiRequest<Draft>(path, 'PUT', { title, content, baseVersion: version.current }).then(value => {
-        if (alive.current && session === getApiToken()) acknowledge(value)
-      }).catch(error => {
-        if (!alive.current || session !== getApiToken()) return
-        if (error instanceof ApiError && error.code === 'DRAFT_CONFLICT') retry()
-        else setSync('offline')
-      }).finally(() => { busy.current = false })
-    }, 1600)
-    return () => window.clearTimeout(timer)
-  }, [sync, title, content, path, publishing, session])
-
-  const flush = useEffectEvent(() => {
-    if (publishing || (!title && !content && !pending.current)) return
-    if (pending.current?.title !== title || pending.current.content !== content) save()
-  })
-  useEffect(() => {
-    const onHide = () => flush()
-    window.addEventListener('pagehide', onHide)
-    return () => {
-      window.removeEventListener('pagehide', onHide)
-      flush()
-    }
-  }, [])
-  useEffect(() => {
-    const timer = window.setTimeout(() => flush(), 800)
-    return () => window.clearTimeout(timer)
-  }, [title, content])
-
-  async function publish() {
-    if (publishing || busy.current || sync === 'loading' || (sync === 'conflict' && !pending.current?.requestId) || session !== getApiToken() || !title.trim() || !content.trim()) return
-    const message = chapterContentError(content)
-    if (message) return toast.error(message)
-    const previous = pending.current
-    const existingId = previous?.title === title && previous.content === content ? previous.requestId : undefined
-    const requestId = existingId ?? crypto.randomUUID()
-    busy.current = true
-    save()
-    setPublishing(true)
-    try {
-      if (!existingId) {
-        const result = await apiRequest<Draft>(path, 'PUT', { title: title.trim(), content, baseVersion: version.current })
-        version.current = result.updatedAt
-      }
-      if (!alive.current || session !== getApiToken()) throw new Error('登录账号或作品已更改')
-      pending.current = { title, content, requestId, updatedAt: new Date().toISOString(), baseVersion: version.current }
-      setPublicationPending(true)
-      useBookService.getState().saveDraft(draftKey, pending.current)
-      const chapter = await apiPublishChapter(bookId, title.trim(), content, requestId)
-      const store = useBookService.getState()
-      try {
-        if (readDraft(draftKey)?.requestId === requestId) store.clearDraft(draftKey)
-      } catch { toast.warning('章节已发布，本机草稿未能清除') }
-      if (!alive.current || session !== getApiToken()) return
-      onPublished(chapter)
-      pending.current = undefined
-      setPublicationPending(false)
-      version.current = null
-      edited.current = false
-      setSync('saved')
-      setTitle('')
-      setContent('')
-      refreshStats('')
-      setSavedAt(null)
-      toast.success('章节已发布', { description: chapter.title })
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'DRAFT_CONFLICT') retry()
-      else setSync('offline')
-      toast.error('未确认发布，请先核对目录', { description: err instanceof Error ? err.message : '请稍后重试' })
-    } finally {
-      busy.current = false
-      setPublishing(false)
-    }
-  }
-
-  return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
-      {confirmation}
-      <div className="rounded-lg border border-border/70 bg-card p-5">
-        <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
-          <div className="space-y-1.5">
-            <Label>作品</Label>
-            <Select value={bookId} disabled={publishing} onValueChange={onBookChange}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {books.map((b) => (
-                  <SelectItem key={b.id} value={b.id}>
-                    {b.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="ch-title">章节标题</Label>
-            <Input disabled={publishing || publicationPending} id="ch-title" value={title} onChange={(event) => change(event.target.value, content)} placeholder="如：第一章 山中一日" maxLength={80} />
-          </div>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-          <div role="status" className="text-xs text-muted-foreground">
-            {{ loading: '核对云端草稿中…', saving: '同步中…', dirty: '待同步', conflict: '版本冲突', saved: '已与云端同步', offline: '云端同步中断' }[sync]}
-            {sync === 'offline' && <Button variant="link" size="xs" onClick={retry} disabled={publishing}>重新同步</Button>}
-          </div>
-          <DraftTools path={path} title={title} content={content} disabled={publishing || sync === 'loading' || sync === 'conflict'} onRestore={change} />
-        </div>
-        {sync === 'conflict' && <div className="mt-3 rounded-lg border p-4 text-sm" role="alert">
-          <strong>本机和云端的草稿不同，请先核对版本和已发布目录。</strong>
-          <p className="mt-2">{remote ? `云端 · ${remote.title || '无标题'}` : '云端没有这份草稿，可能已发布或删除。'}</p>
-          <pre className="my-2 max-h-48 overflow-auto font-sans whitespace-pre-wrap">{remote?.content}</pre>
-          <div className="flex flex-wrap gap-2">
-            {publicationPending ? <Button size="sm" disabled={publishing} onClick={publish}>核对原发布请求</Button> :
-              <Button size="sm" onClick={() => { version.current = remote?.updatedAt ?? null; save(); setSync('dirty') }}>保留本机并同步</Button>}
-            <Button size="sm" variant="outline" disabled={publishing || publicationPending} onClick={() => ask({ title: '放弃本机修改？', description: '将以云端草稿为准，未同步的修改将丢失。', action: '放弃修改', destructive: true }, () => adopt(remote))}>放弃本机修改</Button>
-          </div>
-        </div>}
-        <Textarea
-          disabled={publishing || publicationPending}
-          value={content}
-          onChange={(event) => change(title, event.target.value)}
-          placeholder="在这里写作。每行一段，发布时会自动按段落切分。"
-          rows={18}
-          className="mt-4 resize-y text-base leading-relaxed"
-        />
-        {publicationPending && <p className="mt-2 text-sm text-muted-foreground" role="status">上次发布尚未确认，正文已暂时锁定。点击核对并重试，将沿用原请求避免重复发布。</p>}
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            {stats.words} 字 · {stats.paragraphs} 段
-            {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
-          </p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => save(sync === 'saved')} disabled={publishing}>
-              <Save className="size-3.5" />
-              保存草稿
-            </Button>
-            <Button size="sm" disabled={publishing || ['loading', 'saving', 'conflict'].includes(sync) || !title.trim() || !content.trim()} onClick={publish}>
-              <Send className="size-3.5" />
-              {publishing ? '发布中…' : publicationPending ? '核对并重试原请求' : '发布章节'}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <aside className="space-y-4">
-        <ManuscriptBox bookId={bookId} title={title} content={content} disabled={publishing || publicationPending || ['loading', 'conflict'].includes(sync)} onRestore={change} onPublished={onPublished} />
-        <div className="rounded-lg border border-border/70 bg-card p-4">
-          <h3 className="text-base font-bold">发布提示</h3>
-          <ul className="mt-3 space-y-2 text-xs leading-relaxed text-muted-foreground">
-            <li>· 每行会成为一个段落，阅读页支持点击段落发段评。</li>
-            <li>· 发布后可以在书页与阅读页立即看到。</li>
-            <li>· 云端保留最近 20 次修订。</li>
-          </ul>
-        </div>
-        {book && (
-          <div className="rounded-lg border border-border/70 bg-card p-4">
-            <h3 className="text-base font-bold">当前作品</h3>
-            <div className="mt-3 flex gap-3">
-              <BookCover book={book} size="xs" zoom />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{book.title}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{book.chapters} 章 · {book.status === 'done' ? '完结' : '连载'}</p>
-                <Button asChild variant="link" size="xs" className="mt-1 px-0">
-                  <Link to={`/book/${book.id}`}>查看书页</Link>
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-      </aside>
     </div>
   )
 }
@@ -566,6 +276,19 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Re
 function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (book: Book) => void }) {
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<CategoryId>('玄幻')
+  const [categories, setCategories] = useState<CategorySetting[]>([])
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    void apiRequest<CategorySetting[]>('categories', 'GET', undefined, controller.signal).then(items => {
+      if (controller.signal.aborted) return
+      const parents = new Set(items.map(item => item.parent))
+      const enabled = items.filter(item => item.enabled && !parents.has(item.id) && (!item.parent || items.some(parent => parent.id === item.parent && parent.enabled)))
+      setCategories(enabled)
+      setCategory(current => enabled.some(item => item.id === current) ? current : enabled[0]?.id ?? '')
+    }).catch(() => { if (!controller.signal.aborted) toast.error('暂时无法读取作品分类，请重新打开创建窗口') })
+    return () => controller.abort()
+  }, [open])
   const [format, setFormat] = useState<'novel' | 'comic'>('novel')
   const [tags, setTags] = useState('')
   const [contentHints, setContentHints] = useState('')
@@ -631,18 +354,8 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>分类</Label>
-                <Select value={category} onValueChange={(v) => setCategory(v as CategoryId)}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CATEGORIES.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.id}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <PanelSelect label="分类" value={category} onChange={next => setCategory(next as CategoryId)}
+                  items={categories.map(item => ({ value: item.id, label: item.parent ? item.parent + ' · ' + item.id : item.id }))} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="book-tags">标签</Label>
@@ -665,7 +378,7 @@ function CreateBookDialog({ open, onOpenChange, onCreated }: { open: boolean; on
           </div>
         </div>
 
-        <Button onClick={() => void submit()} disabled={title.trim().length < 2 || synopsis.trim().length < 20 || busy}>
+        <Button onClick={() => void submit()} disabled={!categories.length || !category || title.trim().length < 2 || synopsis.trim().length < 20 || busy}>
           {busy ? '创建中…' : '创建作品'}
         </Button>
       </DialogContent>

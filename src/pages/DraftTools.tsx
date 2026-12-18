@@ -6,12 +6,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { apiRequest } from '@/lib/api'
 import { findFont, loadReaderFont } from '@/lib/fonts'
 import { useReaderService } from '@/services/reader.service'
+import { IllustratedText } from '@/components/book/IllustratedText'
+import type { Illustration } from '../../shared/contracts/reader'
 
-type Manuscript = { title: string; content: string }
+type Manuscript = { title: string; content: string; illustrations?: Illustration[] }
 type Revision = { id: string; title: string; updatedAt: string; size: number }
 
-export function DraftTools({ path, title, content, disabled, onRestore }: Manuscript & {
-  path: string; disabled: boolean; onRestore: (title: string, content: string) => void
+export function DraftTools({ path, title, content, illustrations, disabled, onRestore }: Manuscript & {
+  path: string; disabled: boolean; onRestore: (title: string, content: string, illustrations: Illustration[]) => void
 }) {
   const { ask, confirmation } = useConfirmation()
   const [mode, setMode] = useState<'preview' | 'versions' | null>(null)
@@ -20,7 +22,7 @@ export function DraftTools({ path, title, content, disabled, onRestore }: Manusc
   const [snapshot, setSnapshot] = useState<Manuscript>()
   const [error, setError] = useState(false)
   const settings = useReaderService(state => state.settings)
-  const manuscript = mode === 'preview' ? { title, content } : snapshot
+  const manuscript = mode === 'preview' ? { title, content, illustrations } : snapshot
   useEffect(() => {
     if (!mode) return
     void loadReaderFont(settings.fontId).catch(() => {})
@@ -47,11 +49,10 @@ export function DraftTools({ path, title, content, disabled, onRestore }: Manusc
           <article className="reader-root mx-auto w-full rounded-lg px-5 py-8 [overflow-wrap:anywhere]" data-quiet="true"
             style={{ maxWidth: settings.pageWidth, fontFamily: findFont(settings.fontId).family, fontSize: settings.fontSize, lineHeight: settings.lineHeight }}>
             <h2 className="mb-8 text-center text-2xl font-bold">{manuscript.title || '未命名章节'}</h2>
-            {manuscript.content.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line, index) =>
-              <p key={index} className="reader-para text-justify" style={{ textIndent: settings.firstLineIndent ? '2em' : 0, marginBottom: `${settings.paraSpacing}em` }}>{line}</p>)}
+            <IllustratedText {...manuscript} style={{ textIndent: settings.firstLineIndent ? '2em' : 0, marginBottom: `${settings.paraSpacing}em` }} />
           </article>
           {mode === 'versions' && <Button disabled={disabled} onClick={() => ask({ title: '恢复历史草稿？', description: '此版本将替换编辑区的内容，未同步的修改将丢失。', action: '恢复草稿', destructive: true }, () => {
-            onRestore(manuscript.title, manuscript.content)
+            onRestore(manuscript.title, manuscript.content, manuscript.illustrations ?? [])
             setMode(null); setSelected(''); setVersions(undefined); setSnapshot(undefined)
           })}><RotateCcw />恢复到编辑区</Button>}
         </> : selected || !versions ? <p>加载中…</p> : !versions.length ? <p>暂无历史版本</p> : versions.map(version =>

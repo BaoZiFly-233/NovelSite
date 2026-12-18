@@ -4,7 +4,7 @@ import { guideRoutes, type GuideSubmission, type PendingGuide, type ReadingGuide
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PanelSelect } from '@/components/ui/panel-select'
 import { Textarea } from '@/components/ui/textarea'
 import { apiRequest } from '@/lib/api'
 import type { Book } from '@/types'
@@ -56,10 +56,9 @@ function GuideForm({ book, close }: { book: Book; close: () => void }) {
     {submission && <p className="rounded-xl bg-muted p-3">{{ approved: '已核查', pending: '待核查', rejected: '已退回' }[submission.status]}　{submission.note}</p>}
     <fieldset disabled={pending || busy} className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        {(['source', 'route'] as const).map(key => <Select key={key} disabled={pending || busy} value={guide[key]} onValueChange={value => update({ [key]: value })}>
-          <SelectTrigger aria-label={key === 'source' ? '作品来源' : '篇幅与路线'}><SelectValue /></SelectTrigger>
-          <SelectContent>{(key === 'source' ? ['原创', '授权转载'] : guideRoutes).map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
-        </Select>)}
+        {(['source', 'route'] as const).map(key => <PanelSelect key={key} disabled={pending || busy}
+          label={key === 'source' ? '作品来源' : '篇幅与路线'} value={guide[key]} onChange={value => update({ [key]: value })}
+          items={(key === 'source' ? ['原创', '授权转载'] : guideRoutes).map(value => ({ value, label: value }))} />)}
       </div>
       {guide.source === '授权转载' && <label className="block">原作者及授权说明（仅审核可见）<Textarea required name="authorization" maxLength={2000} defaultValue={submission?.authorization} /></label>}
       <label className="block">最终女主人数<Input type="number" min={1} required value={guide.count || ''} onChange={event => update({ count: Number(event.target.value) })} /></label>
@@ -94,7 +93,7 @@ export function GuideQueue() {
     return () => controller.abort()
   }, [])
   if (!items?.length) return <p role="status">{error || (items ? '暂无待核查资料' : '读取中…')}</p>
-  return <div className="max-w-2xl space-y-5">{items.map(({ id, title, author, guide, authorization }) => <form key={id} className="space-y-3 rounded-2xl border p-5 text-sm [overflow-wrap:anywhere]" onSubmit={async event => {
+  return <div data-reveal-list="row" className="max-w-2xl space-y-5">{items.map(({ id, title, author, guide, authorization }) => <form key={id} className="space-y-3 rounded-2xl border p-5 text-sm [overflow-wrap:anywhere]" onSubmit={async event => {
     event.preventDefault()
     const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
     const note = String(new FormData(event.currentTarget).get('note') ?? '').trim()

@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { apiRequest } from '@/lib/api'
 
 interface Target { id: string; title: string; author: string; owner: string }
-interface Draft { title: string; content: string }
+interface Draft { title: string; content: string; imageCount?: number }
 
 export function NovelImport() {
   const [query, setQuery] = useState('')
@@ -14,6 +14,7 @@ export function NovelImport() {
   const [bookId, setBookId] = useState('')
   const [chapters, setChapters] = useState<Draft[]>([])
   const [index, setIndex] = useState(0)
+  const [archive, setArchive] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState('')
@@ -35,6 +36,7 @@ export function NovelImport() {
     setResult('')
     setChapters([])
     setIndex(0)
+    setArchive(/\.(zip|epub)$/i.test(file.name) ? file : undefined)
     if (file.size > 6 * 1024 * 1024) return setError('文件超过 6 MB，请分卷导入')
     const data = new FormData()
     data.append('file', file)
@@ -49,7 +51,14 @@ export function NovelImport() {
     setBusy(true)
     setError('')
     try {
-      const response = await apiRequest<{ added: number; skipped: number }>('admin/novel-import', 'POST', { bookId, owner: book.owner, chapters })
+      const data = new FormData()
+      if (archive) {
+        data.set('file', archive)
+        data.set('bookId', bookId)
+        data.set('owner', book.owner)
+      }
+      const response = await apiRequest<{ added: number; skipped: number }>('admin/novel-import', 'POST', archive ? data : { bookId, owner: book.owner, chapters })
+      setArchive(undefined)
       setResult(`《${book.title}》 · ${book.author} 的存稿箱新增 ${response.added} 章，跳过重复 ${response.skipped} 章。未发布。`)
       setChapters([])
     } catch (failure) { setError(failure instanceof Error ? failure.message : '导入未确认，请核对存稿箱') }
@@ -72,8 +81,8 @@ export function NovelImport() {
           {targets.map(item => <option value={item.id} key={item.id}>{item.title} · {item.author} ({item.id})</option>)}
         </select>
       </label>
-      <label className="grid gap-2 text-sm sm:col-span-2">文稿 · MD、TXT、DOC、DOCX · 最大 6 MB
-        <Input type="file" aria-label="选择小说文稿" accept=".md,.txt,.doc,.docx" onChange={event => {
+      <label className="grid gap-2 text-sm sm:col-span-2">文稿 · MD、TXT、DOC、DOCX、EPUB、ZIP · 最大 6 MB
+        <Input type="file" aria-label="选择小说文稿" accept=".md,.txt,.doc,.docx,.zip,.epub" onChange={event => {
           const file = event.target.files?.[0]
           if (file) void preview(file)
           event.target.value = ''
@@ -84,8 +93,9 @@ export function NovelImport() {
           <div className="max-h-40 overflow-y-auto sm:max-h-96">{chapters.map((item, position) => <button key={position} type="button" aria-pressed={position === index} onClick={() => setIndex(position)} className="block w-full truncate rounded-md px-3 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary">{position + 1}. {item.title || '缺少标题'}</button>)}</div>
         </div>
         <div className="min-w-0 space-y-3">
-          <Input aria-label="章节标题" value={chapter.title} maxLength={80} onChange={event => edit({ title: event.target.value })} />
-          <Textarea className="min-h-64 leading-7" aria-label="章节正文" value={chapter.content} onChange={event => edit({ content: event.target.value })} />
+          {archive && <p className="text-xs leading-relaxed text-muted-foreground">本章 {chapter.imageCount ?? 0} 张插画。将从原文件导入全部章节（含备份里的未公开稿），导入后可在存稿箱修改。</p>}
+          <Input readOnly={!!archive} aria-label="章节标题" value={chapter.title} maxLength={80} onChange={event => edit({ title: event.target.value })} />
+          <Textarea readOnly={!!archive} className="min-h-64 leading-7" aria-label="章节正文" value={chapter.content} onChange={event => edit({ content: event.target.value })} />
           <Button disabled={!book || busy} onClick={() => void confirm()}><BookPlus />确认导入 {chapters.length} 章到存稿箱</Button>
         </div>
       </div>}

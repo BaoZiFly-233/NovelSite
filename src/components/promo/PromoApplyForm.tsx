@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PanelSelect } from '@/components/ui/panel-select'
 import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, getApiToken, publicRequest } from '@/lib/api'
 import { cn, formatDate } from '@/lib/utils'
@@ -112,18 +112,8 @@ function ApplicationForm() {
           </div>
           <div className="space-y-1.5">
             <Label>申请位置</Label>
-            <Select value={slot} onValueChange={setSlot}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {slots.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.name} · {s.position}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <PanelSelect label="申请位置" value={slot} onChange={setSlot}
+              items={slots.map(item => ({ value: item.id, label: item.name + ' · ' + item.position }))} />
           </div>
         </div>
 

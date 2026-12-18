@@ -7,12 +7,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import type { Chapter } from '@/types'
+import { SubmitButton } from './SubmissionTools'
+import { equalArt } from '../../shared/contracts/illustrations'
+import type { Illustration } from '../../shared/contracts/reader'
 
 interface Manuscript {
   id: string
   bookId: string
   title: string
   content: string
+  illustrations?: Illustration[]
   status: 'draft' | 'scheduled' | 'published' | 'failed'
   scheduledAt: string | null
   chapterId: string | null
@@ -20,9 +24,11 @@ interface Manuscript {
   updatedAt: string
 }
 
-export function ManuscriptBox({ bookId, title, content, disabled, onRestore, onPublished }: {
+export function ManuscriptBox({ bookId, title, content, illustrations, disabled, onRestore, onPublished, review }: {
+  review: boolean
   bookId: string; title: string; content: string; disabled: boolean
-  onRestore: (title: string, content: string) => void; onPublished: (chapter: Chapter) => void
+  illustrations: Illustration[]
+  onRestore: (title: string, content: string, illustrations: Illustration[]) => void; onPublished: (chapter: Chapter) => void
 }) {
   const { ask, confirmation } = useConfirmation()
   const [items, setItems] = useState<Manuscript[]>([])
@@ -31,17 +37,17 @@ export function ManuscriptBox({ bookId, title, content, disabled, onRestore, onP
   const [busy, setBusy] = useState(false)
   const [session] = useState(getApiToken)
   const [schedule, setSchedule] = useState<Record<string, string>>({})
-  const [request, setRequest] = useState<{ title: string; content: string; id: string }>()
-  const editor = useRef({ title, content, onRestore, mounted: false })
+  const [request, setRequest] = useState<{ title: string; content: string; illustrations: Illustration[]; id: string }>()
+  const editor = useRef({ title, content, illustrations, onRestore, mounted: false })
   useLayoutEffect(() => {
-    editor.current = { title, content, onRestore, mounted: true }
+    editor.current = { title, content, illustrations, onRestore, mounted: true }
     return () => { editor.current.mounted = false }
-  }, [title, content, onRestore])
+  }, [title, content, illustrations, onRestore])
 
   function startNext(savedTitle: string, savedContent: string) {
     const current = editor.current
     if (!current.mounted) return
-    if (current.title === savedTitle && current.content === savedContent) current.onRestore('', '')
+    if (current.title === savedTitle && current.content === savedContent && equalArt(current.illustrations, illustrations)) current.onRestore('', '', [])
     else toast.warning('存稿已保存；编辑区有新修改，已为你保留')
   }
   useEffect(() => {
@@ -63,10 +69,10 @@ export function ManuscriptBox({ bookId, title, content, disabled, onRestore, onP
   }
 
   async function storeCurrent(startNew: boolean) {
-    const requestId = request?.title === title && request.content === content ? request.id : crypto.randomUUID()
-    setRequest({ title, content, id: requestId })
+    const requestId = request?.title === title && request.content === content && equalArt(request.illustrations, illustrations) ? request.id : crypto.randomUUID()
+    setRequest({ title, content, illustrations, id: requestId })
     await action(async () => {
-      await apiRequest(`creator/manuscripts/${encodeURIComponent(bookId)}`, 'POST', { title, content, requestId })
+      await apiRequest(`creator/manuscripts/${encodeURIComponent(bookId)}`, 'POST', { title, content, illustrations, requestId })
       if (startNew && session === getApiToken()) startNext(title, content)
     })
   }
@@ -89,21 +95,22 @@ export function ManuscriptBox({ bookId, title, content, disabled, onRestore, onP
         {item.status === 'published' ? <Link className="text-sm text-primary" to={`/read/${bookId}/${item.chapterId}`}>阅读已发布章节</Link> : <>
           <div className="flex flex-wrap gap-2">
             <Button size="xs" variant="outline" disabled={disabled || busy || item.status === 'scheduled'} onClick={() => {
-              ask({ title: '载入存稿副本？', description: `「${item.title}」将替换编辑区的内容，请先保存当前修改。`, action: '载入副本' }, () => onRestore(item.title, item.content))
+              ask({ title: '载入存稿副本？', description: `「${item.title}」将替换编辑区的内容，请先保存当前修改。`, action: '载入副本' }, () => onRestore(item.title, item.content, item.illustrations ?? []))
             }}>载入副本编辑</Button>
+            {review ? <SubmitButton bookId={bookId} draft={{ kind: 'chapter', title: item.title, content: item.content, illustrations: item.illustrations }} disabled={disabled || busy} /> :
             <Button size="xs" disabled={disabled || busy} onClick={() => {
               ask({ title: '立即发布章节？', description: `发布后读者将能看到「${item.title}」。`, action: '立即发布' }, () => action(async () => {
                 const result = await apiRequest<{ chapter: Chapter; replayed?: boolean }>(`creator/manuscripts/${item.id}/publish`, 'POST')
                 if (!result.replayed && session === getApiToken()) onPublished(result.chapter)
               }))
-            }}>立即发布</Button>
+            }}>立即发布</Button>}
             {item.status === 'scheduled' ? <Button size="xs" variant="outline" disabled={busy} onClick={() => void action(() =>
               apiRequest(`creator/manuscripts/${item.id}/schedule`, 'PATCH', { scheduledAt: null, baseVersion: item.updatedAt }))}>取消定时</Button> :
               <Button size="xs" variant="ghost" disabled={busy} onClick={() => {
                 ask({ title: '删除存稿？', description: `删除「${item.title}」后无法恢复。`, action: '删除存稿', destructive: true }, () => action(() => apiRequest(`creator/manuscripts/${item.id}`, 'DELETE', { baseVersion: item.updatedAt })))
               }}>删除</Button>}
           </div>
-          {item.status !== 'scheduled' && <div className="flex flex-wrap items-end gap-2">
+          {!review && item.status !== 'scheduled' && <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1"><Label htmlFor={`schedule-${item.id}`}>发布时间（本地时间）</Label>
               <Input id={`schedule-${item.id}`} type="datetime-local" value={schedule[item.id] ?? ''} onChange={event => setSchedule(previous => ({ ...previous, [item.id]: event.target.value }))} /></div>
             <Button size="sm" variant="outline" disabled={disabled || busy || !schedule[item.id]} onClick={() => {
