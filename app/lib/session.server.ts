@@ -3,7 +3,11 @@ import type { User } from '@/types'
 
 const fallbackSecret = randomBytes(32).toString('hex')
 const anonCacheSecret = (process.env.ANON_CACHE_SECRET ?? '').trim() || fallbackSecret
-const PRIVATE_PAGE_PATHS = /^\/(?:shelf|creator|settings|notifications|admin|u)(?:\/|\.|$)/
+const PRIVATE_PAGE_PATHS = /^\/(?:shelf|history|support|creator|settings|notifications|admin|editor)(?:\/|\.|$)/
+
+export function isPrivatePage(request: Request) {
+  return PRIVATE_PAGE_PATHS.test(new URL(request.url).pathname)
+}
 
 export function createNonce(): string {
   return randomBytes(18).toString('base64')
@@ -22,7 +26,7 @@ export function resolveRequestNonce(request: Request, session: { user: User | nu
   const method = request.method.toUpperCase()
   const url = new URL(request.url)
   const anonymousPublic = (method === 'GET' || method === 'HEAD')
-    && !PRIVATE_PAGE_PATHS.test(url.pathname)
+    && !isPrivatePage(request) && !/^\/u(?:\/|\.|$)/.test(url.pathname)
     && !hasAuthCookie(request)
     && !session.user
     && !session.sessionId

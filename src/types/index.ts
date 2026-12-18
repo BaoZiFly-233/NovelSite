@@ -3,23 +3,7 @@
  * 所有业务实体都集中在这里，服务层（src/services）与组件层共用。
  */
 
-export type CategoryId =
-  | '东方玄幻'
-  | '西方奇幻'
-  | '都市现实'
-  | '未分类'
-  | '玄幻'
-  | '仙侠'
-  | '奇幻'
-  | '科幻'
-  | '悬疑'
-  | '言情'
-  | '历史'
-  | '都市'
-  | '轻小说'
-  | '文学'
-  | '游戏'
-  | '无限流'
+export type CategoryId = string
 
 export type BookStatus = 'serial' | 'done'
 
@@ -108,6 +92,7 @@ export interface User {
   avatarUrl?: string
   bio: string
   role: UserRole
+  duties?: import('../../shared/contracts/staff').StaffDuty[]
   badges: string[]
   tieba?: { badge?: boolean; nickname?: string; followedBars?: string; profileUrl?: string }
   followers: number
@@ -167,14 +152,7 @@ export interface Topic {
   heat: number
 }
 
-export type NotificationType =
-  | 'system'
-  | 'like'
-  | 'comment'
-  | 'follow'
-  | 'update'
-  | 'level'
-  | 'mention'
+export type NotificationType = import('../../shared/contracts/notifications').NoticeType
 
 export interface Notification {
   id: string
@@ -189,6 +167,11 @@ export interface Notification {
 }
 
 export interface NotificationPrefs {
+  review: boolean
+  creation: boolean
+  management: boolean
+  support: boolean
+  retentionDays: number
   like: boolean
   comment: boolean
   follow: boolean
@@ -242,19 +225,7 @@ export interface ReaderSettings {
   ttsFollow: boolean
 }
 
-export interface ShelfItem {
-  bookId: string
-  addedAt: string
-  pinned?: boolean
-}
-
-export interface HistoryItem {
-  bookId: string
-  chapterId?: string
-  chapterIndex: number
-  chapterTitle: string
-  at: string
-}
+export type { ShelfItem, HistoryItem } from '../../shared/contracts/library'
 
 export interface ReadProgress {
   chapterId?: string
@@ -303,6 +274,7 @@ export type PromoKind = 'activity' | 'book' | 'recruit' | 'notice'
 
 /** 站内推广位（只用于站内作品 / 活动 / 共建，不接广告） */
 export interface Promo {
+  design?: import('../../shared/contracts/hero').HeroSlide
   id: string
   kind: PromoKind
   badge: string

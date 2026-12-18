@@ -1,4 +1,6 @@
 import type { Book, Chapter, User } from '@/types'
+import { createReadPool } from './inflight'
+import type { Illustration } from '../../shared/contracts/reader'
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 export const TOKEN_KEY = 'zhiyuan-api-token'
@@ -128,8 +130,8 @@ async function authenticate(action: 'login' | 'register', body: unknown) {
   })
 }
 
-export function apiLogin(login: string, password: string) {
-  return authenticate('login', { login, password })
+export function apiLogin(login: string, password: string, factorCode?: string, remember = false) {
+  return authenticate('login', { login, password, factorCode, remember })
 }
 
 export function apiRegister(input: { name: string; password: string; handle?: string; email?: string; code?: string; invitation?: string }) {
@@ -145,10 +147,22 @@ function withDeadline(ms: number, signal?: AbortSignal) {
   return signal ? AbortSignal.any([signal, deadline]) : deadline
 }
 
+const readPublic = createReadPool()
+
+export function publicEnvelope<T>(path: string, signal?: AbortSignal, method = 'GET'): Promise<T> {
+  const url = apiUrl('/api/v1/' + path)
+  const load = async (source?: AbortSignal) => {
+    const response = await fetch(url, { method, credentials: 'omit', signal: withDeadline(15_000, source) })
+    if (!response.ok) throw await readError(response, '加载失败')
+    return await response.json() as T
+  }
+  const resource = path.split('?', 1)[0]!
+  const shareable = /^(?:books(?:\/[^/]+(?:\/chapters)?)?|book-tags|comments\/(?:discussion|paragraph-stats\/[^/]+)|chapters\/[^/]+\/danmaku)$/.test(resource)
+  return method === 'GET' && shareable ? readPublic(url, load, signal) : load(signal)
+}
+
 export async function publicRequest<T>(path: string, method = 'GET', signal?: AbortSignal): Promise<T> {
-  const response = await fetch(apiUrl('/api/v1/' + path), { method, credentials: 'omit', signal: withDeadline(15_000, signal) })
-  if (!response.ok) throw await readError(response, '加载失败')
-  return (await response.json()).data as T
+  return (await publicEnvelope<{ data: T }>(path, signal, method)).data
 }
 
 export async function apiRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -172,6 +186,19 @@ export async function apiRequest<T>(path: string, method = 'GET', body?: unknown
   if (bearer !== token()) throw new Error('登录账号已更改')
   if (payload.data === undefined) throw new Error('服务器返回异常')
   return payload.data
+}
+
+export async function downloadWork(bookId: string, format: string, signal: AbortSignal) {
+  const session = await ensureToken()
+  const res = await fetch(apiUrl('/api/v1/creator/books/' + encodeURIComponent(bookId) + '/export?format=' + encodeURIComponent(format)), {
+    credentials: 'include', cache: 'no-store', signal: withDeadline(120_000, signal),
+    headers: { 'x-session-mode': 'cookie', 'x-session-id': session },
+  })
+  if (!res.ok) throw await readError(res, '导出失败，请稍后重试')
+  const file = await res.blob()
+  if (session !== token() || signal.aborted) throw new Error('当前下载已取消')
+  if (!file.size || !res.headers.get('content-disposition')?.startsWith('attachment')) throw new Error('未收到作品文件')
+  return file
 }
 
 export function apiMe() {
@@ -204,7 +231,9 @@ export function apiUpdateProfile(patch: Record<string, unknown>) {
   return apiRequest<User>('users/me', 'PATCH', patch)
 }
 
-export async function uploadImage(file: File, purpose: 'image' | 'avatar' | 'cover' | 'banner' | 'comic' = 'image', signal?: AbortSignal, rawPath = false): Promise<string> {
+type ImagePurpose = 'image' | 'avatar' | 'cover' | 'banner' | 'comic'
+
+async function uploadAsset(file: File, purpose: ImagePurpose, signal?: AbortSignal) {
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) throw new Error('只支持 PNG / JPEG / WebP / GIF 图片')
   if (file.size > 4 * 1024 * 1024) throw new Error('图片不能超过 4MB')
 
@@ -229,11 +258,22 @@ export async function uploadImage(file: File, purpose: 'image' | 'avatar' | 'cov
     throw new Error('登录已过期，请重新登录')
   }
   if (!res.ok) throw await readError(res, '上传失败')
-  const payload = (await res.json()) as { data?: { url?: string } }
+  const payload = (await res.json()) as { data?: { url?: string; width?: number; height?: number } }
   if (token() !== tokenValue) throw new Error('登录账号已更改')
   const url = payload.data?.url
   if (!url) throw new Error('上传返回异常')
+  return { ...payload.data, url }
+}
+
+export async function uploadImage(file: File, purpose: ImagePurpose = 'image', signal?: AbortSignal, rawPath = false): Promise<string> {
+  const { url } = await uploadAsset(file, purpose, signal)
   return rawPath ? url : assetUrl(url)
+}
+
+export async function uploadIllustration(file: File, signal: AbortSignal) {
+  const { url, width, height } = await uploadAsset(file, 'comic', signal)
+  if (!width || !height) throw new Error('无法确认图片尺寸')
+  return { url, width, height }
 }
 
 export interface ApiBookInput {
@@ -252,8 +292,8 @@ export async function apiCreateBook(input: ApiBookInput) {
   return book
 }
 
-export async function apiPublishChapter(bookId: string, title: string, content: string, requestId: string) {
-  const result = await apiRequest<{ chapter: Chapter }>('books/' + encodeURIComponent(bookId) + '/chapters', 'POST', { title, content, requestId })
+export async function apiPublishChapter(bookId: string, title: string, content: string, requestId: string, illustrations?: Illustration[]) {
+  const result = await apiRequest<{ chapter: Chapter }>('books/' + encodeURIComponent(bookId) + '/chapters', 'POST', { title, content, requestId, illustrations })
   if (!result?.chapter?.id || result.chapter.bookId !== bookId) throw new Error('未收到发布确认，请核对作品目录')
   return result.chapter
 }

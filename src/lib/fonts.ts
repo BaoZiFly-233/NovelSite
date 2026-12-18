@@ -1,6 +1,6 @@
 import type { ReaderFont } from '@/types'
 
-const lazyFonts = new Set(['serif', 'xiaowei', 'mashan', 'longcang', 'huangyou'])
+const lazyFonts = new Set(['sans', 'kai', 'serif', 'xiaowei', 'mashan', 'longcang', 'huangyou'])
 
 /** 共享模块只保留元数据；字体 CSS 仅在客户端按需加载，避免 SSR 构建重复产出字体文件。 */
 export async function loadReaderFont(id: string): Promise<unknown> {
@@ -12,7 +12,7 @@ export async function loadReaderFont(id: string): Promise<unknown> {
 /**
  * 阅读字体注册表。
  * 全部为开源字体（SIL OFL 1.1），通过 fontsource / lxgw-wenkai-webfont 自托管，
- * UI 与默认阅读字体在 src/index.css 引入，其余字体由 loadReaderFont 按需加载。
+ * UI 优先使用本机思源黑体，网页字体由 loadReaderFont 按需加载。
  *
  * 新增字体：
  *   1. `pnpm add @fontsource/<font>`（或把字体文件放进 public/fonts）

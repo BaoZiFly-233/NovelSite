@@ -2,12 +2,12 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 
 const API_URL = (process.env.API_URL ?? process.env.PUBLIC_API_URL ?? 'http://127.0.0.1:8787').replace(/\/+$/, '')
-const requestIds = new AsyncLocalStorage<string>()
+const requests = new AsyncLocalStorage<{ requestId: string; signal: AbortSignal }>()
 
 export function withApiRequest<T>(request: Request, load: () => Promise<T>): Promise<T> {
   const incomingId = request.headers.get('x-request-id')
   const requestId = incomingId && /^[\w.-]{1,128}$/.test(incomingId) ? incomingId : randomUUID()
-  return requestIds.run(requestId, load)
+  return requests.run({ requestId, signal: request.signal }, load)
 }
 
 function apiError(status: number, requestId: string): Response {
@@ -19,11 +19,13 @@ function apiError(status: number, requestId: string): Response {
 }
 
 async function apiEnvelope<T>(path: string, extraHeaders: Record<string, string> = {}): Promise<T> {
-  const requestId = requestIds.getStore() ?? randomUUID()
+  const context = requests.getStore()
+  const requestId = context?.requestId ?? randomUUID()
+  const timeout = AbortSignal.timeout(4000)
   try {
     const res = await fetch(`${API_URL}${path}`, {
       headers: { accept: 'application/json', 'x-request-id': requestId, ...extraHeaders },
-      signal: AbortSignal.timeout(4000),
+      signal: context ? AbortSignal.any([context.signal, timeout]) : timeout,
     })
     if (!res.ok) throw apiError(res.status === 404 ? 404 : 503, requestId)
     const payload: unknown = await res.json()
@@ -54,7 +56,7 @@ export interface PageEnvelope<T> {
 export async function apiGetPaged<T>(path: string): Promise<PageEnvelope<T>> {
   const payload = await apiEnvelope<PageEnvelope<T>>(path)
   if (!Array.isArray(payload.data) || !payload.meta || !Number.isInteger(payload.meta.totalPages)) {
-    throw apiError(503, requestIds.getStore() ?? randomUUID())
+    throw apiError(503, requests.getStore()?.requestId ?? randomUUID())
   }
   return payload
 }

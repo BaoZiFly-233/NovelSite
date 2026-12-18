@@ -9,6 +9,7 @@ import type { SiteDisplay } from '../../shared/contracts/site'
  * 服务端 loader 注入的内容快照。
  */
 export interface ContentSnapshot {
+  selections?: import('../../shared/contracts/curation').ListPick[]
   categories?: import('../../shared/contracts/guide').CategoryCount[]
   listPage?: { page: number; totalPages: number; hasMore: boolean }
   collectedIn?: Array<{ id: string; title: string; saves: number; note: string }>

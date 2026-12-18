@@ -5,7 +5,7 @@ import { isbot } from 'isbot'
 import { renderToPipeableStream } from 'react-dom/server'
 import { ServerRouter, type AppLoadContext, type EntryContext } from 'react-router'
 import { securityHeaders } from './lib/security.server'
-import { hasAuthCookie } from './lib/session.server'
+import { hasAuthCookie, isPrivatePage } from './lib/session.server'
 
 export const streamTimeout = 5000
 
@@ -42,7 +42,7 @@ export default function handleRequest(
   // 错误页/异常状态始终使用随机 nonce，避免公共错误响应固定脚本许可值。
   const nonce = responseStatusCode >= 400 || !loaderNonce ? randomBytes(18).toString('base64') : loaderNonce
   securityHeaders(responseHeaders, request, nonce)
-  if (hasAuthCookie(request) || /^\/(?:shelf|creator|settings|notifications|admin)(?:\/|\.|$)/.test(new URL(request.url).pathname)) responseHeaders.set('Cache-Control', 'private, no-store')
+  if (hasAuthCookie(request) || isPrivatePage(request)) responseHeaders.set('Cache-Control', 'private, no-store')
   responseHeaders.append('Vary', 'Cookie')
   if (responseStatusCode >= 400) responseHeaders.set('Cache-Control', 'no-store')
   if (request.method === 'HEAD') return new Response(null, { status: responseStatusCode, headers: responseHeaders })

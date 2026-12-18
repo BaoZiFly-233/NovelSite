@@ -23,7 +23,7 @@ export async function optimisticMutate<Result>(options: {
     if (token !== getApiToken()) return
     rollback()
     toast.error(error instanceof Error ? error.message : '操作失败，请重试', {
-      action: { label: '重试', onClick: () => { void optimisticMutate(options) } },
+      action: { label: '重试', onClick: () => { if (token === getApiToken()) void optimisticMutate(options) } },
     })
   } finally { pending.delete(key) }
 }

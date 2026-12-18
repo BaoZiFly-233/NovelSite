@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { getApiToken } from '@/lib/api'
-import { loadLibrary, useBookService } from '@/services/book.service'
+import { loadLibrary, loadLibraryDetails, useBookService } from '@/services/book.service'
 import { applyNotificationSync, onNotificationSync, useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
 import { paperPreferences } from '@/lib/reader-paper'
@@ -14,7 +14,7 @@ export function useCrossTabSync() {
     const channel = new BroadcastChannel('novelsite:sync:v1')
     let applying = false
     let disposed = false
-    let refreshingLibrary = false
+    let pendingRefresh: string | null = null
     let refreshTimer = 0
     const publish = (type: string, value?: unknown) => {
       if (!applying && !disposed) channel.postMessage({ type, value, userId: useUserService.getState().currentUserId })
@@ -24,10 +24,28 @@ export function useCrossTabSync() {
         publish('theme', { theme: state.theme, colorTheme: state.colorTheme, motion: state.motion })
       }
     })
+    const refreshLibrary = () => {
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => {
+        const token = pendingRefresh
+        if (disposed || !token || token !== getApiToken()) return
+        const state = useBookService.getState()
+        if (Object.values(state.busy).some(Boolean)) return
+        pendingRefresh = null
+        const request = state.detailsStatus === 'idle' ? loadLibrary() : loadLibraryDetails(true)
+        void request.finally(() => {
+          if (disposed || token !== getApiToken()) return
+          const current = useBookService.getState()
+          if (state.localRevision !== current.localRevision || state.busy !== current.busy) {
+            pendingRefresh = token
+            refreshLibrary()
+          }
+        })
+      }, 150)
+    }
     const offShelf = useBookService.subscribe((state, previous) => {
-      const busy = Object.values(state.busy).some(Boolean)
-      const completed = Object.values(previous.busy).some(Boolean) && !busy
-      if (!refreshingLibrary && !busy && (state.shelf !== previous.shelf || completed)) publish('library')
+      if (state.localRevision > previous.localRevision) publish('library')
+      if (pendingRefresh && state.busy !== previous.busy && !Object.values(state.busy).some(Boolean)) refreshLibrary()
     })
     const offReader = useReaderService.subscribe((state, previous) => {
       if (state.progress !== previous.progress) publish('progress', state.progress)
@@ -60,16 +78,15 @@ export function useCrossTabSync() {
           }
           useReaderService.setState({ progress })
         } else if (data.type === 'notifications' && data.value && typeof data.value === 'object') {
+          if (data.value.type === 'refresh') void useNotificationService.getState().refresh()
           const patch = applyNotificationSync(useNotificationService.getState(), data.value)
-          if (patch) useNotificationService.setState(patch)
+          if (data.value.type === 'receive') {
+            if (patch) useNotificationService.setState(patch)
+          } else useNotificationService.setState(state => ({ ...patch, inboxVersion: state.inboxVersion + 1 }))
         }
         else if (data.type === 'library' && getApiToken()) {
-          window.clearTimeout(refreshTimer)
-          refreshTimer = window.setTimeout(() => {
-            if (disposed) return
-            refreshingLibrary = true
-            void loadLibrary().finally(() => { refreshingLibrary = false })
-          }, 150)
+          pendingRefresh = getApiToken()
+          refreshLibrary()
         }
       } finally { applying = false }
     }

@@ -12,8 +12,21 @@ export const THEME_SCRIPT = `(function(){
   var dark=state.theme==='dark'||(state.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
   var paper=(${paperPreferences.toString()})(read('zhiyuan-reader').settings);
   var root=document.documentElement;
+  var shelf=location.pathname==='/shelf'||location.pathname==='/shelf/';
+  if(shelf||location.pathname.startsWith('/read/')){
+    try{
+      var records=JSON.parse(localStorage.getItem('zhiyuan-guest-progress')||'{}')||{};
+      if(shelf){
+        if(Object.values(records).some(function(record){return record?.chapterId}))root.dataset.guestResume='';
+      }else{
+        var path=location.pathname.split('/');
+        var current=records[decodeURIComponent(path[2])];
+        if(current?.chapterId===decodeURIComponent(path[3])&&current.paraIndex>0)root.dataset.guestResume='';
+      }
+    }catch{}
+  }
   var motionPreference=['system','full','off'].includes(state.motion)?state.motion:'system';
-  root.dataset.motion=motionPreference==='off'||(motionPreference==='system'&&matchMedia('(prefers-reduced-motion: reduce)').matches)?'off':'full';
+  root.dataset.motion=motionPreference==='off'||matchMedia('(prefers-reduced-motion: reduce)').matches?'off':'full';
   root.dataset.motionPreference=motionPreference;
   root.classList.toggle('dark',dark);
   root.dataset.theme=${JSON.stringify(colorThemes.map(option => option.id))}.includes(state.colorTheme)?state.colorTheme:'${defaultColorTheme}';

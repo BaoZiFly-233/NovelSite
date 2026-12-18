@@ -36,6 +36,7 @@ export async function loadHome(): Promise<ContentSnapshot> {
     display?: SiteDisplay
     hero: Promo[]
     categories: ContentSnapshot['categories']
+    selections?: ContentSnapshot['selections']
     promos: Promo[]
     announcements: NonNullable<ContentSnapshot['announcements']>
     entities: { books: ApiBook[]; users: User[] }
@@ -44,7 +45,7 @@ export async function loadHome(): Promise<ContentSnapshot> {
   const display = home.display ?? defaultDisplay
   const books = home.entities.books
   const intro: Promo = { id: 'library-intro', kind: 'notice', badge: '海风团 · 中文小说', title: display.title, subtitle: display.subtitle, cta: '按喜好找书', href: '/browse?filters=1', icon: 'BookOpen' }
-  const customIntro = display.title !== defaultDisplay.title || display.subtitle !== defaultDisplay.subtitle || display.theme !== 'coast'
+  const customIntro = !home.hero[0]?.design && (display.title !== defaultDisplay.title || display.subtitle !== defaultDisplay.subtitle || display.theme !== 'coast')
   const hero: Promo[] = home.hero.length ? (customIntro ? [intro, ...home.hero] : home.hero) : [
     intro,
     ...books.filter(book => book.chapters > 0).slice(0, 3).map((book): Promo => ({
@@ -57,6 +58,7 @@ export async function loadHome(): Promise<ContentSnapshot> {
     books,
     users: Object.fromEntries(home.entities.users.map(user => [user.id, user])),
     homeLayout: home.sections,
+    selections: home.selections,
     categories: home.categories, hero, display, promos: home.promos, announcements: home.announcements,
   }
 }

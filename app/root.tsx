@@ -10,6 +10,7 @@ import { THEME_SCRIPT } from './lib/theme-script'
 import { getApiToken, restoreApiSession, setApiToken, SESSION_KEY, TOKEN_KEY } from '@/lib/api'
 import { toast } from 'sonner'
 import { NativeRouteMotion, useNativeMotion } from '@/lib/route-motion'
+import { motionStyles } from '@/motion/tokens'
 import { resolveDark, useUIStore } from '@/services/ui.service'
 import { loadLibrary, resetLibrary, useBookService } from '@/services/book.service'
 import { useNotificationService } from '@/services/notification.service'
@@ -21,6 +22,7 @@ import { useCrossTabSync } from '@/hooks/use-cross-tab-sync'
 import { useReaderOffline } from '@/hooks/use-reader-offline'
 
 import '../src/index.css'
+import '@language-lit/material3-expressive/styles.css'
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const session = await loadSession(request)
@@ -36,6 +38,11 @@ function HydrateStores() {
   useReaderOffline()
   useEffect(() => {
     document.documentElement.dataset.hydrated = 'true'
+    if (typeof FontFace !== 'undefined') {
+      void new FontFace('Haifeng UI', 'local("Source Han Sans SC"), local("思源黑体")').load()
+        .catch(() => import('@/lib/font-loaders').then(({ loadClientFont }) => loadClientFont('sans')))
+        .catch(() => undefined)
+    }
     let cancelled = false
     Promise.all([
       Promise.resolve(useReaderService.persist.rehydrate()),
@@ -103,10 +110,18 @@ function HydrateStores() {
   return null
 }
 
+const documentStyles = {
+  ...motionStyles,
+  ...(import.meta.env.PROD && {
+    '--coast-wide': 'url("/breeze/coast-1440.webp")',
+    '--coast-small': 'url("/breeze/coast-800.webp")',
+  }),
+} as React.CSSProperties
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const nonce = useRouteLoaderData<typeof loader>('root')?.nonce
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="zh-CN" style={documentStyles} suppressHydrationWarning>
       <head>
         <meta charSet="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -136,7 +151,7 @@ export default function App() {
         <HydrateStores />
         <ViewTransitions />
         <Outlet />
-        <Toaster position="top-center" theme={resolveDark(theme) ? 'dark' : 'light'} />
+        <Toaster position="top-center" mobileOffset={{ top: 'calc(68px + env(safe-area-inset-top))' }} theme={resolveDark(theme) ? 'dark' : 'light'} />
       </TooltipProvider>
     </NativeRouteMotion.Provider>
     </InitialUser.Provider>
