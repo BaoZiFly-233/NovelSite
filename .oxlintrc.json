@@ -27,6 +27,7 @@
               "radix-ui",
               "vaul",
               "cmdk",
+              "@language-lit/material3-expressive",
               "m3-expressive-react",
               "m3-expressive-react/*"
             ],
@@ -45,7 +46,9 @@
     {
       "files": [
         "src/components/ui/**/*.tsx",
-        "src/components/coss/**/*.tsx"
+        "src/components/coss/**/*.tsx",
+        ".storybook/Controls.tsx",
+        ".storybook/LanguageLitSettings.tsx"
       ],
       "rules": {
         "no-restricted-imports": "off"

@@ -43,3 +43,4 @@ server/data/backups/
 # React Router build output
 build
 .react-router
+storybook-static
