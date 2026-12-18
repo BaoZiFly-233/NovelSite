@@ -1,16 +1,11 @@
+@layer theme, base, m3e, components, utilities;
 @import "tailwindcss";
-@import "shadcn/tailwind.css";
-@import "overlayscrollbars/overlayscrollbars.css";
 @import "./components/ui/material.css";
 @import "./components/ui/surfaces.css";
 @import "./components/ui/motion.css";
 
-/* ── 字体 ───────────────────────────────────────────────────────────────
-   UI：思源黑体 / Noto Sans SC（可变字体 100–900 字重）
-   阅读字体：思源宋体 / 霞鹜文楷 / 站酷小薇 / 马善政楷书 / 龙藏体 / 庆科黄油体
-   UI 与默认文楷全局加载，其余阅读字体由 fonts.ts 动态导入 */
-@import "@fontsource-variable/noto-sans-sc/index.css";
-@import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
+/* Storybook samples must not generate utilities in the website bundle. */
+@source not "../.storybook";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -68,17 +63,6 @@
 
   --animate-marquee: marquee var(--duration, 40s) linear infinite;
 
-  --animate-skeleton: skeleton 1.6s ease-in-out infinite;
-
-  @keyframes skeleton {
-    from {
-      background-position: 200% 0;
-    }
-    to {
-      background-position: -200% 0;
-    }
-  }
-
   @keyframes marquee {
     from {
       transform: translateX(0);
@@ -89,7 +73,7 @@
   }
 }
 
-/* ── 基础色（shadcn zinc）────────────────────────────────────────────── */
+/* ── 站点基础色────────────────────────────────────────────── */
 :root {
   --background: #ffffff;
   --foreground: #09090b;
@@ -353,7 +337,7 @@ body[data-reader], .reader-root {
   background-color: var(--reader-bg);
   color: var(--reader-fg);
 
-  /* 把站点主题变量映射到阅读主题，shadcn 组件自动跟随 */
+  /* 阅读纸张同时决定正文、工具栏和弹层的配色。 */
   --background: var(--reader-bg);
   --foreground: var(--reader-fg);
   --card: var(--reader-surface);

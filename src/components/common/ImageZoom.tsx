@@ -1,6 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { preloadOnIntent } from '@/lib/preload'
 import { cn } from '@/lib/utils'
+
+const loadViewer = () => import('@/lib/photo-viewer')
 
 export function ImageZoom({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   const viewer = useRef<import('photoswipe').default | null>(null)
@@ -10,7 +13,7 @@ export function ImageZoom({ label, children, className }: { label: string; child
     if (!image || viewer.current || trigger.hasAttribute('aria-busy')) return
     trigger.setAttribute('aria-busy', 'true')
     try {
-      const [{ createViewer }] = await Promise.all([import('@/lib/photo-viewer'), image.decode()])
+      const [{ createViewer }] = await Promise.all([loadViewer(), image.decode()])
       if (!image.isConnected) return
       const src = image.dataset.originalSrc || image.currentSrc || image.src
       const preview = image.currentSrc || image.src
@@ -23,5 +26,5 @@ export function ImageZoom({ label, children, className }: { label: string; child
       if (trigger.isConnected) toast.error('图片加载失败，请重试')
     } finally { trigger.removeAttribute('aria-busy') }
   }
-  return <button type="button" aria-label={label} aria-haspopup="dialog" className={cn('block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-2 focus-visible:outline-ring', className)} onClick={event => void open(event.currentTarget)}>{children}</button>
+  return <button type="button" aria-label={label} {...preloadOnIntent(loadViewer)} aria-haspopup="dialog" className={cn('block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-2 focus-visible:outline-ring', className)} onClick={event => void open(event.currentTarget)}>{children}</button>
 }

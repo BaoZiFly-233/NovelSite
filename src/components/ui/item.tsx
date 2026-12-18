@@ -1,14 +1,9 @@
-import { Slot } from 'radix-ui'
 import type * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 import { Separator } from '@/components/ui/separator'
 
-/**
- * Item：密集列表行（shadcn item 风格）
- * 榜单、书架、动态侧栏、更新列表都用它拼，保证全站行高与间距一致。
- */
 const itemVariants = cva('group/item flex w-full items-center gap-3 rounded-md border border-transparent text-sm transition-colors', {
   variants: {
     variant: {
@@ -29,11 +24,9 @@ function Item({
   className,
   variant,
   size,
-  asChild = false,
   ...props
-}: React.ComponentProps<'div'> & VariantProps<typeof itemVariants> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : 'div'
-  return <Comp data-slot="item" className={cn(itemVariants({ variant, size }), className)} {...props} />
+}: React.ComponentProps<'div'> & VariantProps<typeof itemVariants>) {
+  return <div data-slot="item" className={cn(itemVariants({ variant, size }), className)} {...props} />
 }
 
 function ItemGroup({ className, ...props }: React.ComponentProps<'div'>) {

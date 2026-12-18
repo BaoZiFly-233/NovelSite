@@ -1,4 +1,4 @@
-import { Chip } from 'm3-expressive-react/Chip'
+import { Chip } from '@language-lit/material3-expressive'
 
 interface FilterChipProps {
   label: string
@@ -7,5 +7,5 @@ interface FilterChipProps {
 }
 
 export function FilterChip({ label, selected, onClick }: FilterChipProps) {
-  return <Chip className="breeze-m3 filter-choice" variant="filter" label={label} selected={selected} onClick={onClick} />
+  return <Chip className="breeze-m3 filter-choice" kind="filter" shape="expressive" selected={selected} onSelectedChange={onClick}>{label}</Chip>
 }

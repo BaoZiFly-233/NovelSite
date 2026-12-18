@@ -1,4 +1,4 @@
-import { IconButton as MaterialIconButton } from 'm3-expressive-react/IconButton'
+import { IconButton as MaterialIconButton } from '@language-lit/material3-expressive'
 import type { ReactNode } from 'react'
 
 import { animateOwned } from '@/motion/session'
@@ -11,7 +11,7 @@ interface IconButtonProps {
   onClick: () => void
 }
 
-export function IconButton({ label, onClick, ...props }: IconButtonProps) {
+export function IconButton({ label, onClick, icon, ...props }: IconButtonProps) {
   return <MaterialIconButton {...props} className="breeze-m3 shrink-0" variant="tonal" title={label} aria-label={label}
     onClick={event => {
       const mode = document.documentElement.dataset.motion
@@ -20,5 +20,5 @@ export function IconButton({ label, onClick, ...props }: IconButtonProps) {
           { duration: motionTokens.duration.flight * 1000, easing: 'ease-out' })
       }
       onClick()
-    }} />
+    }}>{icon}</MaterialIconButton>
 }

@@ -1,19 +1,22 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
-import { OverlayScrollbars } from 'overlayscrollbars'
+import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
+import type { OverlayScrollbars } from 'overlayscrollbars'
+import { useOpened } from '@/hooks/use-opened'
+import { loadAuth, loadSearch } from './panel-loaders'
 import { useReaderPaper } from '@/hooks/use-reader-paper'
 import { Outlet, useLocation, useNavigation } from 'react-router'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { RouteSkeleton } from '@/components/common/RouteSkeleton'
 import { usePageMotion } from '@/lib/route-motion'
+import { useProgressiveMotion } from '@/motion/progressive'
 import { useNotificationStream } from '@/hooks/use-notification-stream'
 import { applyTheme, useUIStore } from '@/services/ui.service'
 import './breeze.css'
 import { Footer } from './Footer'
 import { Navbar } from './Navbar'
 
-const AuthDialog = lazy(() => import('./AuthDialog').then(module => ({ default: module.AuthDialog })))
-const SearchCommand = lazy(() => import('./SearchCommand').then(module => ({ default: module.SearchCommand })))
+const AuthDialog = lazy(loadAuth)
+const SearchCommand = lazy(loadSearch)
 
 export function PageFallback() {
   return (
@@ -44,12 +47,11 @@ export function AppShell() {
   const commandOpen = useUIStore(state => state.commandOpen)
   const setCommandOpen = useUIStore(state => state.setCommandOpen)
   const authOpen = useUIStore(state => state.authOpen)
-  const [searchMounted, setSearchMounted] = useState(false)
-  const [authMounted, setAuthMounted] = useState(false)
+  const searchMounted = useOpened(commandOpen)
+  const authMounted = useOpened(authOpen)
 
+  useProgressiveMotion()
   useNotificationStream()
-  useEffect(() => { if (commandOpen) setSearchMounted(true) }, [commandOpen])
-  useEffect(() => { if (authOpen) setAuthMounted(true) }, [authOpen])
 
   // 全站搜索快捷键始终可用；面板本身按需加载。
   useEffect(() => {
@@ -67,15 +69,21 @@ export function AppShell() {
   useEffect(() => {
     const enabled = window.matchMedia('(any-pointer: fine) and (forced-colors: none)')
     let scrollbar: OverlayScrollbars | undefined
+    let disposed = false
     const sync = () => {
-      scrollbar?.destroy()
-      scrollbar = enabled.matches ? OverlayScrollbars({ target: document.body, cancel: { body: null } }, {
-        scrollbars: { theme: 'os-haifeng', clickScroll: 'instant', dragScroll: true },
-      }) : undefined
+      if (!enabled.matches) {
+        scrollbar?.destroy()
+        scrollbar = undefined
+        return
+      }
+      void import('./scrollbars').then(({ mountScrollbars }) => {
+        if (!disposed && enabled.matches && !scrollbar) scrollbar = mountScrollbars()
+      }).catch(() => undefined)
     }
     sync()
     enabled.addEventListener('change', sync)
     return () => {
+      disposed = true
       enabled.removeEventListener('change', sync)
       scrollbar?.destroy()
     }
@@ -97,7 +105,7 @@ export function AppShell() {
 
   if (isReader) {
     return (
-      <main ref={pageRef}>
+      <main ref={pageRef} data-route-content="">
         {pending}
         <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>
           <Outlet />
@@ -114,9 +122,9 @@ export function AppShell() {
       </div>
       {pending}
       <Navbar />
-      <main ref={pageRef} className={home ? 'flex-1' : 'breeze-width breeze-page flex-1'}>
+      <main ref={pageRef} data-route-content="" className="flex min-w-0 flex-1 flex-col">
         <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>
-          <Outlet />
+          {home ? <Outlet /> : <div className="breeze-width breeze-page flex-1"><Outlet /></div>}
         </Suspense>
       </main>
       <Footer />

@@ -1,6 +1,7 @@
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { SelectionLine } from "@/motion/SelectionLine";
 import {
   type SegmentedControlSize,
   segmentedControlIndicatorSurfaceClassName,
@@ -52,20 +53,21 @@ export function TabsList({
       )}
       data-size={size}
       data-slot="tabs-list"
+      data-variant={variant}
       {...props}
     >
       <TabsListContext.Provider value={size}>
         {children}
       </TabsListContext.Provider>
-      <TabsPrimitive.Indicator
-        className={cn(
-          "absolute bottom-0 left-0 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-(--active-tab-bottom) transition-[width,translate] duration-200 ease-in-out motion-reduce:transition-none",
-          variant === "underline"
-            ? "z-10 bg-primary data-[orientation=horizontal]:h-0.5 data-[orientation=vertical]:w-0.5 data-[orientation=vertical]:-translate-x-px data-[orientation=horizontal]:translate-y-px"
-            : cn("-z-1", segmentedControlIndicatorSurfaceClassName),
-        )}
-        data-slot="tab-indicator"
-      />
+      {variant === "underline" ? <SelectionLine /> : (
+        <TabsPrimitive.Indicator
+          className={cn(
+            "absolute bottom-0 left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-(--active-tab-bottom) transition-[width,translate] duration-200 ease-in-out motion-reduce:transition-none",
+            segmentedControlIndicatorSurfaceClassName,
+          )}
+          data-slot="tab-indicator"
+        />
+      )}
     </TabsPrimitive.List>
   );
 }
@@ -73,6 +75,7 @@ export function TabsList({
 export function TabsTab({
   className,
   size,
+  children,
   ...props
 }: TabsPrimitive.Tab.Props & {
   size?: TabsSize;
@@ -91,7 +94,9 @@ export function TabsTab({
       data-size={resolvedSize}
       data-slot="tabs-tab"
       {...props}
-    />
+    >
+      <span data-line-label="" className="inline-flex items-center gap-[inherit]">{children}</span>
+    </TabsPrimitive.Tab>
   );
 }
 

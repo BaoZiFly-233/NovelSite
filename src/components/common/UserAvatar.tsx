@@ -1,73 +1,45 @@
 import { useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
-
+import { assetUrl } from '@/lib/api'
+import { ProgressiveImage } from './ProgressiveImage'
 import { cn } from '@/lib/utils'
 import type { User } from '@/types'
 
-const SIZES = { xs: 24, sm: 32, md: 40, lg: 56, xl: 96 } as const
+const SIZES = { xs: 'size-6', sm: 'size-8', md: 'size-10', lg: 'size-14', xl: 'size-24' } as const
 
 interface UserAvatarProps {
-  user?: Pick<User, 'id' | 'name' | 'hue'> & { avatarUrl?: string } | null
+  user?: Pick<User, 'id' | 'name'> & { avatarUrl?: string | null } | null
   size?: keyof typeof SIZES
   className?: string
   link?: boolean
 }
 
-/** 头像：有 avatarUrl 时用真实图片，加载失败或未设置时回退到 hue 渐变 + 首字 */
+function DefaultAvatar() {
+  return <svg aria-hidden="true" viewBox="0 0 40 40" fill="currentColor" className="size-full! text-[#72727a] dark:text-[#b8b8c0]">
+    <circle cx="20" cy="14" r="6.5" />
+    <path d="M7.5 30c0-4.7 7.5-7.25 12.5-7.25S32.5 25.3 32.5 30a2.5 2.5 0 0 1-2.5 2.5H10A2.5 2.5 0 0 1 7.5 30Z" />
+  </svg>
+}
+
+function AvatarImage({ src }: { src: string }) {
+  const [failed, setFailed] = useState<string>()
+  if (failed === src) return <DefaultAvatar />
+  return <ProgressiveImage src={src} alt="" draggable={false} loading="lazy" decoding="async" className="size-full object-cover"
+    ref={image => { if (image?.complete && image.getAttribute('src') === src && image.currentSrc && !image.naturalWidth) setFailed(src) }}
+    onUnavailable={() => setFailed(src)} onError={event => { if (event.currentTarget.getAttribute('src') === src) setFailed(src) }} />
+}
+
 export function UserAvatar({ user, size = 'md', className, link = false }: UserAvatarProps) {
-  const px = SIZES[size]
-  const hue = user?.hue ?? 30
-  const [failedUrl, setFailedUrl] = useState<string | null>(null)
-  const imageFailed = !!user?.avatarUrl && failedUrl === user.avatarUrl
-
-  if (user?.avatarUrl && !imageFailed) {
-    const image = (
-      <img
-        src={user.avatarUrl}
-        alt={`${user.name} 的头像`}
-        width={px}
-        height={px}
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        onError={() => setFailedUrl(user.avatarUrl ?? null)}
-        style={{ width: px, height: px }}
-        className={cn(
-          'shrink-0 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15',
-          className,
-        )}
-      />
-    )
-    if (!link) return image
-    return (
-      <Link to={`/u/${user.id}`} className="inline-flex shrink-0" aria-label={user.name}>
-        {image}
-      </Link>
-    )
-  }
-
+  const linked = link && !!user?.id
   const avatar = (
-    <span
-      style={{
-        width: px,
-        height: px,
-        fontSize: Math.round(px * 0.42),
-        background: `linear-gradient(135deg, hsl(${hue} 56% 56%), hsl(${(hue + 40) % 360} 48% 36%))`,
-      }}
-      className={cn(
-        'relative inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white select-none',
-        'ring-1 ring-black/10 after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-inset after:ring-white/25',
-        className,
-      )}
-      aria-hidden="true"
-    >
-      {user?.name?.slice(0, 1) ?? '？'}
+    <span data-user-avatar="" role={linked ? undefined : 'img'} aria-hidden={linked || undefined}
+      aria-label={linked ? undefined : user ? `${user.name} 的头像` : '默认头像'}
+      className={cn('relative inline-flex shrink-0 overflow-hidden rounded-full bg-[#e4e4e9] align-middle select-none dark:bg-[#39393f]', SIZES[size], className)}>
+      {user?.avatarUrl ? <AvatarImage key={user.id} src={assetUrl(user.avatarUrl)} /> : <DefaultAvatar />}
     </span>
   )
-  if (!link || !user) return avatar
-  return (
-    <Link to={`/u/${user.id}`} className="inline-flex shrink-0" aria-label={user.name}>
-      {avatar}
-    </Link>
-  )
+  if (!linked) return avatar
+  return <Link to={`/u/${user.id}`} className="inline-flex shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-primary" aria-label={user.name}>
+    {avatar}
+  </Link>
 }

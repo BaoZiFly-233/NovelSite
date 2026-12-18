@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { cn } from "cn"
-import { Dialog } from "radix-ui"
+import * as Dialog from "@radix-ui/react-dialog"
 import { Drawer as DrawerPrimitive } from "vaul"
 
 function Drawer({

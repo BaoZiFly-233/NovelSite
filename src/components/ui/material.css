@@ -1,36 +1,33 @@
-@import "m3-expressive-react/tokens.css" layer(base);
-
-.breeze-m3 {
-  --md-sys-color-primary: var(--primary);
-  --md-sys-color-on-primary: var(--primary-foreground);
-  --md-sys-color-primary-container: color-mix(in oklab, var(--primary) 22%, var(--background));
-  --md-sys-color-on-primary-container: var(--foreground);
-  --md-sys-color-secondary: var(--primary);
-  --md-sys-color-on-secondary: var(--primary-foreground);
-  --md-sys-color-secondary-container: color-mix(in oklab, var(--primary) 17%, var(--background));
-  --md-sys-color-on-secondary-container: color-mix(in oklab, var(--primary) 35%, var(--foreground));
-  --md-sys-color-surface: var(--background);
-  --md-sys-color-on-surface: var(--foreground);
-  --md-sys-color-on-surface-variant: var(--foreground);
-  --md-sys-color-surface-container: var(--muted);
-  --md-sys-color-surface-container-highest: var(--muted);
-  --md-sys-color-outline: var(--muted-foreground);
-  --md-sys-color-outline-variant: color-mix(in oklab, var(--foreground) 22%, transparent);
-  --md-sys-color-inverse-surface: var(--foreground);
-  --md-sys-color-inverse-on-surface: var(--background);
-  --md-sys-typescale-label-large-font: var(--font-sans);
-  --md-sys-typescale-label-large-tracking: 0;
-  --md-focus-ring-color: var(--ring);
+:root, body[data-reader], .reader-root {
+  --m3e-ref-typeface-plain: var(--font-sans);
+  --m3e-ref-typeface-brand: var(--font-sans);
+  --m3e-sys-color-primary: var(--primary);
+  --m3e-sys-color-on-primary: var(--primary-foreground);
+  --m3e-sys-color-primary-container: color-mix(in oklab, var(--primary) 21%, var(--background));
+  --m3e-sys-color-on-primary-container: var(--foreground);
+  --m3e-sys-color-secondary: var(--primary);
+  --m3e-sys-color-on-secondary: var(--primary-foreground);
+  --m3e-sys-color-secondary-container: color-mix(in oklab, var(--primary) 16%, var(--popover));
+  --m3e-sys-color-on-secondary-container: color-mix(in oklab, var(--primary) 55%, var(--foreground));
+  --m3e-sys-color-surface: var(--background);
+  --m3e-sys-color-on-surface: var(--foreground);
+  --m3e-sys-color-on-surface-variant: var(--muted-foreground);
+  --m3e-sys-color-surface-container: var(--muted);
+  --m3e-sys-color-surface-container-high: var(--muted);
+  --m3e-sys-color-surface-container-highest: var(--m3e-sys-color-secondary-container);
+  --m3e-sys-color-outline: var(--muted-foreground);
+  --m3e-sys-color-outline-variant: var(--border);
+  --m3e-sys-color-inverse-surface: var(--foreground);
+  --m3e-sys-color-inverse-on-surface: var(--background);
 }
 
-.breeze-m3.filter-choice {
-  --md-sys-shape-corner-small: 24px;
-  height: 36px;
+.hf-slider { display: flex; min-width: 0; }
+.hf-slider .m3e-slider { width: 100%; }
+:root[data-motion=full] .hf-slider:not([data-dragging]) .m3e-slider__thumb-anchor {
+  transition: left 160ms var(--motion-enter), inset-inline-start 160ms var(--motion-enter);
 }
-.breeze-m3.filter-choice:has([aria-pressed='true']) {
-  --md-sys-shape-corner-small: 12px;
-  --md-sys-typescale-label-large-weight: 600;
-}
+.filter-choice { min-height: 36px; }
 @media (pointer: coarse) {
-  .breeze-m3.filter-choice { height: 44px; }
+  .filter-choice { min-height: 44px; }
 }
+.m3e-button__icon svg.lucide, .m3e-icon-button__container svg.lucide { fill: none; }

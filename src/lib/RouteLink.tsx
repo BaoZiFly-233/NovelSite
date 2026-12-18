@@ -1,15 +1,15 @@
 import { useContext, type RefAttributes } from 'react'
 import { Link, NavLink, useLocation, type LinkProps, type NavLinkProps } from 'react-router'
 
-import { isChapterTurn, markCoverTransition, NativeRouteMotion } from './route-motion'
+import { markCoverTransition, NativeRouteMotion } from './route-motion'
+import { isPageChange } from '@/motion/navigation'
 
 /** Keep React Router in charge of click handling, prefetch and history. */
 export function RouteLink({ to, onClick, viewTransition = true, reloadDocument, ...props }: LinkProps & RefAttributes<HTMLAnchorElement>) {
   const nativeMotion = useContext(NativeRouteMotion)
   const location = useLocation()
-  const hasHash = typeof to === 'string' ? to.includes('#') : Boolean(to.hash)
   const useDocumentNavigation = reloadDocument || (props.download != null && props.download !== false)
-  const enabled = nativeMotion && viewTransition && !hasHash && !useDocumentNavigation && !isChapterTurn(location.pathname, to)
+  const enabled = nativeMotion && viewTransition && !useDocumentNavigation && isPageChange(location.pathname, to)
 
   return <Link {...props} to={to} reloadDocument={useDocumentNavigation} viewTransition={enabled} onClick={(event) => {
     onClick?.(event)
@@ -28,6 +28,7 @@ export function RouteLink({ to, onClick, viewTransition = true, reloadDocument, 
 }
 
 export function RouteNavLink({ viewTransition = true, ...props }: NavLinkProps) {
-  const enabled = useContext(NativeRouteMotion) && viewTransition
+  const location = useLocation()
+  const enabled = useContext(NativeRouteMotion) && viewTransition && isPageChange(location.pathname, props.to)
   return <NavLink {...props} viewTransition={enabled} />
 }

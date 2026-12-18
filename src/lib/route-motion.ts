@@ -3,7 +3,9 @@ import { useLocation, useNavigate, useNavigationType, useViewTransitionState, ty
 
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useUIStore } from '@/services/ui.service'
-import { motionTokens } from '@/motion/tokens'
+import { motionTokens, standardEase } from '@/motion/tokens'
+import { historyIndex, isChapterTurn, isPageChange, routeSlide } from '@/motion/navigation'
+import { animateOwned } from '@/motion/session'
 
 export const NativeRouteMotion = createContext(false)
 
@@ -13,8 +15,7 @@ export type ResolvedMotion = 'full' | 'off'
 export function useMotionMode(): ResolvedMotion {
   const preference = useUIStore(state => state.motion)
   const systemReduced = useMediaQuery('(prefers-reduced-motion: reduce)')
-  if (preference === 'off') return 'off'
-  if (preference === 'system' && systemReduced) return 'off'
+  if (preference === 'off' || systemReduced) return 'off'
   return 'full'
 }
 
@@ -97,7 +98,7 @@ function flyCover(cover: HTMLElement, from: DOMRect, end: DOMRect, imageSrc?: st
   animation = layer.animate([
     { transform: `translate(${from.left - end.left}px, ${from.top - end.top}px) scale(${from.width / end.width}, ${from.height / end.height})` },
     { transform: 'none' },
-  ], { duration: motionTokens.duration.flight * 1000, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+  ], { duration: motionTokens.duration.flight * 1000, easing: standardEase })
   void animation.finished.then(release, release)
   window.addEventListener('resize', cancel)
   window.addEventListener('wheel', cancel, { passive: true })
@@ -133,34 +134,29 @@ export function markCoverTransition(cover: HTMLElement | null, key: string) {
 export function useRouteNavigate() {
   const navigate = useNavigate()
   const enabled = useContext(NativeRouteMotion)
-  return useCallback((to: To, options?: NavigateOptions) => navigate(to, {
-    ...options,
-    // Chapter changes keep the reader chrome fixed. Only the article should move.
-    viewTransition: enabled && (options?.viewTransition ?? true) && !isChapterTurn(window.location.pathname, to),
-  }), [navigate, enabled])
-}
-
-export function isChapterTurn(from: string, to: To) {
-  const path = typeof to === 'string' ? to : to.pathname
-  return from.startsWith('/read/') && path?.startsWith('/read/')
+  return useCallback((to: To, options?: NavigateOptions) => {
+    const viewTransition = enabled && options?.viewTransition !== false && isPageChange(window.location.pathname, to)
+    return navigate(to, { ...options, viewTransition })
+  }, [navigate, enabled])
 }
 
 /** Animate the committed outlet, never a duplicate React tree or an initial SSR render. */
 export function usePageMotion(pathname: string) {
   const ref = useRef<HTMLElement>(null)
-  const { key } = useLocation()
-  const previous = useRef({ pathname, key })
+  const { key, hash } = useLocation()
+  const previous = useRef<{ pathname: string; key: string; index?: number }>({ pathname, key })
+  const alternate = useRef(false)
   const detailRect = useRef<DOMRect | undefined>(undefined)
   const detailImage = useRef<string | undefined>(undefined)
   const chapter = useRef<number | undefined>(undefined)
   const mode = useMotionMode()
   const action = useNavigationType()
   const transitioning = useViewTransitionState(pathname)
-  const onCommit = useEffectEvent((from: string, fromKey: string, previousChapter?: number) => {
+  const onCommit = useEffectEvent((from: string, fromKey: string, previousChapter?: number, previousIndex?: number) => {
     const reading = pathname.startsWith('/read/')
     const turning = isChapterTurn(from, pathname)
     const target = reading ? ref.current?.querySelector('article') ?? ref.current : ref.current
-    if (!target || mode === 'off') return
+    if (!target || mode === 'off' || hash) return
 
     const origin = origins.get(fromKey)
     const destination = action === 'POP' ? origins.get(key) : undefined
@@ -177,9 +173,15 @@ export function usePageMotion(pathname: string) {
       startImage = detailImage.current
       if (cover?.closest('[inert]') || !startRect || !visible(startRect)) cover = undefined
     }
-    const direction = previousChapter !== undefined && Number(target.dataset.chapterIndex) < previousChapter ? -1 : 1
-    const returning = action === 'POP' || from.startsWith('/read/') || (from.startsWith('/book/') && !reading)
-    const distance = returning ? -8 : 10
+    const slide = routeSlide(from, pathname, action === 'POP', previousIndex, previous.current.index)
+    const direction = turning ? (previousChapter !== undefined && Number(target.dataset.chapterIndex) < previousChapter ? -1 : 1) : slide.direction
+    const distance = direction * (turning ? 28 : Math.min(128, Math.max(32, window.innerWidth * 0.1)))
+    const duration = (turning ? motionTokens.duration.chapter : slide.duration) * 1000
+    const root = document.documentElement
+    if (transitioning) {
+      root.style.setProperty('--route-offset', distance + 'px')
+      root.style.setProperty('--route-time', duration + 'ms')
+    }
     let animation: Animation | undefined
     let cancelFlight: (() => void) | undefined
     let frame: number | undefined
@@ -187,16 +189,22 @@ export function usePageMotion(pathname: string) {
     const enter = () => {
       if (cancelled || animation || !target.isConnected) return
       if (cover && startRect) cancelFlight = flyCover(cover, startRect, cover.getBoundingClientRect(), startImage)
-      const start: Keyframe = { opacity: 0.18 }
-      if (!cancelFlight) start.transform = turning ? `translateX(${direction * 8}px)` : `translateY(${distance}px)`
-      animation = target.animate?.([start, { opacity: 1, transform: 'none' }], {
-        duration: turning ? 160 : reading ? 240 : 220,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      })
+      if (typeof target.animate !== 'function') return
+      animation = animateOwned(target, 'route', [
+        { transform: `translateX(${distance}px)` },
+        { transform: 'none' },
+      ], { duration, easing: standardEase })
     }
 
     // Capability alone does not mean this particular navigation got a snapshot.
+    let released = false
     const release = () => {
+      if (released) return
+      released = true
+      if (transitioning) {
+        root.style.removeProperty('--route-offset')
+        root.style.removeProperty('--route-time')
+      }
       cover?.removeAttribute('data-cover-return')
       cover?.removeAttribute('data-cover-target')
     }
@@ -222,7 +230,7 @@ export function usePageMotion(pathname: string) {
       }
       const active = (document as Document & { activeViewTransition?: ViewTransition | null }).activeViewTransition
       if (active) {
-        void active.ready.catch(enter)
+        void active.ready.catch(() => { release(); enter() })
         void active.finished.then(release, release)
         return
       }
@@ -258,11 +266,15 @@ export function usePageMotion(pathname: string) {
 
   useLayoutEffect(() => {
     const from = previous.current
-    previous.current = { pathname, key }
+    previous.current = { pathname, key, index: historyIndex() }
+    if (from.pathname !== pathname) {
+      alternate.current = !alternate.current
+      ref.current?.toggleAttribute('data-route-alt', alternate.current)
+    }
     const previousChapter = chapter.current
     const article = ref.current?.querySelector('article')
     chapter.current = article?.dataset.chapterIndex ? Number(article.dataset.chapterIndex) : undefined
-    const cleanup = from.pathname !== pathname ? onCommit(from.pathname, from.key, previousChapter) : undefined
+    const cleanup = from.pathname !== pathname ? onCommit(from.pathname, from.key, previousChapter, from.index) : undefined
     const capture = () => {
       const cover = ref.current?.querySelector<HTMLElement>('[data-detail-cover]')
       if (!cover) return

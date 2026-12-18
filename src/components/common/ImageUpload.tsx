@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { uploadImage } from '@/lib/api'
+import { UserAvatar } from './UserAvatar'
 
 interface ImageUploadProps {
   value?: string
@@ -39,7 +40,7 @@ export function ImageUpload({
   }
 
   const handleFile = async (file: File | undefined) => {
-    if (!file || disabled) return
+    if (!file || disabled || uploading) return
     setError('')
     setUploading(true)
     try {
@@ -71,15 +72,23 @@ export function ImageUpload({
           e.currentTarget.value = ''
         }}
       />
-      {value ? (
+      {shape === 'avatar' ? (
+        <div className="flex flex-col items-start gap-2" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
+          <button type="button" onClick={pick} disabled={disabled || uploading} aria-label={value ? '更换头像' : '上传头像'}
+            className="relative inline-flex cursor-pointer rounded-full focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60">
+            <UserAvatar user={{ id: '', name: label, avatarUrl: value }} size="xl" />
+            <span className="absolute right-0 bottom-0 grid size-8 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background">
+              {uploading ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
+            </span>
+          </button>
+          {value && <Button type="button" size="sm" variant="ghost" disabled={disabled || uploading} onClick={() => onChange('')}>恢复默认</Button>}
+        </div>
+      ) : value ? (
         <div className="relative inline-flex">
           <img
             src={value}
             alt={label}
-            className={cn(
-              'border border-border bg-muted object-cover',
-              shape === 'avatar' ? 'size-24 rounded-full' : 'aspect-[2/3] w-[150px] rounded-md',
-            )}
+            className="aspect-[2/3] w-[150px] rounded-md border border-border bg-muted object-cover"
           />
           <Button
             type="button"
@@ -120,7 +129,7 @@ export function ImageUpload({
           onDrop={onDrop}
           className={cn(
             'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted/30 text-center transition-colors hover:bg-muted/60',
-            shape === 'avatar' ? 'size-24 rounded-full' : 'aspect-[2/3] w-[150px]',
+            'aspect-[2/3] w-[150px]',
             dragging && 'border-primary bg-primary/5',
             (disabled || uploading) && 'pointer-events-none opacity-60',
           )}

@@ -6,24 +6,36 @@ export const motionTokens = {
     enter: 0.22,
     layout: 0.28,
     flight: 0.32,
+    route: 0.28,
+    back: 0.26,
+    chapter: 0.2,
   },
   ease: {
     standard: [0.22, 1, 0.36, 1],
     leave: [0.4, 0, 1, 1],
     shape: [0.2, 1.32, 0.36, 1],
   },
+  loading: {
+    indicatorMs: 180,
+    maxStaggerMs: 180,
+    stepMs: 35,
+    fadeMs: 320,
+    replaceMs: 220,  },
   carousel: {
     intervalMs: 5500,
     scrollTimeoutMs: 1200,
   },
-  list: {
-    staggerSeconds: 0.024,
-    exitDelaySeconds: 0,
-  },
 } as const
 
-export const listMotion = {
-  initial: { opacity: 0, y: 9 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -5, transition: { duration: motionTokens.duration.exit, ease: motionTokens.ease.leave } },
+export const standardEase = 'cubic-bezier(' + motionTokens.ease.standard.join(',') + ')'
+
+export const motionStyles = {
+  '--motion-enter': standardEase,
+  '--motion-leave': 'cubic-bezier(' + motionTokens.ease.leave.join(',') + ')',
+  '--shape-ease': 'cubic-bezier(' + motionTokens.ease.shape.join(',') + ')',
+  '--motion-fade': motionTokens.loading.fadeMs + 'ms',
+  '--motion-indicator': motionTokens.loading.indicatorMs + 'ms',
+  '--motion-tabs': motionTokens.duration.enter + 's',
+  '--motion-flight': motionTokens.duration.flight + 's',
+  '--motion-layout': motionTokens.duration.layout + 's',
 }

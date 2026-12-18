@@ -115,10 +115,10 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 .catalog-header form > :first-child { border-radius: 14px; background: var(--wash); border-color: transparent; box-shadow: none; }
 .catalog-header form > :first-child:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb,var(--sea) 20%,transparent); }
 .library-catalog .library-genres { border-color: var(--border); }
-.catalog-format, .breeze-heading [data-slot='tabs-list'] { background: color-mix(in srgb, var(--quiet) 11%, transparent); padding: 3px; border-radius: 13px; }
+.catalog-format { background: color-mix(in srgb, var(--quiet) 11%, transparent); padding: 3px; border-radius: 13px; }
 .catalog-format a { border-radius: 10px; font-size: 14px; color: var(--quiet); padding-inline: 15px; }
-.catalog-format a[aria-current], .breeze-heading [data-active] { color: var(--ink); font-weight: 600; }
-.catalog-format [data-slot='segmented-control-indicator'], .breeze-heading [data-slot='tab-indicator'] { background: var(--card); border-radius: 10px; box-shadow: 0 1px 4px #142f4a24, 0 0 1px #142f4a21; }
+.catalog-format a[aria-current] { color: var(--ink); font-weight: 600; }
+.catalog-format [data-slot='segmented-control-indicator'] { background: var(--card); border-radius: 10px; box-shadow: 0 1px 4px #142f4a24, 0 0 1px #142f4a21; }
 .library-genres a { font-weight: 500; }
 .catalog-tags { display: flex; overflow-x: auto; gap: 8px; padding-bottom: 18px; }
 .catalog-tags a { flex-shrink: 0; border-radius: 12px; background: var(--wash); color: var(--quiet); font-size: 13px; padding: 7px 12px; }
@@ -141,13 +141,17 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 @media (min-width: 640px) {
   .library-banner { background-size: auto, min(65%, 590px) auto; }
 }
+:root { --coast-art: var(--coast-wide, url('/breeze/coast.webp')); }
+@media (max-width: 960px) {
+  :root { --coast-art: var(--coast-small, url('/breeze/coast.webp')); }
+}
 .breeze-coast {
   opacity: var(--backdrop-opacity, .85);
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: url('/breeze/coast.webp') center / 100% 100% no-repeat;
+  background: var(--coast-art) center / 100% 100% no-repeat;
   mask-image: linear-gradient(to right, black, #000e calc(50% - var(--page-width) / 2 - 5%), #0003 calc(50% - var(--page-width) / 2 + 4%), #0001 50%, #0003 calc(50% + var(--page-width) / 2 - 4%), #000e calc(50% + var(--page-width) / 2 + 5%), black);
   transition: filter .4s;
 }
@@ -203,13 +207,13 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 }
 .breeze-logo .haifeng-wordmark { font-size: 30px; gap: 9px; }
 .dark .haifeng-wordmark { padding: 3px 10px 3px 7px; border-radius: 12px; background: #ebf5ff; }
-.breeze-header nav { display: flex; margin-left: 26px; gap: 3px; height: 100%; align-items: center; }
+.breeze-header nav { position: relative; display: flex; margin-left: 26px; gap: 3px; height: 100%; align-items: center; }
 .breeze-header nav a { position: relative; display: flex; align-items: center; font-weight: 500; font-size: 15px; white-space: nowrap; }
 .breeze-header nav [aria-current] { color: var(--sea); font-weight: 700; }
 @media (min-width: 768px) {
   .breeze-header nav a { height: 42px; justify-content: center; gap: 7px; padding-inline: 14px; border-radius: 12px; }
   .breeze-header nav a:hover { background: color-mix(in srgb, var(--sea) 7%, transparent); }
-  .breeze-header nav [aria-current] { background: color-mix(in srgb, var(--sea) 15%, var(--paper)); border-radius: 24px; }
+  .breeze-header .selection-line { bottom: 7px; }
   :root[data-motion='full'] .breeze-header nav a { transition: background-color 180ms, color 160ms, border-radius 320ms var(--shape-ease); }
 }
 .breeze-search {
@@ -256,14 +260,13 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 .account-menu [data-slot='dropdown-menu-item']:not([data-variant='destructive'])[data-highlighted] {
   background: color-mix(in oklab,var(--primary) 10%,var(--popover)); color: var(--primary);
 }
-.notification-popover { max-height: var(--radix-popover-content-available-height); overflow-y: auto; overscroll-behavior: contain; }
+.notification-popover { max-height: var(--available-height); overflow-y: auto; overscroll-behavior: contain; }
 .notification-popover > * { flex-shrink: 0; }
 .notification-popover .notification-list, .notification-popover [data-slot='scroll-area-viewport'] {
-  max-height: min(400px, max(64px, calc(var(--radix-popover-content-available-height) - 164px)));
+  max-height: min(400px, max(64px, calc(var(--available-height) - 164px)));
   overscroll-behavior: contain;
 }
-.notification-popover [data-slot='tabs-list'] { width: calc(100% - 24px); border-radius: 22px; background: color-mix(in srgb,var(--primary) 8%,var(--popover)); }
-.notification-popover :is([data-slot='tab-indicator'],[data-slot='tabs-tab']) { border-radius: 18px; }
+.notification-popover [data-slot='tabs-list'] { width: calc(100% - 24px); }
 .notification-popover [data-slot='tabs-tab'] { height: 36px; flex: 1; padding-inline: 16px; }
 :root[data-motion='full'] .breeze-actions :is(.breeze-tool,.breeze-search),
 :root[data-motion='full'] .account-menu [data-slot='dropdown-menu-item'] {
@@ -370,7 +373,7 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
   border-radius: 10px;
   box-shadow: 0 5px 10px #263d5321, 0 0 0 1px #2538470d;
 }
-.library-art { position: relative; border-radius: 10px; }
+.library-art { position: relative; border-radius: 10px; background-color: var(--muted); }
 .library-art::after { content: ''; pointer-events: none; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg,#00102326, transparent 3%,#fff2 4%,transparent 7%); }
 .library-art > span { position: absolute; display: flex; align-items: center; gap: 4px; padding: 4px 7px; font: 500 11px/1.2 var(--font-sans); border-radius: 7px; }
 .library-length { right: 7px; bottom: 7px; color: white; background: #0a162bc2; backdrop-filter: blur(8px); }
@@ -399,10 +402,6 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 .breeze-rank:nth-of-type(-n+3) b { color: #e48b2b; }
 .breeze-rank:first-of-type b { color: #e45f7c; }
 .breeze footer { color: var(--quiet); }
-/* Featured cards use one scoped Motion lifecycle. Other catalog routes retain
-   the cheap CSS enter transition, never stacked on a Motion-controlled grid. */
-.catalog-results { transition: translate 340ms var(--motion-enter), opacity 210ms ease-out; }
-@starting-style { .catalog-results { translate: 0 9px; opacity: .35; } }
 :root[data-motion='full'] :is(.breeze-categories a,.breeze-lead aside a,.breeze-more,.catalog-format a) { transition: scale 280ms var(--shape-ease), color 160ms, background-color 180ms; }
 :root[data-motion='full'] :is(.breeze-categories a,.breeze-lead aside a,.breeze-more,.catalog-format a):active { scale: .96; transition-duration: 85ms; }
 :root[data-motion='full'] .library-book:active .library-art { transform: scale(.965); transition-duration: 95ms; }
@@ -420,7 +419,7 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
 }
 @media (min-width: 768px) and (max-width: 1100px) {
   .breeze-header nav a { font-size: 14px; padding-inline: 9px; gap: 5px; }
-  .breeze-header nav a:not([aria-current]) svg { display: none; }
+  .breeze-header nav a svg { display: none; }
   .breeze-lead aside small { margin-top: 6px; }
   .breeze-paper:not(.breeze-categories) { padding: 16px; }
 }
@@ -451,23 +450,10 @@ html:has(.breeze-header) { scroll-padding-top: 76px; }
     box-shadow: 0 -1px 10px #213b5715;
   }
   .breeze-header nav a { flex: 1; flex-direction: column; font-size: 11px; gap: 3px; }
-  .breeze-header nav a::before {
-    content: '';
-    position: absolute;
-    top: -4px;
-    width: min(52px, 90%);
-    height: 26px;
-    border-radius: 20px;
-    background: color-mix(in oklab, var(--primary) 16%, transparent);
-    opacity: 0;
-    scale: .55 1;
-  }
-  .breeze-header nav svg { position: relative; }
-  .breeze-header nav [aria-current]::before { opacity: 1; scale: 1; }
-  .breeze-header nav [aria-current]::after { display: none; }
-  :root[data-motion='full'] .breeze-header nav a::before {
-    transition: scale 300ms var(--shape-ease), opacity 150ms;
-  }
+  .breeze:has([data-review-detail]) .breeze-header nav { display: none; }
+  .breeze:has([data-review-detail]) .breeze-footer { margin-bottom: env(safe-area-inset-bottom); }
+  .breeze-header .selection-line { bottom: calc(3px + env(safe-area-inset-bottom)); }
+  .breeze-header nav a:active { color: var(--primary); }
   .breeze-logo .haifeng-wordmark { font-size: 25px; gap: 5px; }
   .breeze-logo img { width: 26px; }
   .breeze .breeze-login { height: 32px; padding-inline: 15px; }

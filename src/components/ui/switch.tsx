@@ -1,13 +1,13 @@
-import { Switch as MaterialSwitch } from 'm3-expressive-react/Switch'
+import { Switch as MaterialSwitch } from '@language-lit/material3-expressive'
 
 interface SwitchProps {
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   disabled?: boolean
   'aria-label'?: string
+  'aria-describedby'?: string
 }
 
-export function Switch({ checked, onCheckedChange, ...props }: SwitchProps) {
-  return <MaterialSwitch {...props} className="breeze-m3 m3-switch" data-slot="switch" selected={checked}
-    onChange={(_, selected) => onCheckedChange(selected)} />
+export function Switch(props: SwitchProps) {
+  return <MaterialSwitch {...props} className="breeze-m3 shrink-0" data-slot="switch" />
 }

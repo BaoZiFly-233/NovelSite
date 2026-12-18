@@ -10,7 +10,7 @@ interface ColorThemePickerProps {
 }
 
 export function ColorThemePicker({ value, onValueChange }: ColorThemePickerProps) {
-  return <RadioGroup<ColorTheme> className="palette-picker" aria-label="主题色" value={value} onValueChange={onValueChange}>
+  return <RadioGroup<ColorTheme> data-reveal-list="option" className="palette-picker" aria-label="主题色" value={value} onValueChange={onValueChange}>
     {colorThemes.map(({ id, name }) => (
       <Radio.Root key={id} value={id} aria-label={name} className="palette-choice" data-swatch={id}>
         <span className="palette-sample" aria-hidden>
