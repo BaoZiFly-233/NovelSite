@@ -1,7 +1,11 @@
+import type { MailOptions } from '../../../shared/contracts/account-rules.ts'
 import { get, run } from '../db/client.ts'
 import { authenticate, createSession, extractBearer, revokeSession } from '../lib/auth.ts'
 import { HttpError, type Context, type Router } from '../lib/http.ts'
-import { browserSession, sessionCookie } from '../lib/session.ts'
+import { browserSession, sessionCookie, cookieToken, DEVICE_COOKIE } from '../lib/session.ts'
+import { configureFactor } from '../services/auth.service.ts'
+import { securityInfo } from '../services/factor.service.ts'
+import { latestClosure, requestClosure, withdrawClosure } from '../services/closure.service.ts'
 import { body, param, user } from '../lib/params.ts'
 import { checkHandle } from '../lib/account.ts'
 import { audit } from '../lib/audit.ts'
@@ -27,7 +31,12 @@ export function registerAuthRoutes(router: Router): void {
     async (ctx) => {
       const input = body(ctx)
       const loginName = input.login ?? input.handle ?? input.name ?? input.email
-      return signInResponse(ctx, await login(loginName, input.password, { ip: ctx.ip, userAgent: ctx.req.headers['user-agent'] }))
+      const browser = browserSession(ctx.req)
+      return signInResponse(ctx, await login(loginName, input.password, {
+        ip: ctx.ip, userAgent: ctx.req.headers['user-agent'], code: input.factorCode,
+        device: browser ? cookieToken(ctx.req, DEVICE_COOKIE) : undefined,
+        onRemember: browser && input.remember === true ? (token, expires) => sessionCookie(ctx.req, ctx.res, token, expires, DEVICE_COOKIE) : undefined,
+      }))
     },
     { summary: '登录', tags: ['auth'] },
   )
@@ -54,6 +63,17 @@ export function registerAuthRoutes(router: Router): void {
   }, { summary: '迁移旧浏览器会话', tags: ['auth'] })
 
   router.get('/api/v1/auth/me', (ctx) => me(user(ctx)), { summary: '当前登录用户', auth: true, tags: ['auth'] })
+  router.get('/api/v1/auth/factor', ctx => securityInfo(user(ctx).id), { summary: '验证器及可信设备', auth: true, tags: ['auth'] })
+  router.get('/api/v1/auth/closure', ctx => latestClosure(user(ctx)), { summary: '查看本人注销申请', auth: true, tags: ['auth'] })
+  router.post('/api/v1/auth/closure', ctx => requestClosure(user(ctx),ctx.sessionId!,body(ctx),ctx.ip), { summary: '申请注销账号',auth:true,tags:['auth'] })
+  router.delete('/api/v1/auth/closure/:id', ctx => withdrawClosure(user(ctx),param(ctx,'id'),ctx.ip), { summary: '撤回注销申请',auth:true,tags:['auth'] })
+  router.post('/api/v1/auth/factor', ctx => configureFactor(user(ctx), ctx.sessionId!, body(ctx)), { summary: '管理验证器与恢复码', auth: true, tags: ['auth'] })
+  router.delete('/api/v1/auth/trusted/:id', ctx => {
+    const owner = user(ctx).id
+    const changed = run('DELETE FROM trusted_devices WHERE user_id=? AND id=?', owner, param(ctx, 'id'))
+    if (changed.changes) audit({ actorId: owner, action: 'auth.trust.revoke', ip: ctx.ip })
+    return securityInfo(owner)
+  }, { summary: '取消信任设备', auth: true, tags: ['auth'] })
 
   router.post(
     '/api/v1/auth/change-password',
@@ -61,7 +81,9 @@ export function registerAuthRoutes(router: Router): void {
     { summary: '修改密码', auth: true, tags: ['auth'] },
   )
 
-  router.get('/api/v1/auth/options', () => ({ mailEnabled, emailRequired }), { summary: '邮箱验证可用性', tags: ['auth'] })
+  const preview = process.env.HF_RUN_ID && process.env.HF_PREVIEW_ACCOUNTS
+  const previewAccounts = preview === 'local' || preview === 'temporary' ? preview : undefined
+  router.get('/api/v1/auth/options', (): MailOptions => ({ mailEnabled, emailRequired, previewAccounts }), { summary: '邮件服务与注册、评论验证策略', tags: ['auth'] })
   router.post('/api/v1/auth/invitations', ctx => issueInvitation(user(ctx).id), { summary: '生成七天一次性读者邀请码', auth: true, tags: ['auth'] })
   router.post('/api/v1/auth/email-code', (ctx) => requestEmailCode(body(ctx), ctx.user?.id), { summary: '请求邮箱验证码', tags: ['auth'] })
   router.post('/api/v1/auth/bind-email', (ctx) => bindEmail(user(ctx), body(ctx), ctx.sessionId, ctx.ip), { summary: '验证并绑定邮箱', auth: true, tags: ['auth'] })
@@ -82,6 +104,7 @@ export function registerAuthRoutes(router: Router): void {
       if (!session) throw new HttpError(404, '会话不存在', 'SESSION_NOT_FOUND')
       if (session.user_id !== current.id) throw new HttpError(403, '没有权限操作该会话', 'FORBIDDEN')
       revokeSession(id)
+      run('DELETE FROM trusted_devices WHERE user_id=?', current.id)
       if (id === ctx.sessionId) sessionCookie(ctx.req, ctx.res, null)
       audit({ actorId: current.id, action: 'auth.session.revoke', targetType: 'session', targetId: id, ip: ctx.ip })
       return { revoked: true }
@@ -100,6 +123,7 @@ export function registerAuthRoutes(router: Router): void {
         ctx.sessionId ?? '',
       )
       audit({ actorId: current.id, action: 'auth.session.revoke-all', detail: { count: Number(res.changes) }, ip: ctx.ip })
+      run('DELETE FROM trusted_devices WHERE user_id=?', current.id)
       return { revoked: Number(res.changes) }
     },
     { summary: '下线其它所有设备', auth: true, tags: ['auth'] },

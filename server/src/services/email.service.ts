@@ -9,8 +9,7 @@ import { nowIso, uid } from '../lib/utils.ts'
 
 type Purpose = 'register' | 'bind' | 'reset'
 const labels = { register: '注册读者账号', bind: '绑定邮箱', reset: '重置密码' }
-export const mailEnabled = !!config.mailKey && !!config.mailFrom
-export const emailRequired = process.env.NODE_ENV === 'production' || mailEnabled
+export const { mailEnabled, emailRequired } = config
 
 export function hasVerifiedEmail(userId: string) {
   return !!get(`SELECT 1 FROM verified_emails v JOIN users u ON u.id = v.user_id AND u.email = v.email

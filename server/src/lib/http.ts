@@ -404,6 +404,8 @@ export function createRequestHandler(options: ServerOptions) {
       if (method !== 'GET' && method !== 'HEAD') {
         const sensitive = authPath === '/api/v1/uploads' ? ['upload', 12] as const
           : authPath === '/api/v1/support' ? ['support', 12] as const
+          : authPath === '/api/v1/support/:id/mail/:message' ? ['support-retry', 12] as const
+          : authPath === '/api/v1/support/:id' ? ['support-reply', 40] as const
           : authPath === '/api/v1/me/tieba' && method === 'POST' ? ['tieba-proof', 12] as const
           : authPath === '/api/v1/notifications/stream-ticket' ? ['stream-ticket', 30] as const
             : /\/(comments|reviews|posts|danmaku)(\/|$)/.test(authPath) ? ['social', 40] as const : null
@@ -416,7 +418,7 @@ export function createRequestHandler(options: ServerOptions) {
       }
       if (isAuth) {
         res.setHeader('cache-control', 'no-store')
-        const limits: Record<string, number> = { register: 10, login: 20, invitations: 10, 'change-password': 8, 'email-code': 6, 'reset-password': 10, 'bind-email': 8 }
+        const limits: Record<string, number> = { register: 10, login: 20, factor: 10, closure: 5, invitations: 10, 'change-password': 8, 'email-code': 6, 'reset-password': 10, 'bind-email': 8 }
         const limit = limits[authPath.slice('/api/v1/auth/'.length)]
         if (method === 'POST' && limit && rateLimited(`${ip}:${authPath}`, limit)) {
           throw new HttpError(429, '操作频繁，请稍后再试', 'RATE_LIMITED')

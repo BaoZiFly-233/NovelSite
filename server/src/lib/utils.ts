@@ -39,13 +39,7 @@ export function countWords(text: string): number {
   return text.replace(/\s+/g, '').length
 }
 
-export function splitParagraphs(content: string): string[] {
-  return content
-    .replaceAll('\r\n', '\n')
-    .split(/\n\s*\n|\n/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-}
+export { splitParagraphs } from '../../../shared/contracts/illustrations.ts'
 
 export function escapeHtml(value: string): string {
   return value

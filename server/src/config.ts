@@ -2,6 +2,13 @@ import path from 'node:path'
 
 /** 后端运行配置。全部可用环境变量覆盖，便于本地 / 容器部署。 */
 const serverDir = path.resolve(import.meta.dirname, '..')
+const mailKey = process.env.RESEND_API_KEY?.trim()
+const mailFrom = process.env.MAIL_FROM?.trim()
+const mailEnabled = Boolean(mailKey && mailFrom)
+const emailPolicy = process.env.EMAIL_VERIFICATION_REQUIRED?.trim().toLowerCase()
+if (emailPolicy && emailPolicy !== 'true' && emailPolicy !== 'false') {
+  throw new Error('EMAIL_VERIFICATION_REQUIRED 只能设为 true、false 或留空')
+}
 
 export const config = {
   env: process.env.NODE_ENV ?? 'development',
@@ -19,8 +26,10 @@ export const config = {
   /** 登录会话有效期（天） */
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
   trustProxy: process.env.TRUST_PROXY === 'true',
-  mailKey: process.env.RESEND_API_KEY?.trim(),
-  mailFrom: process.env.MAIL_FROM?.trim(),
+  mailKey,
+  mailFrom,
+  mailEnabled,
+  emailRequired: emailPolicy ? emailPolicy === 'true' : mailEnabled,
   /** 对外站点地址（用于 canonical / sitemap / RSS） */
   siteUrl: (process.env.PUBLIC_SITE_URL ?? 'http://localhost:5173').replace(/\/+$/, ''),
   /** 对外 API 地址（用于 OG 图 / RSS 等资源） */

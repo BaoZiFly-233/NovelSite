@@ -8,12 +8,14 @@ import { authorDto, type PublicAuthor } from './catalog.service.ts'
 import { completeGrowth, levelOf, levelProgress } from './level.service.ts'
 import { notifyActor } from './notification.service.ts'
 import { publicTieba } from './tieba.service.ts'
+import { dutiesFor } from './staff.service.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
 
 export function userDto(row: DbUserRow, viewer?: AuthUser | null) {
   const base = authorDto(row)
   return {
     ...base,
+    duties: viewer?.id === row.id ? dutiesFor(row.id) : undefined,
     email: viewer?.id === row.id || viewer?.role === 'admin' ? row.email : undefined,
     emailVerified: viewer?.id === row.id ? !!row.email && !!get('SELECT 1 FROM verified_emails WHERE user_id = ? AND email = ?', row.id, row.email) : undefined,
     joinedAt: row.joined_at,

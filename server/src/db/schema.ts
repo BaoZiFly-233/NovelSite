@@ -2,6 +2,27 @@
  * SQLite 表结构。
  * 所有时间统一存 ISO 8601 字符串，计数类字段冗余保存在主表里，写入时同步维护。
  */
+export const EDITORIAL_TABLE = `CREATE TABLE IF NOT EXISTS editorial_submissions (
+  id TEXT PRIMARY KEY REFERENCES chapter_revisions(id),
+  author_id TEXT NOT NULL REFERENCES users(id),
+  book_id TEXT NOT NULL REFERENCES books(id),
+  kind TEXT NOT NULL CHECK(kind IN ('chapter','revise','list','unlist','pause','complete','resume','outline')),
+  request_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('initial','final','returned','withdrawn','approved','scheduled','published','failed')),
+  mode TEXT NOT NULL CHECK(mode IN ('immediate','hold','schedule')),
+  scheduled_at TEXT,
+  published_chapter_id TEXT REFERENCES chapters(id),
+  first_reviewer TEXT REFERENCES users(id),
+  owner_id TEXT REFERENCES users(id),
+  expires INTEGER,
+  version INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(author_id,request_id)
+);`
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id              TEXT PRIMARY KEY,
@@ -28,6 +49,15 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS users_name_login ON users(name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS users_handle_login ON users(handle COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS users_email_login ON users(email COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS staff_duties (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  duty TEXT NOT NULL CHECK(duty IN ('editor','managing_editor','support','operations')),
+  granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  granted_at TEXT NOT NULL,
+  PRIMARY KEY (user_id,duty)
+);
+CREATE INDEX IF NOT EXISTS staff_duties_by_duty ON staff_duties(duty,user_id);
 
 CREATE TABLE IF NOT EXISTS verified_emails (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -110,6 +140,50 @@ CREATE TABLE IF NOT EXISTS sessions (
   revoked_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS account_factors (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  sealed TEXT NOT NULL,
+  pending_session TEXT,
+  expires_at INTEGER,
+  last_counter INTEGER NOT NULL DEFAULT -1,
+  enabled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  user_id TEXT NOT NULL REFERENCES account_factors(user_id) ON DELETE CASCADE,
+  digest TEXT NOT NULL,
+  PRIMARY KEY(user_id,digest)
+);
+CREATE TABLE IF NOT EXISTS trusted_devices (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES account_factors(user_id) ON DELETE CASCADE,
+  digest TEXT NOT NULL UNIQUE,
+  agent TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trusted_by_user ON trusted_devices(user_id,expires_at);
+CREATE TABLE IF NOT EXISTS closure_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  works TEXT NOT NULL CHECK(works IN ('keep','unlist')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','withdrawn','approved','rejected')),
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  reviewer_id TEXT REFERENCES users(id),
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_closure ON closure_requests(user_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS closure_by_user ON closure_requests(user_id,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS content_sources (
+  origin TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('author','book','chapter')),
+  source_id TEXT NOT NULL,
+  local_id TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  synced_at TEXT NOT NULL,
+  PRIMARY KEY(origin, kind, source_id),
+  UNIQUE(kind, local_id)
+);
 
 CREATE TABLE IF NOT EXISTS books (
   id              TEXT PRIMARY KEY,
@@ -153,6 +227,36 @@ CREATE TABLE IF NOT EXISTS book_tags (
   PRIMARY KEY (book_id, tag)
 );
 CREATE INDEX IF NOT EXISTS idx_book_tags_tag ON book_tags(tag);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,
+  parent_id TEXT REFERENCES categories(id),
+  position INTEGER NOT NULL DEFAULT 100,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
+);
+INSERT OR IGNORE INTO categories(id,position) VALUES ('玄幻奇幻',0),('都市现实',3),('玄幻',4),('仙侠',5),('奇幻',6),('科幻',7),
+  ('悬疑',8),('言情',9),('历史',10),('都市',11),('轻小说',12),('文学',13),('游戏',14),('无限流',15);
+INSERT OR IGNORE INTO categories(id,parent_id,position) VALUES ('东方玄幻','玄幻奇幻',1),('西方奇幻','玄幻奇幻',2);
+CREATE TABLE IF NOT EXISTS tag_groups (
+  tag TEXT PRIMARY KEY,
+  group_name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tag_aliases (
+  alias TEXT PRIMARY KEY,
+  tag TEXT NOT NULL CHECK(tag!=alias)
+);
+CREATE INDEX IF NOT EXISTS idx_tag_alias_target ON tag_aliases(tag);
+CREATE VIEW IF NOT EXISTS catalog_tags AS
+  SELECT DISTINCT t.book_id,COALESCE(a.tag,t.tag) AS tag FROM book_tags t LEFT JOIN tag_aliases a ON a.alias=t.tag;
+CREATE TABLE IF NOT EXISTS standard_editions (
+  id INTEGER PRIMARY KEY,
+  version TEXT NOT NULL UNIQUE,
+  content TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  publisher_id TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+INSERT OR IGNORE INTO standard_editions(id,version,content,published_at) VALUES(1,'V1.3',
+  '符合海风团文创基本准则。'||char(10)||'符合有男不玩ML吧理念。'||char(10)||'爱国，爱党，文明写文。','');
 
 CREATE TABLE IF NOT EXISTS chapters (
   id           TEXT PRIMARY KEY,
@@ -231,6 +335,22 @@ CREATE TABLE IF NOT EXISTS support_tickets (
 CREATE INDEX IF NOT EXISTS ticket_owner ON support_tickets(user_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS ticket_book ON support_tickets(book_id,category);
 CREATE INDEX IF NOT EXISTS ticket_date ON support_tickets(updated_at DESC);
+CREATE TABLE IF NOT EXISTS support_assignments (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets(id) ON DELETE CASCADE,
+  assignee TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  assigned_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS support_by_agent ON support_assignments(assignee,ticket_id);
+CREATE TRIGGER IF NOT EXISTS release_support_duty AFTER DELETE ON staff_duties
+WHEN OLD.duty='support' AND NOT EXISTS (SELECT 1 FROM users WHERE id=OLD.user_id AND role='admin')
+BEGIN
+  DELETE FROM support_assignments WHERE assignee=OLD.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS release_support_account AFTER UPDATE OF role,status ON users
+WHEN NEW.status!='active' OR (NEW.role!='admin' AND NOT EXISTS (SELECT 1 FROM staff_duties WHERE user_id=NEW.id AND duty='support'))
+BEGIN
+  DELETE FROM support_assignments WHERE assignee=NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS support_details (
   ticket_id TEXT PRIMARY KEY REFERENCES support_tickets(id) ON DELETE CASCADE,
   subject TEXT,
@@ -251,7 +371,21 @@ CREATE TABLE IF NOT EXISTS support_messages (
   content TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS support_mail (
+  message_id INTEGER PRIMARY KEY REFERENCES support_messages(id) ON DELETE CASCADE,
+  address_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('sending','sent','failed','unknown')),
+  attempts INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ticket_thread ON support_messages(ticket_id,id);
+CREATE TABLE IF NOT EXISTS support_receipts (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  message_id INTEGER NOT NULL UNIQUE REFERENCES support_messages(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  PRIMARY KEY(user_id,request_id)
+);
 
 CREATE TABLE IF NOT EXISTS publication_receipts (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -412,6 +546,11 @@ CREATE TABLE IF NOT EXISTS booklist_items (
   PRIMARY KEY (list_id, book_id)
 );
 CREATE INDEX IF NOT EXISTS idx_booklist_by_book ON booklist_items(book_id, list_id);
+CREATE TABLE IF NOT EXISTS featured_lists (
+  list_id TEXT PRIMARY KEY REFERENCES booklists(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  reason TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS booklist_likes (
   list_id    TEXT NOT NULL REFERENCES booklists(id) ON DELETE CASCADE,
@@ -450,6 +589,22 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, is_read);
+CREATE TABLE IF NOT EXISTS notice_order (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  notice_id TEXT NOT NULL UNIQUE REFERENCES notifications(id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS notice_order_insert AFTER INSERT ON notifications BEGIN
+  INSERT INTO notice_order(notice_id) VALUES(new.id);
+END;
+CREATE TABLE IF NOT EXISTS notice_read_versions (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS notice_unread_again AFTER UPDATE OF is_read ON notifications
+WHEN old.is_read=1 AND new.is_read=0 BEGIN
+  INSERT INTO notice_read_versions(user_id,version) VALUES(new.user_id,1)
+    ON CONFLICT(user_id) DO UPDATE SET version=version+1;
+END;
 
 CREATE TABLE IF NOT EXISTS notification_prefs (
   user_id        TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -460,6 +615,11 @@ CREATE TABLE IF NOT EXISTS notification_prefs (
   system_enabled INTEGER NOT NULL DEFAULT 1,
   level_enabled  INTEGER NOT NULL DEFAULT 1,
   mention_enabled INTEGER NOT NULL DEFAULT 1,
+  review_enabled INTEGER NOT NULL DEFAULT 1,
+  creation_enabled INTEGER NOT NULL DEFAULT 1,
+  support_enabled INTEGER NOT NULL DEFAULT 1,
+  management_enabled INTEGER NOT NULL DEFAULT 1,
+  retention_days INTEGER NOT NULL DEFAULT 0,
   quiet          INTEGER NOT NULL DEFAULT 0,
   quiet_start    TEXT NOT NULL DEFAULT '23:00',
   quiet_end      TEXT NOT NULL DEFAULT '08:00',
@@ -474,6 +634,27 @@ CREATE TABLE IF NOT EXISTS shelf_items (
   pinned   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, book_id)
 );
+
+CREATE TABLE IF NOT EXISTS shelf_preferences (
+  user_id TEXT NOT NULL,
+  book_id TEXT NOT NULL,
+  group_name TEXT NOT NULL DEFAULT '',
+  reading_state TEXT CHECK(reading_state IN ('planned','reading','finished')),
+  notify INTEGER NOT NULL DEFAULT 1 CHECK(notify IN (0,1)),
+  PRIMARY KEY (user_id,book_id),
+  FOREIGN KEY (user_id,book_id) REFERENCES shelf_items(user_id,book_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS shelf_silenced ON shelf_preferences(book_id,user_id) WHERE notify=0;
+CREATE TABLE IF NOT EXISTS chapter_reads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  read_at TEXT NOT NULL,
+  seen_version TEXT NOT NULL,
+  PRIMARY KEY(user_id,chapter_id)
+);
+CREATE INDEX IF NOT EXISTS reads_by_date ON chapter_reads(user_id,read_at DESC);
+CREATE INDEX IF NOT EXISTS reads_by_chapter ON chapter_reads(chapter_id);
 
 CREATE TABLE IF NOT EXISTS reading_progress (
   user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -505,6 +686,7 @@ CREATE TABLE IF NOT EXISTS history_items (
   PRIMARY KEY (user_id, book_id)
 );
 
+CREATE INDEX IF NOT EXISTS history_by_user ON history_items(user_id,read_at DESC,book_id);
 CREATE TABLE IF NOT EXISTS bookmarks (
   id            TEXT PRIMARY KEY,
   user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -694,6 +876,7 @@ CREATE TABLE IF NOT EXISTS draft_versions (
   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   content TEXT NOT NULL,
+  illustrations TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chapter_versions (
@@ -701,6 +884,7 @@ CREATE TABLE IF NOT EXISTS chapter_versions (
   chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   content TEXT NOT NULL,
+  illustrations TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chapter_versions ON chapter_versions(chapter_id, updated_at DESC);
@@ -712,6 +896,7 @@ CREATE TABLE IF NOT EXISTS drafts (
   book_id    TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   title      TEXT NOT NULL DEFAULT '',
   content    TEXT NOT NULL DEFAULT '',
+  illustrations TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE (user_id, book_id)
@@ -724,6 +909,7 @@ CREATE TABLE IF NOT EXISTS creator_manuscripts (
   request_id TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL DEFAULT '',
+  illustrations TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'scheduled', 'published', 'failed')),
   scheduled_at TEXT,
   published_chapter_id TEXT REFERENCES chapters(id),
@@ -734,6 +920,64 @@ CREATE TABLE IF NOT EXISTS creator_manuscripts (
 );
 CREATE INDEX IF NOT EXISTS idx_creator_manuscripts_due ON creator_manuscripts(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_creator_manuscripts_owner ON creator_manuscripts(user_id, book_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chapter_revisions (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id),
+  author_id TEXT NOT NULL REFERENCES users(id),
+  chapter_id TEXT REFERENCES chapters(id),
+  base_version TEXT,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  pages TEXT NOT NULL DEFAULT '[]',
+  illustrations TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS revisions_by_chapter ON chapter_revisions(chapter_id,created_at DESC);
+CREATE TRIGGER IF NOT EXISTS immutable_revision BEFORE UPDATE ON chapter_revisions BEGIN
+  SELECT RAISE(ABORT,'修订一经保存不能改写');
+END;
+CREATE TABLE IF NOT EXISTS chapter_publications (
+  chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+  revision_id TEXT NOT NULL UNIQUE REFERENCES chapter_revisions(id),
+  published_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS clear_previous_publication AFTER UPDATE OF title, updated_at, status ON chapters BEGIN
+  DELETE FROM chapter_publications WHERE chapter_id = old.id;
+END;
+CREATE TABLE IF NOT EXISTS recycled_publications (
+  chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+  revision_id TEXT NOT NULL UNIQUE REFERENCES chapter_revisions(id),
+  published_at TEXT NOT NULL,
+  recycled_at TEXT NOT NULL
+);
+${EDITORIAL_TABLE}
+CREATE INDEX IF NOT EXISTS editorial_queue ON editorial_submissions(status,created_at,id);
+CREATE INDEX IF NOT EXISTS editorial_author ON editorial_submissions(author_id,book_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS editorial_due ON editorial_submissions(status,scheduled_at);
+CREATE TABLE IF NOT EXISTS editorial_events (
+  id INTEGER PRIMARY KEY,
+  submission_id TEXT NOT NULL REFERENCES editorial_submissions(id),
+  actor_id TEXT NOT NULL REFERENCES users(id),
+  action TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  internal TEXT NOT NULL DEFAULT '',
+  checks TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS editorial_event_history ON editorial_events(submission_id,id);
+CREATE INDEX IF NOT EXISTS editorial_event_actor ON editorial_events(actor_id,submission_id);
+CREATE TABLE IF NOT EXISTS outline_changes (
+  submission_id TEXT PRIMARY KEY REFERENCES editorial_submissions(id),
+  payload TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS immutable_outline BEFORE UPDATE ON outline_changes BEGIN
+  SELECT RAISE(ABORT,'目录变更已提交');
+END;
+CREATE TABLE IF NOT EXISTS paused_books (
+  book_id TEXT PRIMARY KEY REFERENCES books(id),
+  paused_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS announcements (
   id         TEXT PRIMARY KEY,
@@ -844,6 +1088,13 @@ CREATE TABLE IF NOT EXISTS comic_assets (
   url TEXT NOT NULL REFERENCES upload_assets(url),
   PRIMARY KEY(url, chapter_id)
 );
+CREATE TABLE IF NOT EXISTS submission_assets (
+  submission_id TEXT NOT NULL REFERENCES editorial_submissions(id) ON DELETE CASCADE,
+  url TEXT NOT NULL REFERENCES upload_assets(url),
+  PRIMARY KEY(url, submission_id)
+);
+CREATE INDEX IF NOT EXISTS submission_media ON submission_assets(submission_id);
+CREATE INDEX IF NOT EXISTS chapter_media ON comic_assets(chapter_id);
 
 CREATE TABLE IF NOT EXISTS profile_banners (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

@@ -7,6 +7,12 @@ export function user(ctx: Context): AuthUser {
   return ctx.user
 }
 
+export function creator(ctx: Context): AuthUser {
+  const current = user(ctx)
+  if (current.role !== 'author' && current.role !== 'admin') throw new HttpError(403, '请先通过作者身份审核', 'AUTHOR_REQUIRED')
+  return current
+}
+
 export function body(ctx: Context): Record<string, unknown> {
   return bodyObject(ctx.body)
 }

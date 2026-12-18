@@ -3,7 +3,7 @@ import path from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 import { config } from '../config.ts'
-import { SCHEMA } from './schema.ts'
+import { EDITORIAL_TABLE, SCHEMA } from './schema.ts'
 import { cache } from '../lib/cache.ts'
 import { logger } from '../lib/logger.ts'
 import { incr } from '../lib/metrics.ts'
@@ -21,6 +21,22 @@ db.exec(`
   PRAGMA temp_store = MEMORY;
   PRAGMA mmap_size = 268435456;
 `)
+const submissions = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='editorial_submissions'").get()
+if (submissions && !String(submissions.sql).includes("'outline'")) {
+  db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;')
+  try {
+    db.exec(EDITORIAL_TABLE.replace('IF NOT EXISTS editorial_submissions', 'editorial_submissions_next'))
+    const columns = 'id,author_id,book_id,kind,request_id,fingerprint,status,mode,scheduled_at,published_chapter_id,first_reviewer,owner_id,expires,version,note,created_at,updated_at'
+    db.exec(`INSERT INTO editorial_submissions_next(${columns}) SELECT ${columns} FROM editorial_submissions;
+      DROP TABLE editorial_submissions;
+      ALTER TABLE editorial_submissions_next RENAME TO editorial_submissions;`)
+    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('审核记录关联异常，已取消升级')
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  } finally { db.exec('PRAGMA foreign_keys=ON') }
+}
 db.exec(SCHEMA)
 
 /** 轻量向前迁移：只补列，不破坏现有数据。 */
@@ -40,6 +56,18 @@ ensureColumn('booklist_items', 'recommendation', "TEXT NOT NULL DEFAULT ''")
 ensureColumn('support_tickets', 'screenshot_key', 'TEXT')
 ensureColumn('support_extra_images', 'image_key', "TEXT NOT NULL DEFAULT ''")
 ensureColumn('tieba_review_proofs', 'image_key', "TEXT NOT NULL DEFAULT ''")
+ensureColumn('editorial_events', 'checks', "TEXT NOT NULL DEFAULT '[]'")
+for (const kind of ['review','creation','support','management']) ensureColumn('notification_prefs', kind + '_enabled', 'INTEGER NOT NULL DEFAULT 1')
+ensureColumn('notification_prefs', 'retention_days', 'INTEGER NOT NULL DEFAULT 0')
+if (!db.prepare("SELECT 1 FROM meta WHERE key='notice_order_version'").get()) {
+  db.exec(`BEGIN IMMEDIATE;
+    INSERT OR IGNORE INTO notice_order(notice_id) SELECT id FROM notifications ORDER BY rowid;
+    INSERT OR IGNORE INTO meta(key,value) VALUES('notice_order_version','1');
+    COMMIT;`)
+}
+for (const table of ['drafts', 'draft_versions', 'chapter_versions', 'chapter_revisions', 'creator_manuscripts']) {
+  ensureColumn(table, 'illustrations', "TEXT NOT NULL DEFAULT '[]'")
+}
 
 if (!db.prepare("SELECT 1 FROM meta WHERE key = 'books_fts_version'").get()) {
   db.exec(`
@@ -76,7 +104,7 @@ function prepare(sql: string): StatementSync {
 function measure<T>(sql: string, execute: () => T): T {
   incr('dbQueries')
   if (sql.includes('FROM users WHERE id IN')) incr('dbBatchUsers')
-  else if (sql.includes('FROM book_tags WHERE book_id IN')) incr('dbBatchTags')
+  else if (sql.includes('FROM catalog_tags WHERE book_id IN')) incr('dbBatchTags')
   const started = performance.now()
   try { return execute() } catch (error) {
     if (String(error).includes('SQLITE_BUSY') || String(error).includes('database is locked')) incr('sqliteBusy')
@@ -116,7 +144,7 @@ export function run(sql: string, ...params: unknown[]) {
     const table = /^\s*(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+(\w+)/i.exec(sql)?.[1]?.toLowerCase()
     const reason = `write:${table ?? 'unknown'}`
     if (table === 'reading_guides' || table === 'guide_characters') cache.invalidate('book:', reason)
-    if (table && ['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items', 'promos', 'announcements'].includes(table)) {
+    if (table && ['books', 'book_tags', 'chapters', 'users', 'reviews', 'comments', 'shelf_items', 'promos', 'announcements', 'booklists', 'booklist_items'].includes(table)) {
       cache.invalidate('home:', reason)
       cache.invalidate('site:', reason)
       cache.invalidate('seo:', reason)
@@ -136,21 +164,39 @@ export function runDeferred(sql: string, ...params: unknown[]) {
   return write(sql, ...params)
 }
 
-/** 事务：回调内抛错自动回滚 */
+const committed: Array<() => void> = []
+let depth = 0
+
+export function afterCommit(action: () => void) {
+  if (depth) committed.push(action)
+  else action()
+}
+
 export function transaction<T>(fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE')
+  const marker = `unit_${depth}`
+  const pending = committed.length
+  const nested = depth > 0
+  db.exec(nested ? `SAVEPOINT ${marker}` : 'BEGIN IMMEDIATE')
+  depth++
+  let result: T
   try {
-    const result = fn()
-    db.exec('COMMIT')
-    return result
+    result = fn()
+    db.exec(nested ? `RELEASE ${marker}` : 'COMMIT')
   } catch (err) {
+    committed.length = pending
     try {
-      db.exec('ROLLBACK')
+      db.exec(nested ? `ROLLBACK TO ${marker}; RELEASE ${marker}` : 'ROLLBACK')
     } catch {
       /* 忽略回滚失败 */
     }
     throw err
+  } finally {
+    depth--
   }
+  if (!nested) for (const action of committed.splice(0)) {
+    try { action() } catch { logger.error('db.after-commit.failed') }
+  }
+  return result
 }
 
 export function count(sql: string, ...params: unknown[]): number {

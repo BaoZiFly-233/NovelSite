@@ -11,6 +11,7 @@ import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser, DbUserRow } from '../types.ts'
 import { pushNotification } from './notification.service.ts'
 import { userDto } from './user.service.ts'
+import { checkFactor, factorAction, rememberDevice } from './factor.service.ts'
 
 function randomHandle(name: string): string {
   const base = name
@@ -21,7 +22,7 @@ function randomHandle(name: string): string {
   return `${/^[a-z]/.test(base) ? base : 'reader'}_${suffix}`
 }
 
-type Meta = { ip?: string; userAgent?: string }
+type Meta = { ip?: string; userAgent?: string; code?: unknown; device?: string; onRemember?: (token: string, expires: string) => void }
 
 function signIn(row: DbUserRow, meta: Meta) {
   const session = createSession(row.id, meta)
@@ -76,11 +77,16 @@ export async function login(loginName: unknown, password: unknown, meta: Meta) {
     const fresh = findUserById(row.id)
     if (!fresh || fresh.password_hash !== row.password_hash) throw new HttpError(401, '账号或密码不正确', 'INVALID_CREDENTIALS')
     if (fresh.status !== 'active') throw new HttpError(403, '账号已被停用', 'ACCOUNT_DISABLED')
+    const verified = checkFactor(fresh.id, meta.code, meta.device)
+    if (verified === 'totp' && meta.onRemember) {
+      const trusted = rememberDevice(fresh.id, meta.userAgent ?? '')
+      meta.onRemember(trusted.token, trusted.expiresAt)
+    }
     return signIn(fresh, meta)
   })
 }
 
-async function confirmPassword(user: AuthUser, password: unknown) {
+export async function confirmPassword(user: AuthUser, password: unknown) {
   const row = findUserById(user.id)
   if (!row?.password_hash || !row?.password_salt) throw new HttpError(400, '当前账号不支持密码登录', 'NO_PASSWORD')
   if (typeof password !== 'string' || !await matchesPassword(password, row)) {
@@ -94,10 +100,17 @@ async function confirmPassword(user: AuthUser, password: unknown) {
   }
 }
 
+export async function configureFactor(user: AuthUser, sessionId: string, input: Record<string, unknown>) {
+  const assertCurrent = await confirmPassword(user, input.password)
+  return factorAction(user, sessionId, input, assertCurrent)
+}
+
 function replacePassword(userId: string, credentials: { hash: string; salt: string }, sessionId: string | null, ip: string) {
   const now = nowIso()
   run('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?', credentials.hash, credentials.salt, now, userId)
   run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL', now, userId, sessionId ?? '')
+  run('DELETE FROM trusted_devices WHERE user_id=?', userId)
+  run('DELETE FROM account_factors WHERE user_id=? AND enabled_at IS NULL', userId)
   run('DELETE FROM email_challenges WHERE email = (SELECT email FROM users WHERE id = ?)', userId)
   audit({ actorId: userId, action: sessionId ? 'auth.password.change' : 'auth.password.reset', ip })
   return { changed: true }
@@ -110,6 +123,7 @@ export async function changePassword(user: AuthUser, input: Record<string, unkno
   const credentials = await hashNewPassword(password)
   return transaction(() => {
     assertCurrent(sessionId)
+    checkFactor(user.id, input.factorCode)
     return replacePassword(user.id, credentials, sessionId, ip)
   })
 }
@@ -125,6 +139,7 @@ export async function bindEmail(user: AuthUser, input: Record<string, unknown>, 
   const assertCurrent = await confirmPassword(user, input.password)
   return consumeEmailCode(email, 'bind', input.code, user.id, () => {
     assertCurrent(sessionId)
+    checkFactor(user.id, input.factorCode)
     verifyEmail(user.id, email)
     audit({ actorId: user.id, action: 'auth.email.bind', ip })
     return me(user)
