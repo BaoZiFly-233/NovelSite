@@ -26,7 +26,7 @@ const budgets = {
   home: { jsRaw: 770_000, jsGzip: 275_000, cssRaw: 470_000, cssGzip: 128_000 },
   browse: { jsRaw: 800_000, jsGzip: 285_000, cssRaw: 470_000, cssGzip: 128_000 },
   book: { jsRaw: 890_000, jsGzip: 325_000, cssRaw: 470_000, cssGzip: 128_000 },
-  read: { jsRaw: 990_000, jsGzip: 360_000, cssRaw: 480_000, cssGzip: 130_000 },
+  read: { jsRaw: 860_000, jsGzip: 305_000, cssRaw: 390_000, cssGzip: 75_000 },
   settings: { jsRaw: 820_000, jsGzip: 297_000, cssRaw: 470_000, cssGzip: 128_000 },
   creator: { jsRaw: 880_000, jsGzip: 313_000, cssRaw: 470_000, cssGzip: 128_000 },
 }
@@ -35,11 +35,8 @@ const cache = new Map()
 async function assetSize(asset) {
   if (cache.has(asset)) return cache.get(asset)
   const filename = asset.replace(/^\/assets\//, '')
-  let value = { raw: 0, gzip: 0 }
-  try {
-    const buffer = await readFile(path.join(assetsDir, filename))
-    value = { raw: buffer.length, gzip: gzipSync(buffer).length }
-  } catch { /* 清单可能存在未产出的预加载占位 */ }
+  const buffer = await readFile(path.join(assetsDir, filename))
+  const value = { raw: buffer.length, gzip: gzipSync(buffer).length }
   cache.set(asset, value)
   return value
 }
@@ -49,17 +46,20 @@ async function coldStart(routeIds) {
   const queue = []
   for (const id of routeIds) {
     const route = manifest.routes[id]
-    if (!route) continue
+    assert.ok(route, `Missing route in manifest: ${id}`)
     queue.push(route.module, ...(route.imports ?? []), ...(route.css ?? []))
   }
   while (queue.length) {
-    const asset = queue.pop()
+    const asset = queue.pop()?.split(/[?#]/, 1)[0]
     if (!asset || seen.has(asset)) continue
     seen.add(asset)
     if (!asset.endsWith('.js')) continue
-    let source = ''
-    try { source = await readFile(path.join(assetsDir, asset.replace(/^\/assets\//, '')), 'utf8') } catch { continue }
+    const source = await readFile(path.join(assetsDir, asset.replace(/^\/assets\//, '')), 'utf8')
     for (const match of source.matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)) queue.push(`/assets/${match[1]}`)
+  }
+  if (routeIds.includes('routes/read')) {
+    const deferred = /\/(?:CommentThread|ParaCommentPanel|ReaderSettingsPanel|TocSheet|photo-viewer)-/
+    assert.ok(![...seen].some(asset => deferred.test(asset)), '阅读首屏不应依赖评论、图集或侧栏')
   }
   let jsRaw = 0, jsGzip = 0, cssRaw = 0, cssGzip = 0, jsFiles = 0, cssFiles = 0
   for (const asset of seen) {
@@ -74,6 +74,7 @@ let failed = false
 for (const [name, routeIds] of Object.entries(routes)) {
   const result = await coldStart(routeIds)
   const budget = budgets[name]
+  assert.ok(result.jsFiles <= 60, `${name} 首屏脚本过多：${result.jsFiles}`)
   const report = { route: name, ...result, budget }
   console.log(JSON.stringify(report))
   for (const key of ['jsRaw', 'jsGzip', 'cssRaw', 'cssGzip']) {

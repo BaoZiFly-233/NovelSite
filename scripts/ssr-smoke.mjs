@@ -44,7 +44,7 @@ const env = { ...process.env, NODE_ENV: 'production', PORT: String(port), HOST: 
 const log = []
 const api = spawn(process.execPath, ['--import', './server/seed-loader.mjs', './server/src/index.ts'], {
   cwd: root,
-  env: { ...process.env, NODE_ENV: 'test', PORT: String(apiPort), HOST: '127.0.0.1', DB_FILE: path.join(directory, 'test.db'), UPLOAD_DIR: path.join(directory, 'uploads'), AUTO_SEED: 'true', DISABLE_JOBS: 'true', SEED_COMMENT_SCOPE: 'first', RATE_LIMIT_MAX: '10000' },
+  env: { ...process.env, NODE_ENV: 'test', PORT: String(apiPort), HOST: '127.0.0.1', DB_FILE: path.join(directory, 'test.db'), UPLOAD_DIR: path.join(directory, 'uploads'), AUTO_SEED: 'true', DISABLE_JOBS: 'true', SEED_COMMENT_SCOPE: 'first', RATE_LIMIT_MAX: '10000', RESEND_API_KEY: '', MAIL_FROM: '', EMAIL_VERIFICATION_REQUIRED: '' },
   windowsHide: true,
   stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -96,6 +96,9 @@ async function check(pathname, mustContain, forbidden = []) {
   const res = await fetch(`${base}${pathname}`)
   const html = await res.text()
   if (res.status !== 200) throw new Error(`${pathname} -> ${res.status}`)
+  if (['/history','/support?scope=inbox','/editor','/shelf'].includes(pathname)) {
+    assert.match(res.headers.get('cache-control') ?? '', /private, no-store/, pathname)
+  }
   const csp = res.headers.get('content-security-policy')
   assert.ok(csp?.includes("frame-ancestors 'none'") && csp.includes("'sha256-") && csp.includes("'nonce-"), pathname + ' CSP')
   assert.equal(res.headers.get('x-frame-options'), 'DENY')
@@ -130,7 +133,15 @@ try {
   await checkError('/promote', 404, false, '这一页，随海风飘远了')
   assert.equal((await fetch(base + '/spring', { redirect: 'manual' })).headers.get('location'), '/')
   await check('/settings', ['界面动效', '跟随系统', '站点主题', '主题色', '海蓝', '樱粉', '堇紫', '薄荷', '琥珀', '靛蓝', '绯红', '墨灰', '阅读'], ['请先登录', '保存资料', '海风团主题预设'])
+  await check('/editor', ['编辑工作台', '请使用已获授权的账号登录'], ['给作者的意见', '内部备注'])
+  const editor = await fetch(base + '/editor')
+  assert.match(editor.headers.get('cache-control') ?? '', /private.*no-store/)
+  await check('/creator/write/unknown', ['创作中心', '登录 / 注册'], ['插入插画', '存入当前章节'])
+  assert.match((await fetch(base + '/creator/write/unknown')).headers.get('cache-control') ?? '', /private.*no-store/)
   await check('/shelf', ['把喜欢的故事放进书架', '去书库', '游客阅读进度仅保存在本机'])
+  await check('/history', ['阅读历史', '登录后查看'], ['最近阅读 ·', '清空阅读历史'])
+  await check('/support?scope=inbox', ['帮助与反馈'], ['选择负责人', '客服收件箱', '处理队列'])
+  await check('/standards', ['海风团作品公约', 'V1.3'])
   const login = await fetch(`http://127.0.0.1:${apiPort}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:5173', 'x-session-mode': 'cookie' }, body: JSON.stringify({ login: 'banzhan', password: 'demo1234' }) })
   assert.equal(login.status, 200)
   const cookie = login.headers.get('set-cookie').split(';')[0]
@@ -177,7 +188,9 @@ try {
   await check('/book/b1', ['青崖白鹿', '书评', '段评精选', '搜索章节', '最新章节'], ['相关动态'])
   assert.equal(requestPaths.filter((pathname) => pathname.includes('/chapters')).length, 1)
   assert.ok(!requestPaths.some((pathname) => pathname.startsWith('/api/v1/users')))
+  requestPaths.length = 0
   await check('/read/b1/b1-c1', ['第一章 山中一日', '纯净阅读', '本章阅读进度'], ['breeze-coast'])
+  assert.deepEqual(requestPaths.filter(path => path.startsWith('/api/v1/')), ['/api/v1/chapters/b1-c1?track=false'])
   await check('/community', ['主题书单', '创建书单'], ['热门话题', '发布动态'])
   await check('/circle', ['同好广场', '作者交流', '完结评价'])
   await check('/support', ['帮助与反馈', '查看我的反馈', '提交网站问题', '简短标题', '附上截图', '登录后反馈', '站内页面路径', 'help@support.haifengtuan.com'])
@@ -204,7 +217,7 @@ try {
   assert.ok(degraded.headers.get('cache-control')?.includes('no-store'))
   assert.ok((await degraded.text()).includes('青崖白鹿'))
   failure = 'all'
-  for (const pathname of ['/', '/browse', '/ranking', '/book/b1', '/read/b1/b1-c1', '/u/u_me']) await checkError(pathname, 503)
+  for (const pathname of ['/', '/browse', '/ranking', '/book/b1', '/read/b1/b1-c1', '/u/u_me', '/standards']) await checkError(pathname, 503)
   await checkError('/browse.data', 503, true)
   failure = 'invalid-json'
   await checkError('/', 503)

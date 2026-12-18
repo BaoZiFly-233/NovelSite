@@ -33,7 +33,8 @@ if (library) {
   }
   console.log('本地预览账号：读者 banzhan，作者 qingya，管理员 admin。')
 }
-const host = '127.0.0.1'
+const host = process.env.PREVIEW_HOST ?? '127.0.0.1'
+if (!['127.0.0.1', '127.0.0.2'].includes(host)) throw new Error('隔离预览只允许本机回环地址')
 const port = Number(process.env.PREVIEW_PORT ?? 5724)
 const api = port + 1
 const web = port + 2
@@ -76,6 +77,7 @@ const proxy = createServer((incoming, outgoing) => {
 
 start(['--import', './server/seed-loader.mjs', './server/src/index.ts'], api, {
   NODE_ENV: 'test', AUTO_SEED: library ? 'false' : 'true', DB_FILE: previewDatabase,
+  RESEND_API_KEY: '', MAIL_FROM: '', EMAIL_VERIFICATION_REQUIRED: '',
   UPLOAD_DIR: path.join(directory, 'uploads'), CORS_ORIGINS: base, PUBLIC_SITE_URL: base,
   PUBLIC_API_URL: base,
   DEMO_PASSWORD: previewPassword, RATE_LIMIT_MAX: '2000',

@@ -1,20 +1,66 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { checkHomeReveal, checkNavigation, checkPersonalLayout } from './navigation-smoke.mjs'
 
 if (typeof globalThis.useTaskSpace !== 'function') {
   const base = new URL(process.env.BASE_URL ?? 'http://127.0.0.1:5724')
-  assert.equal(base.hostname, '127.0.0.1')
-  const script = `await (await import('${import.meta.url}')).smoke('${base.origin}')`
+  assert.match(base.hostname, /^127\.0\.0\.[12]$/)
+  const spaceName = encodeURIComponent(process.env.SMOKE_TASK_NAME ?? 'NovelSite 阅读转场检查').replaceAll("'", '%27')
+  const script = `await (await import('${import.meta.url}')).smoke('${base.origin}',decodeURIComponent('${spaceName}'))`
   const result = spawnSync('ego-browser', ['nodejs', '-e', script], { stdio: 'inherit', windowsHide: true })
   if (result.error) throw result.error
   process.exitCode = result.status ?? 1
 }
 
+export async function checkSlider(page) {
+  await page.snapshot({ scope: 'full_page' })
+  const slider = '.settings-body input[aria-label="字号"]'
+  const read = () => page.evaluate(selector => {
+    const control = document.querySelector(selector)
+    const bounds = control.getBoundingClientRect()
+    return {
+      left: bounds.left, width: bounds.width, center: bounds.top + bounds.height / 2,
+      value: Number(control.ariaValueNow), preview: parseFloat(document.querySelector('.lit-excerpt').style.fontSize),
+      saved: JSON.parse(localStorage.getItem('zhiyuan-reader') ?? '{}').state?.settings?.fontSize,
+      focused: document.activeElement === control,
+    }
+  }, slider)
+  const start = await read()
+  const point = fraction => ({ x: start.left + start.width * fraction, y: start.center })
+  const touch = (type, fraction) => page.cdp('Input.dispatchTouchEvent', {
+    type, touchPoints: fraction === undefined ? [] : [point(fraction)],
+  })
+  await touch('touchStart', .4)
+  try {
+    await touch('touchMove', start.value > 20 ? .1 : .9)
+    await page.waitForFunction(value => parseFloat(document.querySelector('.lit-excerpt').style.fontSize) !== value, start.value)
+    const moving = await read()
+    assert.equal(moving.saved, start.saved)
+    assert.equal(moving.value, moving.preview)
+    assert.equal(moving.center, start.center)
+  } finally { await touch('touchCancel') }
+  await page.waitForFunction(value => parseFloat(document.querySelector('.lit-excerpt').style.fontSize) === value, start.value)
+  const cancelled = await read()
+  assert.equal(cancelled.saved, start.saved)
+  assert.equal(cancelled.focused, true)
+  console.log('字号预览、滑杆位置、触摸取消与焦点通过')
+}
+
 export async function openSettings(page) {
   await page.snapshot()
   await page.evaluate(() => {
+    const trigger = document.querySelector('[data-site-header] button[aria-label="设置"]')
     const report = { panels: 0, incomplete: false, animations: [] }
+    const choices = new Map()
+    const original = Element.prototype.animate
+    Element.prototype.animate = function (frames, timing) {
+      if (timing?.id === 'hf-reveal' && this.matches('.palette-choice')) {
+        const previous = choices.get(this)
+        choices.set(this, { duration: timing.duration, delay: timing.delay, count: (previous?.count ?? 0) + 1 })
+      }
+      return original.call(this, frames, timing)
+    }
     const seen = new WeakSet()
     const observer = new MutationObserver(records => {
       for (const record of records) {
@@ -39,7 +85,8 @@ export async function openSettings(page) {
       observer.disconnect()
       document.removeEventListener('animationstart', record)
       document.removeEventListener('transitionrun', record)
-      return report
+      Element.prototype.animate = original
+      return { report, choices: [...choices.values()], stable: trigger?.isConnected }
     }
   })
   await page.click('[data-site-header] button[aria-label="设置"]')
@@ -47,9 +94,15 @@ export async function openSettings(page) {
     const dialog = document.querySelector('[role="dialog"]:not([data-starting-style])')
     return dialog?.querySelector('.settings-body') && !dialog.getAnimations().length
   }, undefined, { timeout: 8000 })
-  const result = await page.evaluate(() => ({ report: window.finishSettingsProbe(), motion: document.documentElement.dataset.motion }))
+  const result = await page.evaluate(() => ({ ...window.finishSettingsProbe(), motion: document.documentElement.dataset.motion }))
+  assert.equal(result.stable, true, '设置入口不应随面板的加载被替换')
+  if (result.motion === 'full') {
+    assert.ok(result.choices.length >= 2, '主题色应逐项渐入')
+    assert.ok(result.choices.every(item => item.duration === 320 && item.count === 1 && item.delay <= 180))
+    assert.ok(result.choices.some(item => item.delay > 0))
+  } else assert.deepEqual(result.choices, [])
   assert.deepEqual(result.report, { panels: 1, incomplete: false, animations: result.motion === 'full' ? ['dialog'] : [] })
-  console.log('设置单次入场通过', result)
+  console.log('设置单次入场、入口稳定和选项渐入通过', result.motion, result.choices.length)
 }
 
 export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSite 阅读转场检查') {
@@ -89,8 +142,9 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   const media = (value) => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
   const mobile = () => page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   const desktop = () => page.cdp('Emulation.clearDeviceMetricsOverride')
+  const section = label => click('.settings-layout :is(.m3e-navigation-drawer,.m3e-tabs__list) button:has-text("' + label + '")')
   async function materialMotion(mode) {
-    await click('loc=role:tab[name="阅读"]')
+    await section('阅读')
     await text('默认字体')
     await page.evaluate(() => {
       window.materialFrames = []
@@ -120,7 +174,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     if (mode === 'full') {
       assert.ok(frames.includes('button:scale'))
       assert.ok(frames.some(name => /^range:(left|right|inset-inline-start)$/.test(name)))
-      assert.ok(frames.some(name => name.startsWith('checkbox:margin')))
+      assert.ok(frames.some(name => /^checkbox:(left|width|height|transform|inset-inline-start)$/.test(name)))
     } else assert.deepEqual(frames, [])
     await click(toggle)
     await click(increase ? '[aria-label="减小字号"]' : '[aria-label="增大字号"]')
@@ -130,22 +184,23 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     await openSettings(page)
     await text('界面动效')
     await wait(() => {
-      const categories = document.querySelector('.settings-dialog .settings-sections')
+      const categories = document.querySelector('.settings-dialog :is(.m3e-navigation-drawer,.m3e-tabs__list)')
       const body = document.querySelector('.settings-dialog .settings-body')
       if (!categories || !body || body.scrollWidth > body.clientWidth) return false
       const navRect = categories.getBoundingClientRect()
       const bodyRect = body.getBoundingClientRect()
-      return matchMedia('(min-width: 48rem)').matches
-        ? navRect.right <= bodyRect.left && categories.dataset.orientation === 'vertical'
-        : navRect.bottom <= bodyRect.top && categories.dataset.orientation === 'horizontal'
+      return matchMedia('(min-width: 720px)').matches
+        ? navRect.right <= bodyRect.left && !!categories.querySelector('nav')
+        : navRect.bottom <= bodyRect.top && categories.getAttribute('role') === 'tablist'
     })
     await wait(() => location.pathname === '/' && !!document.querySelector('[role="dialog"]') && !!document.querySelector('[aria-label="首页推荐"]'))
     assert.equal(await page.evaluate(() => !!document.querySelector('[aria-label="账号菜单"]')), false)
     assert.doesNotMatch(await page.evaluate(() => document.querySelector('[role="dialog"]').innerText), /请先登录|资料|通知/)
     if (reading) {
-      await click('loc=role:tab[name="阅读"]')
+      await section('阅读')
       await text('默认字体')
       const fontSize = await page.evaluate(() => parseFloat(document.querySelector('.settings-body p').style.fontSize))
+      if (mode === 'full' && await page.evaluate(() => innerWidth >= 960)) await checkSlider(page)
       const increase = fontSize < 28
       const slider = '.settings-body .breeze-m3 input[type="range"][aria-label="字号"]'
       await wait(selector => document.querySelector(selector)?.getBoundingClientRect().width > 60, slider)
@@ -156,12 +211,12 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       await click(increase ? '[aria-label="增大字号"]' : '[aria-label="减小字号"]')
       await wait(size => parseFloat(document.querySelector('.settings-body p').style.fontSize) === size, fontSize + (increase ? 1 : -1))
       await click(increase ? '[aria-label="减小字号"]' : '[aria-label="增大字号"]')
-      await click('loc=role:tab[name="外观"]')
+      await section('外观')
     }
-    const motionLabel = { system: '跟随系统', full: '完整动效', off: '关闭动效' }[mode]
-    const currentMotion = await page.evaluate(() => [...document.querySelectorAll('.settings-dialog .settings-motion [role="radio"]')]
-      .find(button => button.getAttribute('aria-checked') === 'true')?.textContent?.trim())
-    if (currentMotion !== motionLabel) {
+    const toggle = '.settings-motion input[role="switch"]'
+    const enabled = mode === 'full'
+    const currentMotion = await page.evaluate(selector => document.querySelector(selector).checked, toggle)
+    if (currentMotion !== enabled) {
       await page.evaluate(() => {
         window.replayed = false
         const record = event => {
@@ -170,7 +225,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
         document.addEventListener('transitionrun', record)
         document.addEventListener('animationstart', record)
       })
-      await click(`loc=role:radio[name="${motionLabel}"]`)
+      await click(toggle)
       await motion(mode)
       assert.equal(await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.replayed))))), false)
     }
@@ -182,12 +237,130 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     await ready()
     await motion(mode)
     await openSettings(page)
-    await wait((expected) => [...document.querySelectorAll('.settings-dialog .settings-motion [role="radio"]')]
-      .find(button => button.getAttribute('aria-checked') === 'true')?.textContent?.trim() === expected, motionLabel)
+    await wait(expected => document.querySelector('.settings-motion input[role="switch"]')?.checked === expected, enabled)
     await click('[aria-label="关闭设置"]')
     await wait(() => !document.querySelector('[role="dialog"]'))
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     console.log('游客原地打开设置并刷新', label)
+  }
+  async function checkParagraphReveals(mode) {
+    await visit('/read/b1/b1-c1?entry=start')
+    await motion(mode)
+    await wait(() => document.fonts.status === 'loaded' && performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/b1-c1/view')))
+    await observe()
+    const index = await page.evaluate(() => {
+      window.paragraphEnters = []
+      const original = Element.prototype.animate
+      Element.prototype.animate = function (frames, timing) {
+        if (this.matches('.reader-para') && timing?.id === 'hf-reveal') {
+          window.paragraphEnters.push({ index: this.dataset.para, duration: timing.duration, delay: timing.delay })
+        }
+        return original.call(this, frames, timing)
+      }
+      const nodes = document.querySelectorAll('.reader-paragraph')
+      const index = Math.floor(nodes.length / 2)
+      nodes[index].scrollIntoView({ block: 'center', behavior: 'instant' })
+      return index
+    })
+    await wait(middle => {
+      const element = document.querySelectorAll('.reader-paragraph')[middle]
+      const text = element.querySelector('.reader-para')
+      return !element.hasAttribute('data-enter-wait') && getComputedStyle(text).opacity === '1' &&
+        !text.getAnimations().some(animation => animation.id === 'hf-reveal')
+    }, index)
+    const entries = await page.evaluate(() => window.paragraphEnters)
+    if (mode === 'off') assert.deepEqual(entries, [])
+    else {
+      assert.ok(entries.some(item => item.index === String(index)))
+      assert.ok(entries.every(item => item.duration === 320 && item.delay <= 180))
+      assert.equal(new Set(entries.map(item => item.index)).size, entries.length)
+    }
+    const replayed = await page.evaluate(async middle => {
+      const nodes = document.querySelectorAll('.reader-paragraph')
+      const painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const count = () => window.paragraphEnters.filter(item => item.index === String(middle)).length
+      const before = count()
+      scrollTo({ top: 0, behavior: 'instant' })
+      await painted()
+      nodes[middle].scrollIntoView({ block: 'center', behavior: 'instant' })
+      await painted()
+      return count() !== before
+    }, index)
+    assert.equal(replayed, false, '滚动回已读段落不应重播')
+    console.log('正文渐入与回滚不重播通过', mode, entries.length)
+  }
+  async function checkTextResume() {
+    await visit('/read/b1/b1-c1?entry=start')
+    await wait(() => document.fonts.status === 'loaded' && performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/b1-c1/view')))
+    const index = await page.evaluate(() => {
+      const paragraphs = document.querySelectorAll('.reader-paragraph')
+      const middle = Math.floor(paragraphs.length / 2)
+      paragraphs[middle].scrollIntoView({ block: 'center', behavior: 'instant' })
+      return middle
+    })
+    await wait(middle => {
+      const element = document.querySelectorAll('.reader-paragraph')[middle]
+      const bounds = element.getBoundingClientRect()
+      if (Math.abs(bounds.top + bounds.height * 0.4 - 64) > 1) {
+        window.scrollBy({ top: bounds.top + bounds.height * 0.4 - 64, behavior: 'instant' })
+        return false
+      }
+      const progress = JSON.parse(localStorage.getItem('zhiyuan-guest-progress') ?? '{}').b1
+      return progress?.chapterId === 'b1-c1' && progress.paraIndex === middle && Math.abs(progress.paraOffset - 0.4) < 0.03
+    }, index)
+    await visit('/read/b1/b1-c1')
+    await wait(middle => {
+      const rect = document.querySelectorAll('.reader-paragraph')[middle]?.getBoundingClientRect()
+      return rect && document.fonts.status === 'loaded' && Math.abs(rect.top + 0.4 * rect.height - 64) < 2
+    }, index)
+    const error = await page.evaluate(async middle => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const rect = document.querySelectorAll('.reader-paragraph')[middle].getBoundingClientRect()
+      return Math.abs(rect.top + rect.height * 0.4 - 64)
+    }, index)
+    assert.ok(error < 2, '排版后应保留段落和段内阅读位置')
+    console.log('游客续读段落与段内偏移通过')
+  }
+  async function checkPendingChapter() {
+    await visit('/read/b1/b1-c1?entry=start')
+    await wait(() => document.querySelector('article[data-chapter-index="0"]') && performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/b1-c1/view')))
+    await page.evaluate(() => {
+      const original = window.fetch
+      const connection = Object.getOwnPropertyDescriptor(navigator, 'connection')
+      Object.defineProperty(navigator, 'connection', { configurable: true, value: { effectiveType: '4g', saveData: false } })
+      const gate = Promise.withResolvers()
+      const counts = { reads: 0, views: 0, loaders: 0 }
+      window.chapterProbe = { counts, release: gate.resolve, restore() {
+        window.fetch = original
+        if (connection) Object.defineProperty(navigator, 'connection', connection)
+        else delete navigator.connection
+        gate.resolve()
+      } }
+      window.fetch = async function (input, options) {
+        const url = new URL(input.url ?? input, location.href)
+        if (url.pathname === '/read/b1/b1-c2.data') counts.loaders++
+        if (url.pathname === '/api/v1/chapters/b1-c2/view') counts.views++
+        if (url.pathname === '/api/v1/chapters/b1-c2' && url.searchParams.get('track') === 'false') {
+          counts.reads++
+          const response = await original.call(this, input, options)
+          await gate.promise
+          return response
+        }
+        return original.call(this, input, options)
+      }
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+    })
+    try {
+      await wait(() => window.chapterProbe.counts.reads > 0)
+      await click('nav[aria-label="章节导航"] a[rel="next"]')
+      assert.deepEqual(await page.evaluate(() => window.chapterProbe.counts), { reads: 1, views: 0, loaders: 0 })
+      await page.evaluate(() => window.chapterProbe.release())
+      await wait(() => location.pathname === '/read/b1/b1-c2' && document.querySelector('article[data-chapter-index="1"]') && !document.activeViewTransition && window.chapterProbe.counts.views > 0)
+      assert.deepEqual(await page.evaluate(() => window.chapterProbe.counts), { reads: 1, views: 1, loaders: 0 })
+    } finally {
+      await page.evaluate(() => { window.chapterProbe.restore(); delete window.chapterProbe })
+    }
+    console.log('在途预取与翻章合并，只在进入后记录一次阅读')
   }
   async function heroReturn(fallback = false) {
     await visit('/')
@@ -204,29 +377,25 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
         placed: innerWidth > 960
           ? top.left > bounds.right && top.bottom < bottom.top && Math.abs(bottom.bottom - bounds.bottom) < 2
           : top.top >= bounds.bottom - 1 && bottom.top >= bounds.bottom - 1 && Math.abs(top.top - bottom.top) < 2 && bottom.left > top.right,
-        md3e: !!hero.querySelector('.hero-track[data-variant="hero"]'),
+        fullWidth: Math.abs(hero.querySelector('[data-active=true]').getBoundingClientRect().width - bounds.width) < 2,
       }
     })
-    assert.deepEqual(layout, { variants: ['poster', 'cover', 'cover', 'text'], distinct: true, placed: true, md3e: true })
+    assert.deepEqual(layout, { variants: ['poster', 'cover', 'cover', 'text'], distinct: true, placed: true, fullWidth: true })
     await click('[aria-label="暂停轮播"]')
     await page.evaluate(() => {
       const track = document.querySelector('.hero-track')
-      window.heroFrames = new Set()
       window.heroReplays = []
       track.addEventListener('animationstart', event => {
         if (event.target.closest('.hero-copy')) window.heroReplays.push(event.animationName)
       })
-      track.addEventListener('scroll', () => {
-        window.heroFrames.add(track.scrollLeft)
-      })
     })
     await click('[aria-label^="第 3 张："]')
     await wait(() => document.querySelector('[data-cover-area="hero-h3"][data-active="true"]') && !document.querySelector('.hero-track')?.hasAttribute('data-travelling'))
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-track')).scrollSnapType), 'x mandatory')
-    // Native smooth scrolling may legally resolve in one frame under
-    // headless/reduced-motion, so assert arrival and no re-entry rather than
-    // requiring a synthetic rAF frame count.
-    assert.ok(await page.evaluate(() => window.heroFrames.size >= 1), 'Hero 切换应到达目标位置')
+    assert.ok(await page.evaluate(() => {
+      const track = document.querySelector('.hero-track')
+      const current = track.querySelector('[data-active=true]')
+      return Math.abs(current.getBoundingClientRect().left - track.getBoundingClientRect().left) < 2 && track.querySelectorAll('.hero-slide:not([inert])').length === 1
+    }), 'Hero 切换应到达目标位置且只有当前推荐可聚焦')
     assert.deepEqual(await page.evaluate(() => window.heroReplays), [], '停靠后文案不应重新入场')
     await page.evaluate(() => {
       window.coverFlights = []
@@ -270,6 +439,17 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       assert.ok(await page.evaluate(() => window.coverFlightImages.every(image => !image.srcset && image.ok)), '后备封面飞行必须使用已加载的图片')
     } else assert.deepEqual(result.returns, ['hero-h3'])
     console.log('首页布局、第三张往返和暂停状态', result)
+    await observe()
+    await wait(() => {
+      const category = [...document.querySelectorAll('.breeze-featured-cat')].find(entry => entry.textContent.trim() === '科幻')
+      if (!category || document.activeViewTransition) return false
+      const rect = category.getBoundingClientRect()
+      if (rect.top < 76 || rect.bottom > innerHeight - 80 || rect.left < 0 || rect.right > innerWidth) {
+        category.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+        return false
+      }
+      return category.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    })
     await click('loc=role:button[name="科幻"]')
     await wait(() => document.querySelector('[data-cover-area="featured"] a[href="/book/b2"]') && !document.querySelector('[data-cover-area="featured"] a[href="/book/b1"]'))
     await page.evaluate(() => {
@@ -329,7 +509,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       const animate = Element.prototype.animate
       Element.prototype.animate = function (frames, options) {
         if (this.matches('main,article')) window.entries.push([this.tagName, options.duration])
-        if (this.matches('article') && options.duration === 160) window.directions.push(frames[0].transform)
+        if (this.matches('article') && options.duration === 200) window.directions.push(frames[0].transform)
         return animate.call(this, frames, options)
       }
       if (!document.startViewTransition) return
@@ -361,30 +541,38 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     }))
     console.log(mode, fallback ? '无原生接口' : '', result)
     assert.deepEqual(result.native, mode === 'full' && !fallback ? [true, true] : [])
-    const expected = mode === 'off' ? [] : fallback ? [['MAIN', 220], ['ARTICLE', 240], ['ARTICLE', 160]] : [['ARTICLE', 160]]
+    const expected = mode === 'off' ? [] : fallback ? [['MAIN', 280], ['ARTICLE', 280], ['ARTICLE', 200]] : [['ARTICLE', 200]]
     assert.deepEqual(result.animations, expected)
     assert.ok(result.overflow <= 0, `页面横向溢出 ${result.overflow}px`)
     if (mode !== 'full') assert.equal(result.danmaku, false)
     await click('nav[aria-label="章节导航"] a[rel="prev"]')
     await wait(() => location.pathname === '/read/b1/b1-c1' && document.querySelector('article')?.innerText.includes('第一章 山中一日'))
-    assert.deepEqual(await page.evaluate(() => window.directions), mode === 'full' ? ['translateX(8px)', 'translateX(-8px)'] : [])
+    assert.deepEqual(await page.evaluate(() => window.directions), mode === 'full' ? ['translateX(28px)', 'translateX(-28px)'] : [])
     await page.evaluate(() => history.go(-3))
     await wait(() => location.pathname === '/book/b1' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
     await page.evaluate(() => history.back())
     await wait(() => location.pathname === '/' && document.querySelector('[aria-label="首页推荐"]') && !document.activeViewTransition && !document.querySelector('[data-cover-flight], [data-cover-return], [data-cover-transition]'))
     const returned = await page.evaluate(async () => ({ native: await Promise.all(window.transitions), animations: window.entries }))
-    const back = fallback ? [['MAIN', 220], ['MAIN', 220]] : []
+    const back = fallback ? [['MAIN', 260], ['MAIN', 260]] : []
     assert.deepEqual(returned.animations, [...expected, ...expected.slice(-1), ...back])
     if (mode === 'full' && !fallback) assert.deepEqual(returned.native, [true, true, true, true])
     else assert.ok(!returned.native.some(Boolean), '关闭和备用模式不应播放原生快照动画')
   }
   await mobile()
-  await media('reduce')
+  await media('no-preference')
   await settings('开启', 'full', true)
+  await media('reduce')
+  await motion('off')
+  await openSettings(page)
+  await wait(() => document.querySelector('.settings-motion input[role="switch"]:disabled:not(:checked)'))
+  await page.keyboard.press('Escape')
+  await wait(() => !document.querySelector('[role="dialog"]'))
+  await media('no-preference')
+  await motion('full')
   await visit('/browse')
   await click('button[aria-label="筛选"]')
   await click('loc=role:button[name="连载中"]')
-  await wait(() => [...document.querySelectorAll('.filter-choice button[aria-pressed="true"]')].some(button => button.textContent === '连载中'))
+  await wait(() => [...document.querySelectorAll('button.filter-choice[aria-pressed="true"]')].some(button => button.textContent === '连载中'))
   assert.equal(await page.evaluate(() => location.search), '')
   await button('应用筛选')
   await wait(() => location.search.includes('status=serial') && !document.querySelector('[role="dialog"]'))
@@ -421,7 +609,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await wait(() => document.querySelector('main [aria-expanded="true"]'))
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await visit('/settings')
-  await click('loc=role:tab[name="阅读"]')
+  await section('阅读')
   await text('默认字体')
   await click('[data-site-header] button[aria-label="设置"]')
   await text('界面动效')
@@ -440,10 +628,17 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await heroReturn()
   await settings('关闭', 'off', true)
   await journey('off')
+  const navigation = { page, visit, observe, wait }
+  await checkHomeReveal(navigation, 'off')
+  await checkNavigation(navigation, 'off')
+  await checkParagraphReveals('off')
+  await checkTextResume()
   await desktop()
-  await media('reduce')
+  await media('no-preference')
   await settings('开启', 'full', true)
-  await visit('/read/b1/b1-c1')
+  await checkParagraphReveals('full')
+  await checkPendingChapter()
+  await visit('/read/b1/b1-c1?entry=start')
   await page.evaluate(async () => {
     await document.fonts.ready
     window.readerGeometry = () => {
@@ -490,10 +685,19 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     })
   })
   await click('loc=role:button[name="连载中"]')
-  await wait(() => window.chipTransitions.some(name => name.endsWith('radius')) && window.chipTransitions.includes('width'))
+  await wait(() => window.chipTransitions.some(name => name.endsWith('radius')) && window.chipTransitions.includes('background-color'))
+  await wait(() => [...document.querySelectorAll('button.filter-choice[aria-pressed="true"]')].some(button => button.textContent === '连载中'))
+  await click('loc=role:button[name="已完结"]')
+  await click('loc=role:button[name="连载中"]')
+  await wait(() => [...document.querySelectorAll('button.filter-choice')].every(button => {
+    if (!['已完结', '连载中'].includes(button.textContent)) return true
+    return button.getAttribute('aria-pressed') === String(button.textContent === '连载中')
+  }))
   await media('no-preference')
   await heroReturn()
   await journey('full')
+  await checkHomeReveal(navigation, 'native')
+  await checkNavigation(navigation, 'native')
   await visit('/browse')
   await click('[aria-label="网格视图"]')
   assert.equal(await page.evaluate(() => document.querySelectorAll('main [data-book-card] button[aria-haspopup="dialog"]').length), 0)
@@ -525,9 +729,13 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   try {
     await heroReturn(true)
     await journey('full', true)
+    await checkHomeReveal(navigation, 'WAAPI')
+    await checkNavigation(navigation, 'WAAPI')
   }
   finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: disabled.identifier }) }
   await media('reduce')
+  await motion('off')
+  await media('no-preference')
   await settings('开启', 'full')
   await page.cdp('Emulation.setEmulatedMedia', { features: [] })
   await visit('/browse')
@@ -628,7 +836,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     return scrollY
   })
   await click('[data-site-header] button[aria-label="账号菜单"]')
-  await wait(() => document.querySelector('.account-menu[data-state="open"]'))
+  await wait(() => document.querySelector('.account-menu[data-open]'))
   assert.ok(await page.evaluate(start => {
     const avatar = document.querySelector('.breeze-account')
     const bounds = avatar.getBoundingClientRect()
@@ -636,7 +844,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       avatar.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2))
   }, bottom), '打开账号菜单应保留滚动位置和头像')
   await click('.breeze-bell')
-  await wait(() => document.querySelector('.notification-popover[data-state="open"]') && !document.querySelector('.account-menu'))
+  await wait(() => document.querySelector('.notification-popover[data-open]') && !document.querySelector('.account-menu'))
   await page.keyboard.press('Escape')
   await wait(() => !document.querySelector('.notification-popover'))
   await wait(() => document.activeElement === document.querySelector('.breeze-bell'))
@@ -662,13 +870,13 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     return body?.querySelector('#s-name') && body.scrollHeight > body.clientHeight && !body.closest('[role="dialog"]').getAnimations().length
   })
   assert.ok(await page.evaluate(() => {
-    const navigation = document.querySelector('.settings-dialog .settings-sections')
+    const navigation = document.querySelector('.settings-dialog .m3e-navigation-drawer')
     const body = document.querySelector('.settings-dialog .settings-body')
     const top = navigation.getBoundingClientRect().top
     body.scrollTop = body.scrollHeight
-    return navigation.querySelectorAll('[role="tab"]').length === 4 && body.scrollTop > 0 && navigation.getBoundingClientRect().top === top
+    return navigation.querySelectorAll('button').length === 4 && body.scrollTop > 0 && navigation.getBoundingClientRect().top === top
   }))
-  await click('loc=role:tab[name="通知"]')
+  await section('通知')
   await text('通知类型')
   assert.equal(await page.evaluate(() => document.querySelector('.settings-dialog .settings-body').scrollTop), 0)
   await click('[aria-label="关闭设置"]')
@@ -676,15 +884,25 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await mobile()
   await visit('/settings')
   await text('@' + handle)
-  await button('修改密码')
+  async function accountButton(label) {
+    await wait(name => {
+      const target = [...document.querySelectorAll('.settings-page button')].find(item => item.textContent.trim() === name)
+      if (!target) return false
+      target.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+      const rect = target.getBoundingClientRect()
+      return target.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    }, label)
+    await button(label)
+  }
+  await accountButton('修改密码')
   const newPassword = 'new-' + crypto.randomUUID()
   await fill('#current-password', 'incorrect')
   await fill('#change-password', newPassword)
   await fill('#change-confirm', newPassword)
-  await button('确认修改密码')
+  await accountButton('确认修改密码')
   await text('当前密码不正确')
   await fill('#current-password', password)
-  await button('确认修改密码')
+  await accountButton('确认修改密码')
   await text('密码已更新')
   await fill('#tieba-name', '书友' + handle)
   await page.setInputFiles('form:has(#tieba-name) input[type="file"]', [fileURLToPath(new URL('../public/tieba/tieba_yum.png', import.meta.url))])
@@ -705,6 +923,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await text('等待管理员审核')
   await logout()
   await login('admin', 'demo1234')
+  await visit('/admin')
   await text('吧友审核')
   await click('loc=role:tab[name="吧友审核"]')
   await text('贴吧昵称：书友' + handle)
@@ -723,6 +942,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await text('已通过作者认证')
   await logout()
   await login(handle, newPassword)
+  await visit('/creator')
   await text('创建新作品')
   await click('[aria-label="账号菜单"] >> nth=0')
   await click('a:text-is("个人主页") >> nth=0')
@@ -745,8 +965,11 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await text('创建新作品')
   await click('[aria-label^="通知"] >> nth=0')
   await text('作者认证已通过')
-  await click('[data-slot="popover-content"] [role="button"] >> nth=0')
+  await click('.notification-popover .notice-open:has-text("作者认证已通过")')
   await page.waitForSelector('[data-slot="popover-content"]', { state: 'hidden' })
+  await wait(() => location.pathname === '/creator' && performance.getEntriesByType('resource').some(entry => /\/notifications\/[^/]+\/read$/.test(entry.name)))
+  const notices = await page.fetch('/api/v1/notifications/inbox')
+  assert.ok(notices.ok && JSON.parse(notices.body).data.items.some(item => item.title === '作者认证已通过' && item.read))
   await button('创建新作品')
   await fill('#book-title', username)
   await fill('#book-synopsis', '在一个夏日的午后，海边书店收到一封寄给未来的信，故事由此开始。')
@@ -770,7 +993,27 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await wait(() => !document.querySelector('[role="dialog"]'))
   await button('发布章节')
   await text('章节已发布')
-  await click('a:text-is("查看书页") >> nth=0')
+  const savedBookPath = await page.evaluate(() => [...document.querySelectorAll('a')].find(link => link.textContent.trim() === '查看书页')?.pathname)
+  assert.ok(savedBookPath?.startsWith('/book/'))
+  await visit('/creator?tab=outline&book=' + encodeURIComponent(savedBookPath.split('/').at(-1)))
+  const chapterChoice = '[aria-label="选择章节 第一章 海风来信"]'
+  await click(chapterChoice)
+  await fill('input[list="existing-volumes"]', '第一卷 海风')
+  await button('移入分卷')
+  await button('确认移入分卷')
+  await wait(() => !!document.querySelector('li [title="第一卷 海风"]'))
+  await click(chapterChoice)
+  await button('移入回收站')
+  await button('确认移入回收站')
+  await text('暂无已发布章节')
+  await button('回收站 · 1')
+  await click(chapterChoice)
+  await button('恢复章节')
+  await button('确认恢复章节')
+  await text('回收站为空')
+  await visit(savedBookPath)
+  await text('第一卷 海风')
+  console.log('分卷、回收与原章恢复通过')
   await text('第一章 海风来信')
   await page.evaluate(() => {
     window.savedFetch = window.fetch
@@ -805,6 +1048,45 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await visit('/shelf')
   await text('继续')
   await wait(() => document.querySelector('[data-cover-area="resume"]'))
+  await click('[aria-label^="管理《"] >> nth=0')
+  await text('书架设置')
+  await page.keyboard.press('Escape')
+  await wait(() => !document.querySelector('[role="dialog"]') && document.activeElement?.matches('[aria-label^="管理《"]'))
+  const otherShelf = await task.newPage()
+  try {
+    await otherShelf.goto(base + '/shelf')
+    await otherShelf.waitForSelector('[aria-label^="管理《"]')
+    await otherShelf.snapshot({ scope: 'full_page' })
+    await otherShelf.click('[aria-label^="管理《"] >> nth=0')
+    await otherShelf.waitForSelector('[role="dialog"] input[list]')
+    await otherShelf.snapshot()
+    await otherShelf.fill('[role="dialog"] input[list]', '睡前阅读')
+    await click('[aria-label^="管理《"] >> nth=0')
+    await button('已读完')
+    await click('[role="dialog"] [aria-label="新章提醒"] >> nth=0')
+    await click('[role="dialog"] button[type="submit"]')
+    await text('书架设置已保存')
+    await otherShelf.waitForFunction(() => document.querySelector('[role="dialog"] button[aria-pressed="true"]')?.innerText === '已读完')
+    assert.equal(await otherShelf.evaluate(() => document.querySelector('[role="dialog"] input[list]').value), '睡前阅读')
+    await otherShelf.snapshot()
+    await otherShelf.click('[role="dialog"] button[type="submit"]')
+    await text('睡前阅读 · 已读完 · 已静音')
+  } finally { await otherShelf.close() }
+  console.log('书架弹窗焦点恢复、跨标签页修改合并通过')
+  await visit('/shelf')
+  await text('睡前阅读 · 已读完 · 已静音')
+  await fill('input[aria-label="搜索收藏"]', '不匹配的检索条件')
+  await text('没有匹配的收藏')
+  await button('重置')
+  await text('睡前阅读 · 已读完 · 已静音')
+  await visit('/history')
+  await text('第一章 海风来信')
+  await checkPersonalLayout(navigation)
+  await visit('/')
+  await wait(() => document.querySelector('[aria-label="我的阅读"] a[href^="/read/"]'))
+  await visit('/shelf')
+  await text('睡前阅读 · 已读完 · 已静音')
+  console.log('书架偏好、筛选、独立历史和首页续读通过')
   await click('loc=role:tab[name="历史"]')
   await button('清空阅读历史')
   await button('取消')
@@ -828,5 +1110,9 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await text('把喜欢的故事放进书架')
   assert.ok(!(await page.evaluate(() => document.body.innerText)).includes(username))
   console.log('注册、认证、通知、投稿、收藏与退出隔离通过')
+  const { checkEditorial } = await import('./editorial-smoke.mjs')
+  await checkEditorial({ base, page, adminPassword: 'demo1234' })
+  const { checkInbox } = await import('./inbox-smoke.mjs')
+  await checkInbox({ base, page, login, logout, visit, button, text, fill, click, observe, wait, mobile, desktop })
   console.log('Browser smoke passed')
 }
