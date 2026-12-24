@@ -75,6 +75,8 @@ export interface Comment {
   replyToUserId?: string
   bookId?: string
   chapterId?: string
+  chapterTitle?: string
+  paragraphExcerpt?: string
   paraIndex?: number
 }
 

@@ -3,7 +3,7 @@ import type { User } from '@/types'
 
 const fallbackSecret = randomBytes(32).toString('hex')
 const anonCacheSecret = (process.env.ANON_CACHE_SECRET ?? '').trim() || fallbackSecret
-const PRIVATE_PAGE_PATHS = /^\/(?:shelf|history|support|creator|settings|notifications|admin|editor)(?:\/|\.|$)/
+const PRIVATE_PAGE_PATHS = /^\/(?:shelf|history|support|creator|settings|notifications|admin|editor|login|forgot-password)(?:\/|\.|$)/
 
 export function isPrivatePage(request: Request) {
   return PRIVATE_PAGE_PATHS.test(new URL(request.url).pathname)

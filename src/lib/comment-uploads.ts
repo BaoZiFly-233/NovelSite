@@ -47,13 +47,15 @@ export function commentUploads(session: string) {
       if (event.lengthComputable && event.total > 0) task.progress(Math.min(99, Math.round(event.loaded * 100 / event.total)))
     }
     xhr.onload = () => {
-      if (xhr.status === 401 && getApiToken() === session) setApiToken(null)
       if (xhr.status < 200 || xhr.status >= 300) {
         let message = '上传失败'
+        let code: string | undefined
         try {
-          const payload = JSON.parse(xhr.responseText) as { error?: { message?: string } }
+          const payload = JSON.parse(xhr.responseText) as { error?: { code?: string; message?: string } }
           if (payload.error?.message) message = payload.error.message
+          code = payload.error?.code
         } catch { /* 保留默认错误 */ }
+        if ((xhr.status === 401 || code === 'SESSION_CHANGED') && getApiToken() === session) setApiToken(null)
         finish(task, new Error(message))
         return
       }
