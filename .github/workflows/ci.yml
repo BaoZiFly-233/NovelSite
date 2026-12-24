@@ -49,3 +49,6 @@ jobs:
 
       - name: 后端集成测试
         run: pnpm server:test
+
+      - name: HF 预览工具链测试
+        run: pnpm test:hf
