@@ -105,19 +105,20 @@ export function toggleFollow(user: AuthUser, targetId: string): { following: boo
 }
 
 export function listFollows(userId: string, kind: 'followers' | 'following', viewer?: AuthUser | null, limit = 50) {
+  const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.trunc(limit))) : 50
   const rows =
     kind === 'followers'
       ? all<DbUserRow>(
           `SELECT u.* FROM follows f JOIN users u ON u.id = f.follower_id
            WHERE f.following_id = ? AND u.status = 'active' ORDER BY f.created_at DESC LIMIT ?`,
           userId,
-          limit,
+          safeLimit,
         )
       : all<DbUserRow>(
           `SELECT u.* FROM follows f JOIN users u ON u.id = f.following_id
            WHERE f.follower_id = ? AND u.status = 'active' ORDER BY f.created_at DESC LIMIT ?`,
           userId,
-          limit,
+          safeLimit,
         )
   return rows.map((r) => userDto(r, viewer))
 }
@@ -178,11 +179,15 @@ export function updateProfile(user: AuthUser, patch: Record<string, unknown>): P
       if (!Number.isFinite(hue) || hue < 0 || hue > 360) throw new HttpError(400, '色相需要在 0-360 之间', 'INVALID_HUE')
       value = Math.round(hue)
     }
+    if (key === 'location') {
+      value = value == null ? null : String(value).trim().slice(0, 60) || null
+    }
     if (key === 'avatarUrl' && value) {
-      const url = String(value)
-      if (!/^(https?:\/\/|\/uploads\/|\/hero\/)/.test(url)) {
+      const url = String(value).trim()
+      if (url.length > 500 || url.includes('..') || /^\/uploads\/private(?:\/|$)/i.test(url) || !/^(https?:\/\/|\/uploads\/|\/hero\/)/.test(url)) {
         throw new HttpError(400, '头像地址必须是 http(s) 或站内 /uploads/ 路径', 'INVALID_AVATAR_URL')
       }
+      value = url
     }
     fields.push(`${column} = ?`)
     params.push(value ?? null)
@@ -200,36 +205,43 @@ export function updateProfile(user: AuthUser, patch: Record<string, unknown>): P
   return userDto(fresh, user)
 }
 
-export function userStats(userId: string) {
-  const row = get<DbUserRow>('SELECT * FROM users WHERE id = ?', userId)
+export function userStats(userId: string, viewer?: AuthUser | null) {
+  const row = get<DbUserRow>("SELECT * FROM users WHERE id = ? AND status != 'deleted'", userId)
   if (!row) throw new HttpError(404, '用户不存在', 'USER_NOT_FOUND')
-  const readingMinutes = Number(
-    get<{ n: number }>('SELECT COALESCE(SUM(minutes), 0) AS n FROM reading_logs WHERE user_id = ?', userId)?.n ?? 0,
-  )
-  const todayMinutes = Number(
-    get<{ minutes: number }>('SELECT minutes FROM reading_logs WHERE user_id = ? AND day = ?', userId, dayKey())?.minutes ?? 0,
-  )
-  const week = all<{ day: string; minutes: number }>(
-    'SELECT day, minutes FROM reading_logs WHERE user_id = ? AND day >= ? ORDER BY day',
-    userId,
-    dayKey(new Date(Date.now() - 7 * 86_400_000)),
-  )
+  const canViewPrivate = viewer?.id === userId || viewer?.role === 'admin'
+  const readingMinutes = canViewPrivate
+    ? Number(get<{ n: number }>('SELECT COALESCE(SUM(minutes), 0) AS n FROM reading_logs WHERE user_id = ?', userId)?.n ?? 0)
+    : 0
+  const todayMinutes = canViewPrivate
+    ? Number(get<{ minutes: number }>('SELECT minutes FROM reading_logs WHERE user_id = ? AND day = ?', userId, dayKey())?.minutes ?? 0)
+    : 0
+  const week = canViewPrivate
+    ? all<{ day: string; minutes: number }>(
+        'SELECT day, minutes FROM reading_logs WHERE user_id = ? AND day >= ? ORDER BY day',
+        userId,
+        dayKey(new Date(Date.now() - 7 * 86_400_000)),
+      )
+    : []
   return {
     exp: Number(row.exp),
     level: levelOf(Number(row.exp)),
     progress: levelProgress(Number(row.exp)),
-    readingMinutes,
-    todayMinutes,
-    week: week.map((w) => ({ date: w.day, minutes: Number(w.minutes) })),
-    shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', userId),
-    bookmarks: count('SELECT COUNT(*) AS n FROM bookmarks WHERE user_id = ?', userId),
-    notes: count('SELECT COUNT(*) AS n FROM notes WHERE user_id = ?', userId),
+    ...(canViewPrivate
+      ? {
+          readingMinutes,
+          todayMinutes,
+          week: week.map((w) => ({ date: w.day, minutes: Number(w.minutes) })),
+          shelf: count('SELECT COUNT(*) AS n FROM shelf_items WHERE user_id = ?', userId),
+          bookmarks: count('SELECT COUNT(*) AS n FROM bookmarks WHERE user_id = ?', userId),
+          notes: count('SELECT COUNT(*) AS n FROM notes WHERE user_id = ?', userId),
+          checkins: count('SELECT COUNT(*) AS n FROM checkins WHERE user_id = ?', userId),
+        }
+      : {}),
     comments: count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", userId),
     posts: count("SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status = 'visible'", userId),
     reviews: count("SELECT COUNT(*) AS n FROM reviews WHERE author_id = ? AND status = 'visible'", userId),
     followers: Number(row.followers_count),
     following: Number(row.following_count),
-    checkins: count('SELECT COUNT(*) AS n FROM checkins WHERE user_id = ?', userId),
     likesReceived: Number(
       get<{ n: number }>(
         `SELECT COALESCE(SUM(likes), 0) AS n FROM (

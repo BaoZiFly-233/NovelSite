@@ -1,6 +1,5 @@
-import type { Router } from '../lib/http.ts'
+import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { page, param, query, queryInt, user, body } from '../lib/params.ts'
-import { paginated } from '../lib/http.ts'
 import { bookDto } from '../services/catalog.service.ts'
 import { listPosts, listReviews, listBooklists } from '../services/social.service.ts'
 import { getUser, listFollows, listUsers, toggleFollow, updateProfile, userStats } from '../services/user.service.ts'
@@ -39,7 +38,7 @@ export function registerUserRoutes(router: Router): void {
 
   router.get(
     '/api/v1/users/:id/stats',
-    (ctx) => userStats(param(ctx, 'id')),
+    (ctx) => userStats(param(ctx, 'id'), ctx.user),
     { summary: '用户统计', tags: ['users'] },
   )
 
@@ -139,12 +138,19 @@ export function registerUserRoutes(router: Router): void {
     (ctx) => {
       const id = param(ctx, 'id')
       const p = readPage(ctx.query, 20)
+      const visibleComment = `(
+        (c.target_type = 'post' AND EXISTS(SELECT 1 FROM posts pt WHERE pt.id = c.target_id AND pt.status = 'visible'))
+        OR (c.target_type = 'review' AND EXISTS(SELECT 1 FROM reviews rv JOIN books bk ON bk.id = rv.book_id WHERE rv.id = c.target_id AND rv.status = 'visible' AND bk.visibility = 'public'))
+        OR (c.target_type = 'chapter' AND EXISTS(SELECT 1 FROM chapters ch JOIN books bk ON bk.id = ch.book_id WHERE ch.id = c.target_id AND ch.status = 'published' AND bk.visibility = 'public'))
+        OR (c.target_type = 'paragraph' AND EXISTS(SELECT 1 FROM chapters ch JOIN books bk ON bk.id = ch.book_id WHERE ch.id = c.chapter_id AND ch.status = 'published' AND bk.visibility = 'public'))
+      )`
+      const visibleReview = "EXISTS(SELECT 1 FROM books bk WHERE bk.id = r.book_id AND bk.visibility = 'public')"
       const rows = all<{ kind: string; at: string; payload: string }>(
         `SELECT 'post' AS kind, created_at AS at, id AS payload FROM posts WHERE author_id = ? AND status = 'visible'
          UNION ALL
-         SELECT 'comment' AS kind, created_at AS at, id AS payload FROM comments WHERE author_id = ? AND status = 'visible'
+         SELECT 'comment' AS kind, c.created_at AS at, c.id AS payload FROM comments c WHERE c.author_id = ? AND c.status = 'visible' AND ${visibleComment}
          UNION ALL
-         SELECT 'review' AS kind, created_at AS at, id AS payload FROM reviews WHERE author_id = ? AND status = 'visible'
+         SELECT 'review' AS kind, r.created_at AS at, r.id AS payload FROM reviews r WHERE r.author_id = ? AND r.status = 'visible' AND ${visibleReview}
          ORDER BY at DESC LIMIT ? OFFSET ?`,
         id,
         id,
@@ -154,8 +160,8 @@ export function registerUserRoutes(router: Router): void {
       )
       const total =
         count("SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status = 'visible'", id) +
-        count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", id) +
-        count("SELECT COUNT(*) AS n FROM reviews WHERE author_id = ? AND status = 'visible'", id)
+        count(`SELECT COUNT(*) AS n FROM comments c WHERE c.author_id = ? AND c.status = 'visible' AND ${visibleComment}`, id) +
+        count(`SELECT COUNT(*) AS n FROM reviews r WHERE r.author_id = ? AND r.status = 'visible' AND ${visibleReview}`, id)
       paginated(
         ctx.res,
         rows.map((r) => ({ kind: r.kind, at: r.at, id: r.payload })),
@@ -168,8 +174,15 @@ export function registerUserRoutes(router: Router): void {
 
   router.get(
     '/api/v1/users/:id/reading-stats',
-    (ctx) => userStats(param(ctx, 'id')),
-    { summary: '用户阅读统计（与 stats 相同，语义化别名）', tags: ['users'] },
+    (ctx) => {
+      const targetId = param(ctx, 'id')
+      const current = user(ctx)
+      if (current.id !== targetId && current.role !== 'admin') {
+        throw new HttpError(403, '仅本人或管理员可查看阅读统计', 'FORBIDDEN')
+      }
+      return userStats(targetId, current)
+    },
+    { summary: '用户阅读统计（仅本人或管理员）', auth: true, tags: ['users'] },
   )
 
   router.get('/api/v1/me/follow-status/:id', (ctx) => {

@@ -7,6 +7,7 @@ import { checkedName, checkedPassword, checkHandle, findUserByLogin, identifierT
 import { audit } from '../lib/audit.ts'
 import { checkedEmail, consumeEmailCode, consumeInvitation, emailRequired, mailEnabled, verifyEmail } from './email.service.ts'
 import { HttpError } from '../lib/http.ts'
+import { closeUserStreams } from '../lib/sse.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser, DbUserRow } from '../types.ts'
 import { pushNotification } from './notification.service.ts'
@@ -113,6 +114,7 @@ function replacePassword(userId: string, credentials: { hash: string; salt: stri
   run('DELETE FROM account_factors WHERE user_id=? AND enabled_at IS NULL', userId)
   run('DELETE FROM email_challenges WHERE email = (SELECT email FROM users WHERE id = ?)', userId)
   audit({ actorId: userId, action: sessionId ? 'auth.password.change' : 'auth.password.reset', ip })
+  closeUserStreams(userId, sessionId)
   return { changed: true }
 }
 

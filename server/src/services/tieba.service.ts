@@ -43,13 +43,17 @@ function field(input: unknown, label: string, limit: number) {
 const defaults = { badge: true, nickname: true, followedBars: false, profileUrl: true }
 type Visibility = typeof defaults
 
-function saveVisibility(id: string, input: unknown) {
+function checkVisibility(input: unknown): Visibility {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
     Object.keys(input).length !== Object.keys(defaults).length ||
     Object.keys(defaults).some(key => typeof Reflect.get(input, key) !== 'boolean')) {
     throw new HttpError(400, '请确认各项公开设置', 'INVALID_VISIBILITY')
   }
-  const flags = input as Visibility
+  return input as Visibility
+}
+
+function saveVisibility(id: string, input: unknown) {
+  const flags = checkVisibility(input)
   run(`INSERT INTO tieba_visibility(review_id, badge, nickname, followed_bars, profile_url) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(review_id) DO UPDATE SET badge = excluded.badge, nickname = excluded.nickname,
       followed_bars = excluded.followed_bars, profile_url = excluded.profile_url`,
@@ -109,18 +113,28 @@ export async function submitTieba(userId: string, input: Record<string, unknown>
   if (typeof visibility === 'string') {
     try { visibility = JSON.parse(visibility) } catch { throw new HttpError(400, '请确认各项公开设置', 'INVALID_VISIBILITY') }
   }
+  const existing = myTieba(userId)
+  if (existing && existing.status !== 'rejected') throw new HttpError(409, '已提交资料，请刷新查看审核状态', 'ALREADY_SUBMITTED')
+  const resolvedVisibility = checkVisibility(visibility === undefined ? existing?.visibility ?? defaults : visibility)
   const proof = await screenshot(input.proof)
   const proofKey = await storePrivateImage(proof, 'tieba')
-  return transaction(() => {
-    const previous = myTieba(userId)
-    if (previous && previous.status !== 'rejected') throw new HttpError(409, '已提交资料，请刷新查看审核状态', 'ALREADY_SUBMITTED')
-    const id = uid('tb')
-    run(`INSERT INTO tieba_reviews(id, user_id, nickname, followed_bars, profile_url, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
-      id, userId, nickname, '', profile, nowIso())
-    run('INSERT INTO tieba_review_proofs(review_id, image, image_key) VALUES(?, ?, ?)', id, null, proofKey)
-    saveVisibility(id, visibility === undefined ? previous?.visibility ?? defaults : visibility)
-    return myTieba(userId)!
-  })
+  try {
+    return transaction(() => {
+      const previous = myTieba(userId)
+      if (previous && previous.status !== 'rejected') throw new HttpError(409, '已提交资料，请刷新查看审核状态', 'ALREADY_SUBMITTED')
+      const id = uid('tb')
+      run(`INSERT INTO tieba_reviews(id, user_id, nickname, followed_bars, profile_url, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
+        id, userId, nickname, '', profile, nowIso())
+      run('INSERT INTO tieba_review_proofs(review_id, image, image_key) VALUES(?, ?, ?)', id, null, proofKey)
+      saveVisibility(id, resolvedVisibility)
+      return myTieba(userId)!
+    })
+  } catch (error) {
+    if (!get('SELECT 1 FROM tieba_review_proofs WHERE image_key = ? LIMIT 1', proofKey)) {
+      void storage.remove(proofKey).catch(() => {})
+    }
+    throw error
+  }
 }
 
 export function pendingTieba() {
@@ -144,7 +158,7 @@ export function reviewTieba(actor: AuthUser, id: string, input: Record<string, u
   if (action !== 'approve' && action !== 'reject') throw new HttpError(400, '请选择审核结果', 'INVALID_ACTION')
   const approved = action === 'approve'
   if ((!approved && !note) || note.length > 500) throw new HttpError(400, '退回须写明原因，最多 500 字', 'INVALID_NOTE')
-  const proofKey = get<{ image_key: string }>('SELECT image_key FROM tieba_review_proofs WHERE review_id = ?', id)?.image_key
+  let removableKey: string | null = null
   const result = transaction(() => {
     const row = get<{ userId: string; status: string; active: number }>(
       `SELECT a.user_id AS userId, a.status, u.status = 'active' AS active
@@ -153,14 +167,18 @@ export function reviewTieba(actor: AuthUser, id: string, input: Record<string, u
     if (row.userId === actor.id) throw new HttpError(403, '不能审核本人的申请', 'FORBIDDEN')
     if (row.status !== 'pending') throw new HttpError(409, '申请不在待审队列', 'ALREADY_REVIEWED')
     if (approved && !row.active) throw new HttpError(409, '申请人账号不可用', 'ACCOUNT_CHANGED')
+    const proofKey = get<{ image_key: string }>('SELECT image_key FROM tieba_review_proofs WHERE review_id = ?', id)?.image_key ?? null
     const status = approved ? 'approved' : 'rejected'
     run('UPDATE tieba_reviews SET status = ?, reviewed_by = ?, reviewed_at = ?, note = ? WHERE id = ?', status, actor.id, nowIso(), note, id)
     run('DELETE FROM tieba_review_proofs WHERE review_id = ?', id)
+    if (proofKey && !get('SELECT 1 FROM tieba_review_proofs WHERE image_key = ? LIMIT 1', proofKey)) {
+      removableKey = proofKey
+    }
     audit({ actorId: actor.id, action: 'admin.tieba.' + action, targetType: 'tieba_application', targetId: id, ip })
     pushNotification({ userId: row.userId, type: 'system', link: '/settings', title: '资料审核结果已更新',
       content: '请前往设置查看审核结果。' })
     return { id, status }
   })
-  if (proofKey) void storage.remove(proofKey).catch(() => {})
+  if (removableKey) void storage.remove(removableKey).catch(() => {})
   return result
 }

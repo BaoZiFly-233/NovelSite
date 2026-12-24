@@ -3,6 +3,7 @@ import { createHash, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'no
 import { config } from '../config.ts'
 import { get, run } from '../db/client.ts'
 import { accountRole, type AuthUser, type DbUserRow } from '../types.ts'
+import { closeSessionStreams } from './sse.ts'
 import { dayKey, jsonArray, nowIso, token as randomToken, uid } from './utils.ts'
 
 const KEY_LEN = 64
@@ -89,7 +90,8 @@ export function createSession(userId: string, meta: { userAgent?: string; ip?: s
 }
 
 export function revokeSession(sessionId: string): void {
-  run('UPDATE sessions SET revoked_at = ? WHERE id = ?', nowIso(), sessionId)
+  run('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', nowIso(), sessionId)
+  closeSessionStreams(sessionId)
 }
 
 export function isDisabledDemo(id: string) {

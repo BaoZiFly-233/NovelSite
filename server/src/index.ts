@@ -19,9 +19,15 @@ const handler = createRequestHandler({
   router,
   onStatic: (ctx: Context) => {
     if (ctx.url.pathname.startsWith('/uploads/')) {
-      const relative = ctx.url.pathname.slice('/uploads/'.length)
-      if (/^private(?:[\\/]|$)/i.test(relative)) return false
-      return serveStatic(ctx.req, ctx.res, config.uploadDir, relative)
+      let relative: string
+      try {
+        relative = decodeURIComponent(ctx.url.pathname.slice('/uploads/'.length))
+      } catch {
+        return false
+      }
+      const normalized = relative.replaceAll('\\', '/').replace(/^\/+/, '')
+      if (normalized.split('/').includes('..') || /^private(?:\/|$)/i.test(normalized)) return false
+      return serveStatic(ctx.req, ctx.res, config.uploadDir, normalized)
     }
     return false
   },
