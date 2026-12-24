@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { BookCover } from '@/components/common/BookCover'
 import { assetUrl } from '@/lib/api'
 import { RouteLink } from '@/lib/RouteLink'
+import { safeInternalHref } from '@/lib/utils'
 import type { Book, Promo } from '@/types'
 import { defaultSlide, type HeroSlide as Design } from '../../../shared/contracts/hero'
 import { defaultDisplay, homeThemes } from '../../../shared/contracts/site'
@@ -82,5 +83,6 @@ export function HeroSlide({ promo, books, priority, media = true, theme = 'coast
       {book && media && <div className="hero-art" aria-hidden="true">{works.map(work => <div key={work.id} className="hero-jacket"><BookCover book={work} fluid priority={priority} original={feature === 'comic'} /></div>)}</div>}
     </>}
   </div>
-  return promo.href && !preview ? <RouteLink to={promo.href} className="hero-link" aria-label={[promo.title, !pure && promo.cta].filter(Boolean).join(' · ')} draggable={false}>{content}</RouteLink> : content
+  const safeHref = safeInternalHref(promo.href, '')
+  return safeHref && !preview ? <RouteLink to={safeHref} className="hero-link" aria-label={[promo.title, !pure && promo.cta].filter(Boolean).join(' · ')} draggable={false}>{content}</RouteLink> : content
 }

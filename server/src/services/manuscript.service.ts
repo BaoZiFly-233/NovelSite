@@ -36,6 +36,7 @@ function dto(row: ManuscriptRow) {
 function ownBook(user: AuthUser, bookId: string) {
   const book = get<BookRow>("SELECT * FROM books WHERE id = ? AND visibility != 'deleted'", bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+  if (book.format === 'comic') throw new HttpError(400, '漫画作品不支持文本存稿', 'INVALID_FORMAT')
   if (book.author_id !== user.id && user.role !== 'admin') throw new HttpError(403, '没有权限管理该存稿', 'FORBIDDEN')
 }
 

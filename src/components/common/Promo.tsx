@@ -3,7 +3,7 @@ import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { cn, safeInternalHref } from '@/lib/utils'
 import type { Promo } from '@/types'
 
 const ICONS: Record<string, typeof Sparkles> = { Sparkles, BookOpen, Users, Heart, Megaphone, Award }
@@ -11,8 +11,9 @@ const ICONS: Record<string, typeof Sparkles> = { Sparkles, BookOpen, Users, Hear
 /** 推广位卡片（中性卡片 + 图标 + 徽标） */
 export function PromoCard({ promo, className, feature }: { promo: Promo; className?: string; feature?: 'discovery' | 'service' }) {
   const Icon = ICONS[promo.icon] ?? Sparkles
+  const href = safeInternalHref(promo.href)
   if (feature) return (
-    <Link to={promo.href} data-promo-id={promo.id} className={cn('group relative isolate flex min-w-0 flex-col justify-center gap-1 overflow-hidden rounded-lg px-3 py-3 sm:px-5',
+    <Link to={href} data-promo-id={promo.id} className={cn('group relative isolate flex min-w-0 flex-col justify-center gap-1 overflow-hidden rounded-lg px-3 py-3 sm:px-5',
       feature === 'discovery' ? 'bg-[#e0f3ed] text-[#104e50]' : 'bg-[#ffebe3] text-[#853953]')}>
       <Icon aria-hidden className="absolute -right-3 -bottom-5 -z-10 size-24 -rotate-12 opacity-[.09] transition-transform group-hover:rotate-0 sm:size-32" strokeWidth={1.25} />
       <span className="flex items-center gap-1.5 text-xs font-medium"><Icon className="size-4" />{promo.badge}</span>
@@ -23,7 +24,7 @@ export function PromoCard({ promo, className, feature }: { promo: Promo; classNa
   )
   return (
     <Link
-      to={promo.href}
+      to={href}
       data-promo-id={promo.id}
       className={cn(
         'group flex flex-col gap-2 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-accent/50',
@@ -66,7 +67,7 @@ export function PromoBanner({ promo, className }: { promo: Promo; className?: st
         <p className="mt-0.5 truncate text-xs text-muted-foreground">{promo.subtitle}</p>
       </div>
       <Button asChild size="sm" variant="outline" className="shrink-0">
-        <Link to={promo.href} data-promo-id={promo.id}>
+        <Link to={safeInternalHref(promo.href)} data-promo-id={promo.id}>
           {promo.cta}
           <ArrowRight className="size-3.5" />
         </Link>

@@ -68,7 +68,7 @@ function likedIdSet(table: 'comment_likes' | 'post_likes' | 'review_likes' | 'bo
 
 function bookBrief(id: string | null) {
   if (!id) return null
-  const row = get<BookRow>('SELECT id, title, author, author_id, category, hue, cover_url FROM books WHERE id = ?', id)
+  const row = get<BookRow>("SELECT id, title, author, author_id, category, hue, cover_url FROM books WHERE id = ? AND visibility = 'public'", id)
   return row ? { id: row.id, title: row.title, author: row.author, authorId: row.author_id, category: row.category, hue: row.hue, coverUrl: row.cover_url, coverThumbUrl: coverThumbUrl(row.cover_url) } : null
 }
 
@@ -222,23 +222,40 @@ export function discussionPage(targetType: string, targetId: string, viewer: Aut
   return { items: result.slice(0, items.length), previews: result.slice(items.length, items.length + previews.length), path: result.slice(items.length + previews.length), total, hasMore }
 }
 
+function visibleTargetClause(targetType: string): string | null {
+  if (targetType === 'post') return "EXISTS(SELECT 1 FROM posts pt WHERE pt.id = c.target_id AND pt.status = 'visible')"
+  if (targetType === 'review') return "EXISTS(SELECT 1 FROM reviews rv JOIN books bk ON bk.id = rv.book_id WHERE rv.id = c.target_id AND rv.status = 'visible' AND bk.visibility = 'public')"
+  if (targetType === 'chapter') return "EXISTS(SELECT 1 FROM chapters ch JOIN books bk ON bk.id = ch.book_id WHERE ch.id = c.target_id AND ch.status = 'published' AND bk.visibility = 'public')"
+  if (targetType === 'paragraph') return "EXISTS(SELECT 1 FROM chapters ch JOIN books bk ON bk.id = ch.book_id WHERE ch.id = c.chapter_id AND ch.status = 'published' AND bk.visibility = 'public')"
+  return null
+}
+
+const visibleCommentParentClause = `(
+  (c.target_type = 'post' AND EXISTS(SELECT 1 FROM posts pt WHERE pt.id = c.target_id AND pt.status = 'visible'))
+  OR (c.target_type = 'review' AND EXISTS(SELECT 1 FROM reviews rv JOIN books bk ON bk.id = rv.book_id WHERE rv.id = c.target_id AND rv.status = 'visible' AND bk.visibility = 'public'))
+  OR (c.target_type = 'chapter' AND EXISTS(SELECT 1 FROM chapters ch JOIN books bk ON bk.id = ch.book_id WHERE ch.id = c.target_id AND ch.status = 'published' AND bk.visibility = 'public'))
+  OR (c.target_type = 'paragraph' AND EXISTS(SELECT 1 FROM chapters ch JOIN books bk ON bk.id = ch.book_id WHERE ch.id = c.chapter_id AND ch.status = 'published' AND bk.visibility = 'public'))
+)`
+
 export function listComments(
   targetType: string,
   targetId: string,
   viewer: AuthUser | null | undefined,
   opts: { sort: 'hot' | 'new'; limit: number; offset: number; flat?: boolean },
 ) {
+  const targetClause = visibleTargetClause(targetType)
+  if (!targetClause) return { items: [], total: 0, replyTotal: 0 }
   const pinOrder = targetType === 'paragraph' ? 'EXISTS(SELECT 1 FROM paragraph_comment_pins p WHERE p.comment_id = c.id) DESC, ' : ''
   const order = pinOrder + (opts.sort === 'hot' ? 'c.likes DESC, ' : '') + 'c.created_at DESC, c.id DESC'
   if (opts.flat) {
     const total = count(
-      'SELECT COUNT(*) AS n FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = ?',
+      `SELECT COUNT(*) AS n FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = ? AND ${targetClause}`,
       targetType,
       targetId,
       'visible',
     )
     const rows = all<CommentRow>(
-      `SELECT c.*, ${mediaColumn} FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible'
+      `SELECT c.*, ${mediaColumn} FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible' AND ${targetClause}
        ORDER BY ${order} LIMIT ? OFFSET ?`,
       targetType,
       targetId,
@@ -249,14 +266,14 @@ export function listComments(
   }
   const roots = all<CommentRow & { root_total: number }>(
     `SELECT c.*, ${mediaColumn}, COUNT(*) OVER() AS root_total FROM comments c
-     WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible' AND c.reply_to_id IS NULL
+     WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible' AND c.reply_to_id IS NULL AND ${targetClause}
      ORDER BY ${order} LIMIT ? OFFSET ?`,
     targetType,
     targetId,
     opts.limit,
     opts.offset,
   )
-  const total = roots[0]?.root_total ?? count("SELECT COUNT(*) AS n FROM comments WHERE target_type = ? AND target_id = ? AND status = 'visible' AND reply_to_id IS NULL", targetType, targetId)
+  const total = roots[0]?.root_total ?? count(`SELECT COUNT(*) AS n FROM comments c WHERE c.target_type = ? AND c.target_id = ? AND c.status = 'visible' AND c.reply_to_id IS NULL AND ${targetClause}`, targetType, targetId)
   const ids = roots.map((r) => r.id)
   const replies = ids.length
     ? all<CommentRow>(
@@ -442,10 +459,11 @@ export function editComment(user: AuthUser, id: string, input: Record<string, un
 
 export function deleteComment(user: AuthUser, id: string) {
   const row = get<CommentRow>('SELECT * FROM comments WHERE id = ?', id)
-  if (!row) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
+  if (!row || (row.status !== 'visible' && user.role !== 'admin')) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
   if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该评论', 'FORBIDDEN')
   }
+  if (row.status === 'deleted') return { deleted: true }
   const now = nowIso()
   transaction(() => {
     run("UPDATE comments SET status = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ?", now, now, id)
@@ -471,6 +489,7 @@ export function setParagraphCommentPin(user: AuthUser, id: string, pinned: boole
 export function toggleCommentLike(user: AuthUser, id: string, desired: unknown = null) {
   const row = get<CommentRow>('SELECT * FROM comments WHERE id = ? AND status = ?', id, 'visible')
   if (!row) throw new HttpError(404, '评论不存在', 'COMMENT_NOT_FOUND')
+  targetExists(row.target_type, row.target_id, row.chapter_id ?? undefined, row.para_index ?? undefined)
   const liked = !!get('SELECT 1 FROM comment_likes WHERE comment_id = ? AND user_id = ?', id, user.id)
   if (desired !== null && typeof desired !== 'boolean') throw new HttpError(400, '点赞状态无效', 'INVALID_LIKE')
   if (desired === liked) return { liked, likes: Number(row.likes) }
@@ -502,7 +521,7 @@ export function paraStats(chapterId: string) {
       SELECT c.*, b.author_id AS owner_id, CASE WHEN p.comment_id = c.id THEN 1 ELSE 0 END AS pinned
       FROM comments c JOIN chapters ch ON ch.id = c.chapter_id JOIN books b ON b.id = ch.book_id
       LEFT JOIN paragraph_comment_pins p ON p.chapter_id = c.chapter_id AND p.para_index = c.para_index
-      WHERE c.chapter_id = ? AND c.target_type = 'paragraph' AND c.status = 'visible'
+      WHERE c.chapter_id = ? AND c.target_type = 'paragraph' AND c.status = 'visible' AND ch.status = 'published' AND b.visibility = 'public'
     ), totals AS (
       SELECT para_index, COUNT(*) AS n, MAX(CASE WHEN author_id = owner_id AND reply_to_id IS NOT NULL THEN 1 ELSE 0 END) AS author_replied
       FROM visible GROUP BY para_index
@@ -525,35 +544,58 @@ export function paraStats(chapterId: string) {
 
 export function hotParaComments(bookId: string, limit = 8) {
   if (assertBook(bookId).visibility !== 'public') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
-  const rows = all<CommentRow>(
-    `SELECT c.*, ${mediaColumn} FROM comments c WHERE book_id = ? AND target_type = 'paragraph' AND status = 'visible'
-     AND reply_to_id IS NULL ORDER BY likes DESC LIMIT ?`,
+  const safeLimit = Number.isFinite(limit) ? Math.min(50, Math.max(1, Math.trunc(limit))) : 8
+  const rows = all<CommentRow & { chapter_title?: string | null; para_content?: string | null }>(
+    `SELECT c.*, ${mediaColumn}, ch.title AS chapter_title, p.content AS para_content
+     FROM comments c
+     JOIN chapters ch ON ch.id = c.chapter_id AND ch.status = 'published'
+     LEFT JOIN paragraphs p ON p.chapter_id = c.chapter_id AND p.para_index = c.para_index
+     WHERE c.book_id = ? AND c.target_type = 'paragraph' AND c.status = 'visible'
+       AND c.reply_to_id IS NULL
+     ORDER BY c.likes DESC LIMIT ?`,
     bookId,
-    limit,
+    safeLimit,
   )
   const books = bookBriefMap([bookId])
-  return commentDtos(rows).map((row) => ({ ...row, bookTitle: books.get(row.bookId ?? '')?.title }))
+  return commentDtos(rows).map((row, index) => ({
+    ...row,
+    bookTitle: books.get(row.bookId ?? '')?.title,
+    chapterTitle: rows[index]?.chapter_title ?? undefined,
+    paragraphExcerpt: rows[index]?.para_content ? excerpt(rows[index]!.para_content!, 140) : undefined,
+  }))
 }
 
 /** 某章节下全部评论（章评 + 段评），供阅读页 SSR / 客户端一次性水合。 */
 export function listChapterComments(chapterId: string, limit = 500) {
+  const safeLimit = Number.isFinite(limit) ? Math.min(1000, Math.max(1, Math.trunc(limit))) : 500
   const rows = all<CommentRow>(
     `SELECT c.*, ${mediaColumn}, EXISTS(SELECT 1 FROM paragraph_comment_pins p WHERE p.comment_id = c.id) AS is_pinned
-     FROM comments c WHERE c.chapter_id = ? AND c.status = 'visible' ORDER BY c.created_at DESC LIMIT ?`,
+     FROM comments c
+     JOIN chapters ch ON ch.id = c.chapter_id
+     JOIN books bk ON bk.id = ch.book_id
+     WHERE c.chapter_id = ? AND c.status = 'visible' AND ch.status = 'published' AND bk.visibility = 'public'
+     ORDER BY c.created_at DESC LIMIT ?`,
     chapterId,
-    Math.min(1000, Math.max(1, limit)),
+    safeLimit,
   )
   return commentDtos(rows)
 }
 
 /** 某用户发表的评论，供个人主页 SSR。 */
 export function listCommentsByAuthor(authorId: string, limit = 100, offset = 0) {
-  const total = count("SELECT COUNT(*) AS n FROM comments WHERE author_id = ? AND status = 'visible'", authorId)
-  const rows = all<CommentRow>(
-    `SELECT c.*, ${mediaColumn} FROM comments c WHERE author_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+  const safeLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 100
+  const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0
+  const total = count(
+    `SELECT COUNT(*) AS n FROM comments c WHERE c.author_id = ? AND c.status = 'visible' AND ${visibleCommentParentClause}`,
     authorId,
-    Math.min(200, Math.max(1, limit)),
-    Math.max(0, offset),
+  )
+  const rows = all<CommentRow>(
+    `SELECT c.*, ${mediaColumn} FROM comments c
+     WHERE c.author_id = ? AND c.status = 'visible' AND ${visibleCommentParentClause}
+     ORDER BY c.created_at DESC LIMIT ? OFFSET ?`,
+    authorId,
+    safeLimit,
+    safeOffset,
   )
   return { items: commentDtos(rows), total }
 }
@@ -565,16 +607,27 @@ function postDto(row: Record<string, unknown>, viewer?: AuthUser | null) {
   const authorId = String(row.author_id)
   const quote = json<Record<string, unknown> | null>(row.quote, null)
   let quoteText: string | null = null
-  if (quote && typeof quote.chapterId === 'string' && typeof quote.paraIndex === 'number') {
-    quoteText = get<{ content: string }>(
-      'SELECT content FROM paragraphs WHERE chapter_id = ? AND para_index = ?',
+  let visibleQuote: Record<string, unknown> | null = quote
+  if (quote && typeof quote.chapterId === 'string' && typeof quote.paraIndex === 'number' && Number.isInteger(quote.paraIndex) && quote.paraIndex >= 0) {
+    const publicPara = get<{ content: string }>(
+      `SELECT p.content FROM paragraphs p
+       JOIN chapters c ON c.id = p.chapter_id
+       JOIN books b ON b.id = c.book_id
+       WHERE p.chapter_id = ? AND p.para_index = ? AND c.status = 'published' AND b.visibility = 'public'`,
       quote.chapterId,
       quote.paraIndex,
-    )?.content ?? (typeof quote.text === 'string' ? quote.text : null)
+    )
+    if (publicPara) {
+      quoteText = publicPara.content
+    } else {
+      visibleQuote = null
+    }
+  } else if (quote && typeof quote.text === 'string') {
+    quoteText = quote.text
   }
   const repostOf = row.repost_of
     ? (() => {
-        const origin = get<Record<string, unknown>>('SELECT * FROM posts WHERE id = ?', String(row.repost_of))
+        const origin = get<Record<string, unknown>>("SELECT * FROM posts WHERE id = ? AND status = 'visible'", String(row.repost_of))
         return origin ? { id: origin.id, content: origin.content, author: authorBrief(String(origin.author_id)) } : null
       })()
     : null
@@ -586,7 +639,7 @@ function postDto(row: Record<string, unknown>, viewer?: AuthUser | null) {
     topics: all<{ topic: string }>('SELECT topic FROM post_topics WHERE post_id = ?', id).map((t) => t.topic),
     bookId: row.book_id ?? null,
     book: bookBrief(row.book_id as string | null),
-    quote: quote ? { ...quote, text: quoteText } : null,
+    quote: visibleQuote ? { ...visibleQuote, text: quoteText } : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     likes: Number(row.likes),
@@ -647,7 +700,38 @@ export function createPost(
   if (!content) throw new HttpError(400, '动态内容不能为空', 'EMPTY_POST')
   if (content.length > 3000) throw new HttpError(400, '动态最多 3000 字', 'POST_TOO_LONG')
   if (levelOf(user.exp).level < 2) throw new HttpError(403, 'LV2 才能发布动态', 'LEVEL_TOO_LOW')
-  if (input.bookId) assertBook(input.bookId)
+  if (input.bookId && assertBook(input.bookId).visibility !== 'public') {
+    throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+  }
+  let sanitizedQuote: Record<string, unknown> | null = null
+  if (input.quote !== undefined && input.quote !== null) {
+    if (typeof input.quote !== 'object' || Array.isArray(input.quote)) {
+      throw new HttpError(400, '引用格式无效', 'INVALID_QUOTE')
+    }
+    const rawQuote = input.quote
+    if (typeof rawQuote.chapterId === 'string') {
+      const chapter = assertChapter(rawQuote.chapterId)
+      const paraIndex = Number(rawQuote.paraIndex)
+      if (!Number.isInteger(paraIndex) || paraIndex < 0) {
+        throw new HttpError(400, '引用段落无效', 'INVALID_QUOTE')
+      }
+      const para = get<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? AND para_index = ?', chapter.id, paraIndex)
+      if (!para) throw new HttpError(404, '引用段落不存在', 'PARAGRAPH_NOT_FOUND')
+      sanitizedQuote = {
+        bookId: chapter.book_id,
+        chapterId: chapter.id,
+        chapterTitle: chapter.title,
+        paraIndex,
+      }
+    } else if (typeof rawQuote.text === 'string' && rawQuote.text.trim()) {
+      sanitizedQuote = { text: rawQuote.text.trim().slice(0, 500) }
+    } else {
+      throw new HttpError(400, '引用内容无效', 'INVALID_QUOTE')
+    }
+  }
+  if (input.topics !== undefined && !Array.isArray(input.topics)) {
+    throw new HttpError(400, '话题列表格式无效', 'INVALID_TOPICS')
+  }
   const now = nowIso()
   const id = uid('p')
   run(
@@ -657,7 +741,7 @@ export function createPost(
     user.id,
     content,
     input.bookId ?? null,
-    input.quote ? JSON.stringify(input.quote) : null,
+    sanitizedQuote ? JSON.stringify(sanitizedQuote) : null,
     now,
     now,
   )
@@ -679,31 +763,49 @@ export function updatePost(user: AuthUser, id: string, patch: { content?: string
   if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该动态', 'FORBIDDEN')
   }
-  if (patch.content !== undefined) {
-    const content = String(patch.content).trim()
-    if (!content) throw new HttpError(400, '动态内容不能为空', 'EMPTY_POST')
-    run('UPDATE posts SET content = ?, updated_at = ? WHERE id = ?', content.slice(0, 3000), nowIso(), id)
+  if (patch.topics !== undefined && !Array.isArray(patch.topics)) {
+    throw new HttpError(400, '话题列表格式无效', 'INVALID_TOPICS')
   }
-  if (patch.topics) {
-    run('DELETE FROM post_topics WHERE post_id = ?', id)
-    for (const topic of [...new Set(patch.topics)].slice(0, 5)) {
-      run('INSERT OR IGNORE INTO post_topics(post_id, topic) VALUES(?, ?)', id, String(topic).slice(0, 30))
+  transaction(() => {
+    if (patch.content !== undefined) {
+      const content = String(patch.content).trim()
+      if (!content) throw new HttpError(400, '动态内容不能为空', 'EMPTY_POST')
+      run('UPDATE posts SET content = ?, updated_at = ? WHERE id = ?', content.slice(0, 3000), nowIso(), id)
     }
-  }
+    if (patch.topics) {
+      const prev = all<{ topic: string }>('SELECT topic FROM post_topics WHERE post_id = ?', id).map((t) => t.topic)
+      for (const oldTopic of prev) {
+        run('UPDATE topics SET posts_count = MAX(0, posts_count - 1) WHERE name = ?', oldTopic)
+      }
+      run('DELETE FROM post_topics WHERE post_id = ?', id)
+      for (const rawTopic of [...new Set(patch.topics)].slice(0, 5)) {
+        const name = String(rawTopic).trim().slice(0, 30)
+        if (!name) continue
+        run('INSERT OR IGNORE INTO topics(id, name, description, posts_count, heat) VALUES(?, ?, ?, 0, 60)', uid('t'), name, '')
+        run('INSERT OR IGNORE INTO post_topics(post_id, topic) VALUES(?, ?)', id, name)
+        run('UPDATE topics SET posts_count = posts_count + 1 WHERE name = ?', name)
+      }
+    }
+  })
   return getPost(id, user)
 }
 
 export function deletePost(user: AuthUser, id: string) {
-  const row = get<{ author_id: string }>('SELECT author_id FROM posts WHERE id = ? AND status = ?', id, 'visible')
+  const row = get<{ author_id: string; repost_of: string | null }>('SELECT author_id, repost_of FROM posts WHERE id = ? AND status = ?', id, 'visible')
   if (!row) throw new HttpError(404, '动态不存在', 'POST_NOT_FOUND')
   if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该动态', 'FORBIDDEN')
   }
   const topics = all<{ topic: string }>('SELECT topic FROM post_topics WHERE post_id = ?', id)
-  run("UPDATE posts SET status = 'deleted', deleted_at = ? WHERE id = ?", nowIso(), id)
-  for (const t of topics) {
-    run('UPDATE topics SET posts_count = MAX(0, posts_count - 1) WHERE name = ?', t.topic)
-  }
+  transaction(() => {
+    run("UPDATE posts SET status = 'deleted', deleted_at = ? WHERE id = ?", nowIso(), id)
+    for (const t of topics) {
+      run('UPDATE topics SET posts_count = MAX(0, posts_count - 1) WHERE name = ?', t.topic)
+    }
+    if (row.repost_of) {
+      run('UPDATE posts SET reposts = MAX(0, reposts - 1) WHERE id = ?', row.repost_of)
+    }
+  })
   return { deleted: true }
 }
 
@@ -737,26 +839,32 @@ export function togglePostLike(user: AuthUser, id: string) {
 }
 
 export function repostPost(user: AuthUser, id: string, comment?: string) {
+  if (levelOf(user.exp).level < 2) throw new HttpError(403, 'LV2 才能转发动态', 'LEVEL_TOO_LOW')
   const origin = get<Record<string, unknown>>('SELECT * FROM posts WHERE id = ? AND status = ?', id, 'visible')
   if (!origin) throw new HttpError(404, '动态不存在', 'POST_NOT_FOUND')
   const now = nowIso()
   const newId = uid('p')
   const content = String(comment ?? '').trim() || '转发'
-  run(
-    `INSERT INTO posts(id, author_id, content, book_id, quote, created_at, updated_at, likes, reposts, repost_of, status)
-     VALUES(?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 'visible')`,
-    newId,
-    user.id,
-    content.slice(0, 3000),
-    origin.book_id ?? null,
-    origin.quote ?? null,
-    now,
-    now,
-    id,
-  )
-  const topics = all<{ topic: string }>('SELECT topic FROM post_topics WHERE post_id = ?', id)
-  for (const t of topics) run('INSERT OR IGNORE INTO post_topics(post_id, topic) VALUES(?, ?)', newId, t.topic)
-  run('UPDATE posts SET reposts = reposts + 1 WHERE id = ?', id)
+  transaction(() => {
+    run(
+      `INSERT INTO posts(id, author_id, content, book_id, quote, created_at, updated_at, likes, reposts, repost_of, status)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 'visible')`,
+      newId,
+      user.id,
+      content.slice(0, 3000),
+      origin.book_id ?? null,
+      origin.quote ?? null,
+      now,
+      now,
+      id,
+    )
+    const topics = all<{ topic: string }>('SELECT topic FROM post_topics WHERE post_id = ?', id)
+    for (const t of topics) {
+      run('INSERT OR IGNORE INTO post_topics(post_id, topic) VALUES(?, ?)', newId, t.topic)
+      run('UPDATE topics SET posts_count = posts_count + 1 WHERE name = ?', t.topic)
+    }
+    run('UPDATE posts SET reposts = reposts + 1 WHERE id = ?', id)
+  })
   rewardDaily(user.id, 'share', '转发动态')
   notifyActor(user, String(origin.author_id), {
     type: 'mention',
@@ -828,6 +936,14 @@ export function listReviews(opts: {
   return { items: rows.map((row) => reviewDto(row, opts.viewer, batch)), total }
 }
 
+export function recalculateBookRating(bookId: string): void {
+  const agg = get<{ avg: number | null; n: number }>(
+    "SELECT ROUND(AVG(rating), 2) AS avg, COUNT(*) AS n FROM reviews WHERE book_id = ? AND status = 'visible'",
+    bookId,
+  )
+  run('UPDATE books SET rating = ?, rating_count = ? WHERE id = ?', Number(agg?.avg ?? 0), Number(agg?.n ?? 0), bookId)
+}
+
 export function createReview(user: AuthUser, input: { bookId: string; title: string; content: string; rating: number }) {
   const book = assertBook(input.bookId)
   if (book.visibility !== 'public') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
@@ -841,28 +957,22 @@ export function createReview(user: AuthUser, input: { bookId: string; title: str
   const id = uid('rv')
   const now = nowIso()
   const title = String(input.title ?? '').trim().slice(0, 80) || '读后感'
-  run(
-    `INSERT INTO reviews(id, book_id, author_id, title, content, rating, created_at, updated_at, likes, status)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, 'visible')`,
-    id,
-    input.bookId,
-    user.id,
-    title,
-    content,
-    rating,
-    now,
-    now,
-  )
-  run(
-    `UPDATE books SET
-      rating = ROUND(((rating * rating_count) + ?) / (rating_count + 1), 2),
-      rating_count = rating_count + 1
-     WHERE id = ?`,
-    rating,
-    input.bookId,
-  )
-  completeGrowth(user.id, 'author')
-  const got = rewardDaily(user.id, 'post', '发布书评')
+  transaction(() => {
+    run(
+      `INSERT INTO reviews(id, book_id, author_id, title, content, rating, created_at, updated_at, likes, status)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, 'visible')`,
+      id,
+      input.bookId,
+      user.id,
+      title,
+      content,
+      rating,
+      now,
+      now,
+    )
+    recalculateBookRating(input.bookId)
+  })
+  const got = rewardDaily(user.id, 'comment', '发布书评')
   notifyActor(user, book.author_id, {
     type: 'comment',
     title: `${user.name} 给《${book.title}》写了书评`,
@@ -875,32 +985,46 @@ export function createReview(user: AuthUser, input: { bookId: string; title: str
 }
 
 export function updateReview(user: AuthUser, id: string, patch: { title?: string; content?: string; rating?: number }) {
-  const row = get<{ author_id: string; book_id: string }>('SELECT author_id, book_id FROM reviews WHERE id = ?', id)
+  const row = get<{ author_id: string; book_id: string }>("SELECT author_id, book_id FROM reviews WHERE id = ? AND status = 'visible'", id)
   if (!row) throw new HttpError(404, '书评不存在', 'REVIEW_NOT_FOUND')
   if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该书评', 'FORBIDDEN')
   }
-  if (patch.title !== undefined) run('UPDATE reviews SET title = ?, updated_at = ? WHERE id = ?', String(patch.title).slice(0, 80), nowIso(), id)
+  let ratingToSave: number | undefined
+  if (patch.rating !== undefined) {
+    const rating = Math.round(Number(patch.rating))
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, '评分需要在 1-5 之间', 'INVALID_RATING')
+    ratingToSave = rating
+  }
+  let contentToSave: string | undefined
   if (patch.content !== undefined) {
     const content = String(patch.content).trim()
     if (content.length < 10) throw new HttpError(400, '书评正文至少 10 个字', 'REVIEW_TOO_SHORT')
-    run('UPDATE reviews SET content = ?, updated_at = ? WHERE id = ?', content, nowIso(), id)
+    if (content.length > 10_000) throw new HttpError(400, '书评最多 10000 字', 'REVIEW_TOO_LONG')
+    contentToSave = content
   }
-  if (patch.rating !== undefined) {
-    const rating = Math.round(Number(patch.rating))
-    if (rating < 1 || rating > 5) throw new HttpError(400, '评分需要在 1-5 之间', 'INVALID_RATING')
-    run('UPDATE reviews SET rating = ?, updated_at = ? WHERE id = ?', rating, nowIso(), id)
-  }
+  transaction(() => {
+    const now = nowIso()
+    if (patch.title !== undefined) run('UPDATE reviews SET title = ?, updated_at = ? WHERE id = ?', String(patch.title).slice(0, 80), now, id)
+    if (contentToSave !== undefined) run('UPDATE reviews SET content = ?, updated_at = ? WHERE id = ?', contentToSave, now, id)
+    if (ratingToSave !== undefined) {
+      run('UPDATE reviews SET rating = ?, updated_at = ? WHERE id = ?', ratingToSave, now, id)
+      recalculateBookRating(row.book_id)
+    }
+  })
   return reviewDto(get<Record<string, unknown>>('SELECT * FROM reviews WHERE id = ?', id)!, user)
 }
 
 export function deleteReview(user: AuthUser, id: string) {
-  const row = get<{ author_id: string }>('SELECT author_id FROM reviews WHERE id = ?', id)
+  const row = get<{ author_id: string; book_id: string }>("SELECT author_id, book_id FROM reviews WHERE id = ? AND status = 'visible'", id)
   if (!row) throw new HttpError(404, '书评不存在', 'REVIEW_NOT_FOUND')
   if (row.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该书评', 'FORBIDDEN')
   }
-  run("UPDATE reviews SET status = 'deleted', deleted_at = ? WHERE id = ?", nowIso(), id)
+  transaction(() => {
+    run("UPDATE reviews SET status = 'deleted', deleted_at = ? WHERE id = ?", nowIso(), id)
+    recalculateBookRating(row.book_id)
+  })
   return { deleted: true }
 }
 
@@ -969,12 +1093,13 @@ export function listBooklists(opts: { q?: string; tag?: string; creatorId?: stri
   const where = ["l.status = 'visible'"]
   const params: unknown[] = []
   if (opts.q) {
-    where.push('(l.title LIKE ? OR l.description LIKE ?)')
-    params.push(`%${opts.q}%`, `%${opts.q}%`)
+    const escaped = opts.q.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')
+    where.push("(l.title LIKE ? ESCAPE '\\' OR l.description LIKE ? ESCAPE '\\')")
+    params.push(`%${escaped}%`, `%${escaped}%`)
   }
   if (opts.tag) {
-    where.push('l.tags LIKE ?')
-    params.push(`%${opts.tag}%`)
+    where.push('EXISTS (SELECT 1 FROM json_each(l.tags) WHERE value = ?)')
+    params.push(opts.tag)
   }
   if (opts.creatorId) {
     where.push('l.creator_id = ?')
@@ -1063,19 +1188,25 @@ export function updateBooklist(
   id: string,
   patch: { title?: string; description?: string; tags?: string[] },
 ) {
-  const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', id)
+  const row = get<{ creator_id: string }>("SELECT creator_id FROM booklists WHERE id = ? AND status = 'visible'", id)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   if (row.creator_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限编辑该书单', 'FORBIDDEN')
   }
+  if (patch.tags !== undefined && !Array.isArray(patch.tags)) {
+    throw new HttpError(400, '标签列表格式无效', 'INVALID_TAGS')
+  }
   if (patch.title !== undefined) run('UPDATE booklists SET title = ?, updated_at = ? WHERE id = ?', String(patch.title).slice(0, 60), nowIso(), id)
   if (patch.description !== undefined) run('UPDATE booklists SET description = ?, updated_at = ? WHERE id = ?', String(patch.description).slice(0, 500), nowIso(), id)
-  if (patch.tags !== undefined) run('UPDATE booklists SET tags = ?, updated_at = ? WHERE id = ?', JSON.stringify(patch.tags.slice(0, 8)), nowIso(), id)
+  if (patch.tags !== undefined) {
+    const cleanTags = patch.tags.slice(0, 8).map((tag) => String(tag).trim().slice(0, 20)).filter(Boolean)
+    run('UPDATE booklists SET tags = ?, updated_at = ? WHERE id = ?', JSON.stringify(cleanTags), nowIso(), id)
+  }
   return getBooklist(id, user)
 }
 
 export function deleteBooklist(user: AuthUser, id: string) {
-  const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', id)
+  const row = get<{ creator_id: string }>("SELECT creator_id FROM booklists WHERE id = ? AND status = 'visible'", id)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   if (row.creator_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, '没有权限删除该书单', 'FORBIDDEN')
@@ -1085,7 +1216,7 @@ export function deleteBooklist(user: AuthUser, id: string) {
 }
 
 export function toggleBooklistLike(user: AuthUser, id: string) {
-  const row = get<{ likes: number; creator_id: string; title: string }>('SELECT likes, creator_id, title FROM booklists WHERE id = ?', id)
+  const row = get<{ likes: number; creator_id: string; title: string }>("SELECT likes, creator_id, title FROM booklists WHERE id = ? AND status = 'visible'", id)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   const liked = !!get('SELECT 1 FROM booklist_likes WHERE list_id = ? AND user_id = ?', id, user.id)
   transaction(() => {
@@ -1110,7 +1241,7 @@ export function toggleBooklistLike(user: AuthUser, id: string) {
 }
 
 export function toggleBooklistSave(user: AuthUser, id: string) {
-  const row = get<{ saves: number; creator_id: string; title: string }>('SELECT saves, creator_id, title FROM booklists WHERE id = ?', id)
+  const row = get<{ saves: number; creator_id: string; title: string }>("SELECT saves, creator_id, title FROM booklists WHERE id = ? AND status = 'visible'", id)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   const saved = !!get('SELECT 1 FROM booklist_saves WHERE list_id = ? AND user_id = ?', id, user.id)
   transaction(() => {
@@ -1134,17 +1265,20 @@ export function toggleBooklistSave(user: AuthUser, id: string) {
 }
 
 export function addBookToList(user: AuthUser, listId: string, bookId: string) {
-  const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', listId)
+  const row = get<{ creator_id: string }>("SELECT creator_id FROM booklists WHERE id = ? AND status = 'visible'", listId)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   if (row.creator_id !== user.id) throw new HttpError(403, '只能编辑自己的书单', 'FORBIDDEN')
   if (assertBook(bookId).visibility !== 'public') throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const pos = Number(get<{ n: number }>('SELECT COUNT(*) AS n FROM booklist_items WHERE list_id = ?', listId)?.n ?? 0)
+  if (pos >= 100 && !get('SELECT 1 FROM booklist_items WHERE list_id = ? AND book_id = ?', listId, bookId)) {
+    throw new HttpError(400, '书单最多收录 100 本', 'LIST_LIMIT')
+  }
   run('INSERT OR IGNORE INTO booklist_items(list_id, book_id, position) VALUES(?, ?, ?)', listId, bookId, pos)
   return getBooklist(listId, user)
 }
 
 export function removeBookFromList(user: AuthUser, listId: string, bookId: string) {
-  const row = get<{ creator_id: string }>('SELECT creator_id FROM booklists WHERE id = ?', listId)
+  const row = get<{ creator_id: string }>("SELECT creator_id FROM booklists WHERE id = ? AND status = 'visible'", listId)
   if (!row) throw new HttpError(404, '书单不存在', 'BOOKLIST_NOT_FOUND')
   if (row.creator_id !== user.id) throw new HttpError(403, '只能编辑自己的书单', 'FORBIDDEN')
   run('DELETE FROM booklist_items WHERE list_id = ? AND book_id = ?', listId, bookId)
@@ -1155,10 +1289,11 @@ export function removeBookFromList(user: AuthUser, listId: string, bookId: strin
 
 export function listDanmaku(chapterId: string, limit = 300) {
   assertChapter(chapterId)
+  const safeLimit = Number.isFinite(limit) ? Math.min(1000, Math.max(1, Math.trunc(limit))) : 300
   return all<{ id: string; para_index: number; text: string; color: string | null; author_id: string; created_at: string }>(
     "SELECT id, para_index, text, color, author_id, created_at FROM danmaku WHERE chapter_id = ? AND status = 'visible' ORDER BY created_at DESC LIMIT ?",
     chapterId,
-    limit,
+    safeLimit,
   ).map((d) => ({
     id: d.id,
     paraIndex: Number(d.para_index),
@@ -1174,6 +1309,10 @@ export function createDanmaku(user: AuthUser, chapterId: string, paraIndex: numb
   const value = String(text ?? '').trim()
   if (!value) throw new HttpError(400, '弹幕不能为空', 'EMPTY_DANMAKU')
   if (value.length > 50) throw new HttpError(400, '弹幕最多 50 个字', 'DANMAKU_TOO_LONG')
+  const safeColor = color ? String(color).trim() : null
+  if (safeColor && !/^#[0-9a-fA-F]{3,8}$/.test(safeColor)) {
+    throw new HttpError(400, '弹幕颜色格式无效', 'INVALID_COLOR')
+  }
   const max = Number(get<{ n: number }>('SELECT COUNT(*) AS n FROM paragraphs WHERE chapter_id = ?', chapterId)?.n ?? 0)
   const index = Math.max(0, Math.min(max - 1, Math.round(Number(paraIndex) || 0)))
   const id = uid('dm')
@@ -1183,12 +1322,12 @@ export function createDanmaku(user: AuthUser, chapterId: string, paraIndex: numb
     chapter.id,
     index,
     value,
-    color ?? null,
+    safeColor,
     user.id,
     nowIso(),
     'visible',
   )
-  return { id, chapterId, paraIndex: index, text: value, color: color ?? null, authorId: user.id, createdAt: nowIso() }
+  return { id, chapterId, paraIndex: index, text: value, color: safeColor, authorId: user.id, createdAt: nowIso() }
 }
 
 /* ───────────────────────── 章节评价 ───────────────────────── */
@@ -1356,22 +1495,24 @@ export function publishChapter(
       run("UPDATE creator_manuscripts SET status = 'published', published_chapter_id = ?, last_error = NULL, updated_at = ? WHERE id = ?", id, now, manuscriptId)
       notificationInputs.push({ userId: user.id, type: 'system', title: '存稿已发布', content: `《${book.title}》· ${input.title}`, link: `/read/${bookId}/${id}`, bookId })
     }
-    const followers = all<{ user_id: string }>(
-      `SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?
-       EXCEPT SELECT user_id FROM shelf_preferences WHERE book_id = ? AND notify = 0`,
-      bookId, book.author_id, bookId,
-    )
-    for (const follower of followers) {
-      if (follower.user_id === user.id) continue
-      notificationInputs.push({
-        userId: follower.user_id,
-        actorId: user.id,
-        type: 'update',
-        title: `《${book.title}》更新了`,
-        content: `第 ${index + 1} 章 · ${String(input.title ?? '').trim() || '无题'}`,
-        link: `/read/${bookId}/${id}`,
-        bookId,
-      })
+    if (book.visibility === 'public') {
+      const followers = all<{ user_id: string }>(
+        `SELECT user_id FROM shelf_items WHERE book_id = ? UNION SELECT follower_id FROM follows WHERE following_id = ?
+         EXCEPT SELECT user_id FROM shelf_preferences WHERE book_id = ? AND notify = 0`,
+        bookId, book.author_id, bookId,
+      )
+      for (const follower of followers) {
+        if (follower.user_id === user.id) continue
+        notificationInputs.push({
+          userId: follower.user_id,
+          actorId: user.id,
+          type: 'update',
+          title: `《${book.title}》更新了`,
+          content: `第 ${index + 1} 章 · ${String(input.title ?? '').trim() || '无题'}`,
+          link: `/read/${bookId}/${id}`,
+          bookId,
+        })
+      }
     }
     if (notificationInputs.length) {
       const notifications = pushNotifications(notificationInputs, { emit: false })

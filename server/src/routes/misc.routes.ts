@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { config } from '../config.ts'
 import { count, get } from '../db/client.ts'
 import { HttpError, sendJson, sendText, type Context, type Router } from '../lib/http.ts'
@@ -180,10 +181,15 @@ export function registerMiscRoutes(router: Router): void {
 
   router.get('/api/metrics', (ctx) => {
     const token = process.env.METRICS_TOKEN
-    const isLocal = ctx.ip === '127.0.0.1' || ctx.ip === '::1' || ctx.ip === 'unknown'
+    const remote = ctx.req.socket.remoteAddress ?? ''
+    const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
     if (token) {
-      const provided = ctx.req.headers['x-metrics-token']
-      if (provided !== token) throw new HttpError(403, '需要 metrics token', 'FORBIDDEN')
+      const provided = typeof ctx.req.headers['x-metrics-token'] === 'string' ? ctx.req.headers['x-metrics-token'] : ''
+      const expectedDigest = createHash('sha256').update(token).digest()
+      const providedDigest = createHash('sha256').update(provided).digest()
+      if (!provided || !timingSafeEqual(expectedDigest, providedDigest)) {
+        throw new HttpError(403, '需要 metrics token', 'FORBIDDEN')
+      }
     } else if (!isLocal && config.env === 'production') {
       throw new HttpError(403, '生产环境请配置 METRICS_TOKEN', 'FORBIDDEN')
     }

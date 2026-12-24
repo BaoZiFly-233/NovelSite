@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { cache } from './cache.ts'
 import { logger } from './logger.ts'
 import type { Context } from './http.ts'
-import { ok } from './http.ts'
+import { appendVary, ok } from './http.ts'
 
 function round(value: number): number {
   return Math.round(value * 100) / 100
@@ -14,8 +14,9 @@ export function cachedResponse<T>(
   key: string,
   factory: () => T,
   personalize?: (value: T) => T,
-  options: { ttlMs?: number } = {},
+  options: { ttlMs?: number; vary?: string[] } = {},
 ): void {
+  appendVary(ctx.res, 'Cookie', 'Authorization', ...(options.vary ?? []))
   const cached = cache.get<{ data: T; etag: string }>(key)
   let shared = cached
   if (!shared) {

@@ -249,7 +249,7 @@ export function libraryBooks(userId: string) {
   return all<{tags:string}>(`SELECT id, title, author, category, cover_url AS coverUrl,
     (SELECT json_group_array(tag) FROM catalog_tags WHERE book_id=books.id) AS tags,
     CASE WHEN cover_url LIKE '%/uploads/%.webp' AND cover_url NOT LIKE '%-480.webp' THEN replace(cover_url, '.webp', '-480.webp') ELSE NULL END AS coverThumbUrl,
-    status, format, chapters_count AS chapters, updated_at AS updatedAt,
+    status, format, word_count AS wordCount, page_count AS pageCount, chapters_count AS chapters, updated_at AS updatedAt,
     (SELECT id FROM chapters WHERE book_id = books.id AND status = 'published' ORDER BY chapter_index LIMIT 1) AS firstChapterId
     FROM books WHERE visibility = 'public' AND id IN (
       SELECT book_id FROM shelf_items WHERE user_id = ? UNION SELECT book_id FROM history_items WHERE user_id = ?
@@ -279,18 +279,19 @@ export function personalDiscovery(userId: string): PersonalDiscovery {
 /* ───────────────────────── 书签 ───────────────────────── */
 
 export function listBookmarks(userId: string, bookId?: string, page?: PageInput) {
-  const where = ['user_id = ?']
+  const where = ["bm.user_id = ?", "c.status = 'published'", "bk.visibility = 'public'"]
   const params: unknown[] = [userId]
   if (bookId) {
-    where.push('book_id = ?')
+    where.push('bm.book_id = ?')
     params.push(bookId)
   }
+  const join = 'FROM bookmarks bm JOIN chapters c ON c.id = bm.chapter_id JOIN books bk ON bk.id = c.book_id'
   const clause = where.join(' AND ')
-  const total = count(`SELECT COUNT(*) AS n FROM bookmarks WHERE ${clause}`, ...params)
+  const total = count(`SELECT COUNT(*) AS n ${join} WHERE ${clause}`, ...params)
   const limit = page?.pageSize ?? 200
   const offset = page?.offset ?? 0
   const items = all<Record<string, unknown>>(
-    `SELECT * FROM bookmarks WHERE ${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    `SELECT bm.* ${join} WHERE ${clause} ORDER BY bm.created_at DESC LIMIT ? OFFSET ?`,
     ...params,
     limit,
     offset,
@@ -315,10 +316,15 @@ export function addBookmark(
   input: { bookId: string; chapterId: string; chapterIndex?: number; chapterTitle?: string; excerpt: string },
 ) {
   const chapter = get<{ id: string; chapter_index: number; title: string; book_id: string }>(
-    'SELECT id, chapter_index, title, book_id FROM chapters WHERE id = ?',
+    `SELECT c.id, c.chapter_index, c.title, c.book_id
+     FROM chapters c JOIN books b ON b.id = c.book_id
+     WHERE c.id = ? AND c.status = 'published' AND b.visibility = 'public'`,
     input.chapterId,
   )
   if (!chapter) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
+  const chapterIndex = input.chapterIndex === undefined
+    ? chapter.chapter_index
+    : (Number.isFinite(input.chapterIndex) && input.chapterIndex >= 0 ? Math.trunc(input.chapterIndex) : chapter.chapter_index)
   const exists = get<{ id: string }>(
     'SELECT id FROM bookmarks WHERE user_id = ? AND book_id = ? AND chapter_id = ?',
     user.id,
@@ -337,7 +343,7 @@ export function addBookmark(
     user.id,
     chapter.book_id,
     chapter.id,
-    input.chapterIndex ?? chapter.chapter_index,
+    chapterIndex,
     input.chapterTitle ?? chapter.title,
     excerpt,
     nowIso(),
@@ -374,19 +380,20 @@ function noteDto(row: Record<string, unknown>) {
 }
 
 export function listNotes(userId: string, bookId?: string, page?: PageInput) {
-  const where = ['user_id = ?']
+  const where = ["n.user_id = ?", "c.status = 'published'", "bk.visibility = 'public'"]
   const params: unknown[] = [userId]
   if (bookId) {
-    where.push('book_id = ?')
+    where.push('n.book_id = ?')
     params.push(bookId)
   }
+  const join = 'JOIN chapters c ON c.id = n.chapter_id JOIN books bk ON bk.id = c.book_id'
   const clause = where.join(' AND ')
-  const total = count(`SELECT COUNT(*) AS n FROM notes WHERE ${clause}`, ...params)
+  const total = count(`SELECT COUNT(*) AS n FROM notes n ${join} WHERE ${clause}`, ...params)
   const limit = page?.pageSize ?? 200
   const offset = page?.offset ?? 0
   return {
     items: all<Record<string, unknown>>(
-      `${noteSelect} WHERE ${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      `${noteSelect} ${join} WHERE ${clause} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`,
       ...params,
       limit,
       offset,
@@ -411,16 +418,23 @@ export function addNote(
   },
 ) {
   const chapter = get<{ id: string; chapter_index: number; title: string; book_id: string }>(
-    'SELECT id, chapter_index, title, book_id FROM chapters WHERE id = ?',
+    `SELECT c.id, c.chapter_index, c.title, c.book_id
+     FROM chapters c JOIN books b ON b.id = c.book_id
+     WHERE c.id = ? AND c.status = 'published' AND b.visibility = 'public'`,
     input.chapterId,
   )
   if (!chapter) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
+  if (!Number.isFinite(input.paraIndex) || input.paraIndex < 0) throw new HttpError(400, '段落序号无效', 'INVALID_PARA_INDEX')
+  const paraIndex = Math.trunc(input.paraIndex)
+  const chapterIndex = input.chapterIndex === undefined
+    ? chapter.chapter_index
+    : (Number.isFinite(input.chapterIndex) && input.chapterIndex >= 0 ? Math.trunc(input.chapterIndex) : chapter.chapter_index)
   const thought = String(input.thought ?? '').trim()
   if (!thought && !input.text.trim()) throw new HttpError(400, '划线或笔记内容不能为空', 'EMPTY_NOTE')
   if (thought.length > 2000) throw new HttpError(400, '笔记最多 2000 字', 'NOTE_TOO_LONG')
   const hasAnchor = input.startOffset != null || input.endOffset != null
   if (hasAnchor) {
-    const paragraph = get<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? AND para_index = ?', chapter.id, input.paraIndex)
+    const paragraph = get<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? AND para_index = ?', chapter.id, paraIndex)
     if (!Number.isSafeInteger(input.startOffset) || !Number.isSafeInteger(input.endOffset) ||
       input.startOffset! < 0 || input.endOffset! <= input.startOffset! || !paragraph ||
       input.endOffset! > paragraph.content.length || paragraph.content.slice(input.startOffset, input.endOffset) !== input.text || input.text.length > 1000) {
@@ -437,9 +451,9 @@ export function addNote(
       user.id,
       chapter.book_id,
       chapter.id,
-      input.chapterIndex ?? chapter.chapter_index,
+      chapterIndex,
       input.chapterTitle ?? chapter.title,
-      Math.max(0, Math.round(input.paraIndex)),
+      paraIndex,
       String(input.text ?? '').slice(0, 1000),
       thought,
       now,
@@ -564,14 +578,19 @@ function mergeSettings(userId: string, patch: { reader?: Record<string, unknown>
   const current = getSettings(userId)
   const reader = { ...current.reader, ...(patch.reader ?? {}) }
   const ui = { ...current.ui, ...(patch.ui ?? {}) }
+  const readerJson = JSON.stringify(reader)
+  const uiJson = JSON.stringify(ui)
+  if (Buffer.byteLength(readerJson) + Buffer.byteLength(uiJson) > 32_768) {
+    throw new HttpError(400, '设置数据过大', 'SETTINGS_TOO_LARGE')
+  }
   const now = nowIso()
   run(
     `INSERT INTO user_settings(user_id, reader_settings, ui_settings, updated_at) VALUES(?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET reader_settings = excluded.reader_settings,
        ui_settings = excluded.ui_settings, updated_at = excluded.updated_at`,
     userId,
-    JSON.stringify(reader),
-    JSON.stringify(ui),
+    readerJson,
+    uiJson,
     now,
   )
   return { reader, ui, updatedAt: now }

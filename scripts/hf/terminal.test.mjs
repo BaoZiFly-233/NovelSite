@@ -388,3 +388,77 @@ test('本机读者随整站重启保留，临时调试账号、公开作者和�
   assert.equal(store.readState().runDir, runDir)
   assert.ok(readFileSync(library).length)
 })
+
+test('hf 配置布尔类型校验、预览隔离邮件凭证、运行中快照防误删与损坏锁恢复', async context => {
+  const { store, env } = sandbox(context)
+  const { existsSync, utimesSync } = await import('node:fs')
+  const { ConfigStore, validateProfile } = await import('./config.mjs')
+  const { SnapshotManager } = await import('./snapshots.mjs')
+  const configStore = new ConfigStore()
+  const snapshotsDir = env.HF_SNAPSHOT_DIR
+  const hash = data => createHash('sha256').update(data).digest('hex')
+
+  // 1. advanced 布尔字段不接受字符串 "false"/"true"
+  const active = configStore.active().profile
+  assert.throws(
+    () => validateProfile({ ...active, advanced: { ...active.advanced, trustProxy: 'false' } }),
+    { code: 'CONFIG_INVALID' },
+  )
+  assert.throws(
+    () => validateProfile({ ...active, advanced: { ...active.advanced, lanEnabled: 'false' } }),
+    { code: 'CONFIG_INVALID' },
+  )
+
+  // 2. ServiceManager.buildEnv 不继承宿主机 RESEND_API_KEY / MAIL_FROM
+  const previousKey = process.env.RESEND_API_KEY
+  const previousFrom = process.env.MAIL_FROM
+  process.env.RESEND_API_KEY = 're_test_secret_should_not_leak'
+  process.env.MAIL_FROM = 'noreply@example.com'
+  try {
+    const svc = new ServiceManager({ store, configStore })
+    const built = svc.buildEnv(active, null, path.join(store.runsDir, 'r1'), { gateway: 6034, api: 6035, ssr: 6036 }, 'r1')
+    assert.equal(built.apiEnv.RESEND_API_KEY, '')
+    assert.equal(built.apiEnv.MAIL_FROM, '')
+    assert.equal(built.apiEnv.EMAIL_VERIFICATION_REQUIRED, '')
+  } finally {
+    if (previousKey === undefined) delete process.env.RESEND_API_KEY
+    else process.env.RESEND_API_KEY = previousKey
+    if (previousFrom === undefined) delete process.env.MAIL_FROM
+    else process.env.MAIL_FROM = previousFrom
+  }
+
+  // 3. SnapshotManager.prune() 不删除当前运行中快照
+  const makeManagedSnapshot = (id) => {
+    const dir = path.join(snapshotsDir, id)
+    mkdirSync(path.join(dir, 'uploads'), { recursive: true })
+    const library = path.join(dir, 'library.db')
+    const db = new DatabaseSync(library)
+    db.exec(SCHEMA)
+    db.exec(`INSERT INTO users(id,name,handle,role,joined_at,created_at,updated_at) VALUES('u','作者','u','author','','','');
+      INSERT INTO books(id,title,author,author_id,category,chapters_count,created_at,updated_at) VALUES('b','书','作者','u','小说',1,'','');
+      INSERT INTO chapters(id,book_id,chapter_index,title,word_count,published_at,updated_at) VALUES('c','b',0,'一',10,'','')`)
+    db.close()
+    const origin = 'https://haifengtuan.com'
+    writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ id, managedBy: 'hf', origin, sourceUrl: origin, librarySha256: hash(readFileSync(library)) }))
+    return dir
+  }
+  const s1Dir = makeManagedSnapshot('hf-20261001-000001')
+  makeManagedSnapshot('hf-20261002-000002')
+  makeManagedSnapshot('hf-20261003-000003')
+  const manager = new SnapshotManager({
+    store,
+    getSnapshotDir: () => snapshotsDir,
+    getRuntimeState: () => ({ snapshotId: 'hf-20261001-000001' }),
+  })
+  manager.rootFor = () => snapshotsDir
+  manager.prune({ keepSnapshots: 1 }, 'hf-20261003-000003')
+  assert.equal(existsSync(s1Dir), true)
+
+  // 4. 损坏的 0 字节过期 lock.json 自动清理不死锁
+  writeFileSync(store.lockFile, '')
+  const past = new Date(Date.now() - 10_000)
+  utimesSync(store.lockFile, past, past)
+  const lock = store.acquireLock('test-recover')
+  assert.ok(lock.token)
+  lock.release()
+})

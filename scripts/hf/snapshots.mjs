@@ -652,8 +652,9 @@ export class SnapshotManager {
 
   prune(profile, currentId) {
     const keep = Math.max(1, Number(profile.keepSnapshots) || 3)
+    const activeId = this.getRuntimeState?.()?.snapshotId ?? null
     const snapshots = this.listSnapshots(profile)
-    const candidates = snapshots.filter(item => item.verified && item.managed && item.id !== currentId)
+    const candidates = snapshots.filter(item => item.verified && item.managed && item.id !== currentId && item.id !== activeId)
     const remove = candidates.slice(keep - 1)
     const removed = []
     for (const item of remove) {
@@ -678,7 +679,7 @@ export class SnapshotManager {
       const db = new DatabaseSync(path.join(record.dir, 'library.db'), { readOnly: true })
       try {
         const books = new Set(db.prepare('SELECT id FROM books').all().map(row => row.id))
-        const chapters = new Map(db.prepare('SELECT id, title, updated_at, word_count FROM chapters').all().map(row => [row.id, `${row.title}|${row.updated_at}|${row.word_count}`]))
+        const chapters = new Map(db.prepare('SELECT id, title, chapter_index, word_count FROM chapters').all().map(row => [row.id, `${row.chapter_index}|${row.title}|${row.word_count}`]))
         const images = new Set(listUploadFiles(path.join(record.dir, 'uploads')).map(file => file.relative))
         return { books, chapters, images }
       } finally { db.close() }
@@ -692,7 +693,7 @@ export class SnapshotManager {
     let removedBooks = 0
     for (const id of previous.books) if (!next.books.has(id)) removedBooks++
     let updatedChapters = 0
-    for (const [id, signature] of next.chapters) if (previous.chapters.has(id) && previous.chapters.get(id) !== signature) updatedChapters++
+    for (const [id, signature] of next.chapters) if (!previous.chapters.has(id) || previous.chapters.get(id) !== signature) updatedChapters++
     let addedImages = 0
     for (const id of next.images) if (!previous.images.has(id)) addedImages++
     return { addedBooks, updatedChapters, addedImages, removedBooks }

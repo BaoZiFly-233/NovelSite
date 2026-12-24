@@ -72,7 +72,13 @@ export function registerSeoRoutes(router: Router): void {
       'cache-control': page.meta.status === 200 ? CACHE_HTML : 'no-store',
       'content-language': 'zh-CN',
       vary: 'User-Agent',
-      link: `<${page.meta.canonical}>; rel="canonical"`,
+    }
+    if (page.meta.status === 200) {
+      const safeCanonical = encodeURI(page.meta.canonical).replace(/[<>]/g, (ch) => (ch === '<' ? '%3C' : '%3E'))
+      // oxlint-disable-next-line no-control-regex
+      if (!/[\r\n\u0000-\u001F\u007F]/.test(safeCanonical)) {
+        headers.link = `<${safeCanonical}>; rel="canonical"`
+      }
     }
     if (page.meta.updatedAt) headers['last-modified'] = new Date(page.meta.updatedAt).toUTCString()
     sendText(ctx.res, page.meta.status, html, 'text/html; charset=utf-8', headers)

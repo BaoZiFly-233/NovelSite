@@ -1,23 +1,40 @@
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { audit } from '../lib/audit.ts'
 import { HttpError } from '../lib/http.ts'
+import { closeUserStreams } from '../lib/sse.ts'
 import { dayKey, jsonArray, nowIso, uid } from '../lib/utils.ts'
 import { accountRole, type AuthUser, type DbUserRow } from '../types.ts'
 import { levelOf } from './level.service.ts'
 import { emitNotificationBatch, pushNotification, pushNotifications, type PreparedNotification } from './notification.service.ts'
+import { recalculateBookRating } from './social.service.ts'
 import type { CommentMedia } from '../../../shared/contracts/comment.ts'
+
+// oxlint-disable-next-line no-control-regex
+const SAFE_INTERNAL_LINK = /^\/(?!\/)[^\\\s\u0000-\u001F\u007F]*$/
+function safeInternalLink(value: unknown, fallback: string | null = null): string | null {
+  if (value == null || value === '') return fallback
+  const str = String(value).trim()
+  if (!str) return fallback
+  if (str.length > 500 || !SAFE_INTERNAL_LINK.test(str)) {
+    throw new HttpError(400, '链接必须是安全的站内相对路径（以 / 开头）', 'INVALID_LINK')
+  }
+  return str
+}
 
 /* ───────────────────────── 概览 ───────────────────────── */
 
 export function adminOverview() {
   const today = dayKey()
+  const startOfDay = new Date()
+  startOfDay.setHours(0, 0, 0, 0)
+  const dayStartIso = startOfDay.toISOString()
   return {
     users: {
       total: count('SELECT COUNT(*) AS n FROM users'),
       active: count("SELECT COUNT(*) AS n FROM users WHERE status = 'active'"),
       authors: count("SELECT COUNT(*) AS n FROM users WHERE role = 'author'"),
-      newToday: count('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', `${today}T00:00:00`),
-      dau: count('SELECT COUNT(DISTINCT user_id) AS n FROM sessions WHERE last_used_at >= ?', `${today}T00:00:00`),
+      newToday: count('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', dayStartIso),
+      dau: count('SELECT COUNT(DISTINCT user_id) AS n FROM sessions WHERE last_used_at >= ?', dayStartIso),
     },
     content: {
       books: count('SELECT COUNT(*) AS n FROM books'),
@@ -35,8 +52,8 @@ export function adminOverview() {
     engagement: {
       votesToday: count('SELECT COUNT(*) AS n FROM votes WHERE day = ?', today),
       checkinsToday: count('SELECT COUNT(*) AS n FROM checkins WHERE day = ?', today),
-      commentsToday: count('SELECT COUNT(*) AS n FROM comments WHERE created_at >= ?', `${today}T00:00:00`),
-      postsToday: count('SELECT COUNT(*) AS n FROM posts WHERE created_at >= ?', `${today}T00:00:00`),
+      commentsToday: count('SELECT COUNT(*) AS n FROM comments WHERE created_at >= ?', dayStartIso),
+      postsToday: count('SELECT COUNT(*) AS n FROM posts WHERE created_at >= ?', dayStartIso),
       readingMinutesToday: Number(
         get<{ n: number }>('SELECT COALESCE(SUM(minutes), 0) AS n FROM reading_logs WHERE day = ?', today)?.n ?? 0,
       ),
@@ -145,10 +162,6 @@ export function updateAdminUser(
     fields.push('status = ?')
     params.push(patch.status)
     changes.status = patch.status
-    if (patch.status !== 'active') {
-      run('UPDATE sessions SET revoked_at = ? WHERE user_id = ?', nowIso(), targetId)
-      run('DELETE FROM trusted_devices WHERE user_id=?', targetId)
-    }
   }
   if (patch.exp !== undefined) {
     const exp = Math.max(0, Math.round(Number(patch.exp) || 0))
@@ -167,33 +180,41 @@ export function updateAdminUser(
     params.push(name)
     changes.name = name
   }
-  if (patch.role === 'author' && row.role !== 'author') {
-    try {
-      run('INSERT OR IGNORE INTO growth_tasks(user_id, task_key, created_at) VALUES(?, ?, ?)', targetId, 'author', nowIso())
-    } catch {
-      /* 忽略 */
-    }
-  }
   if (!fields.length) return { changed: false }
-  fields.push('updated_at = ?')
-  params.push(nowIso(), targetId)
-  run(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, ...params)
-  if (changes.status && changes.status !== 'active') {
-    pushNotification({
-      userId: targetId,
-      type: 'system',
-      title: '账号状态变更',
-      content: `你的账号状态已变更为「${String(changes.status)}」。如有疑问请联系管理员。`,
+  const now = nowIso()
+  const shouldRevoke = changes.status !== undefined && changes.status !== 'active'
+  const shouldClearDuties = shouldRevoke || changes.role === 'admin'
+  transaction(() => {
+    if (patch.name !== undefined) checkedName(patch.name, targetId)
+    if (shouldRevoke) {
+      run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now, targetId)
+      run('DELETE FROM trusted_devices WHERE user_id=?', targetId)
+    }
+    if (shouldClearDuties) {
+      run('DELETE FROM staff_duties WHERE user_id = ?', targetId)
+    }
+    if (patch.role === 'author' && row.role !== 'author') {
+      run('INSERT OR IGNORE INTO growth_tasks(user_id, task_key, created_at) VALUES(?, ?, ?)', targetId, 'author', now)
+    }
+    run(`UPDATE users SET ${[...fields, 'updated_at = ?'].join(', ')} WHERE id = ?`, ...params, now, targetId)
+    if (shouldRevoke) {
+      pushNotification({
+        userId: targetId,
+        type: 'system',
+        title: '账号状态变更',
+        content: `你的账号状态已变更为「${String(changes.status)}」。如有疑问请联系管理员。`,
+      })
+    }
+    audit({
+      actorId: actor.id,
+      action: 'admin.user.update',
+      targetType: 'user',
+      targetId,
+      detail: changes,
+      ip,
     })
-  }
-  audit({
-    actorId: actor.id,
-    action: 'admin.user.update',
-    targetType: 'user',
-    targetId,
-    detail: changes,
-    ip,
   })
+  if (shouldRevoke) closeUserStreams(targetId)
   return { changed: true, changes }
 }
 
@@ -208,6 +229,7 @@ export function listAdminSessions(userId: string) {
 export function revokeUserSessions(actor: AuthUser, userId: string, ip?: string) {
   const res = run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), userId)
   run('DELETE FROM trusted_devices WHERE user_id=?', userId)
+  closeUserStreams(userId)
   audit({ actorId: actor.id, action: 'admin.sessions.revoke', targetType: 'user', targetId: userId, detail: { count: Number(res.changes) }, ip })
   return { revoked: Number(res.changes) }
 }
@@ -271,8 +293,8 @@ export function moderateContent(
   ip?: string,
 ) {
   const table = type
-  const row = get<{ id: string; author_id: string; status: string; content: string }>(
-    `SELECT id, author_id, status, content FROM ${table} WHERE id = ?`,
+  const row = get<{ id: string; author_id: string; status: string; content: string; book_id?: string }>(
+    `SELECT id, author_id, status, content${type === 'reviews' ? ', book_id' : ''} FROM ${table} WHERE id = ?`,
     id,
   )
   if (!row) throw new HttpError(404, '内容不存在', 'CONTENT_NOT_FOUND')
@@ -283,9 +305,12 @@ export function moderateContent(
   if (row.status === status) return { id, type, status }
   transaction(() => {
     run(`UPDATE ${table} SET status = ? WHERE id = ?`, status, id)
-    if (action === 'delete' && type === 'comments') {
-      run('UPDATE comments SET reply_to_id = (SELECT reply_to_id FROM comments WHERE id = ?) WHERE reply_to_id = ?', id, id)
+    if ((action === 'delete' || action === 'hide') && type === 'comments') {
+      if (action === 'delete') run('UPDATE comments SET reply_to_id = (SELECT reply_to_id FROM comments WHERE id = ?) WHERE reply_to_id = ?', id, id)
       run('DELETE FROM paragraph_comment_pins WHERE comment_id = ?', id)
+    }
+    if (type === 'reviews' && row.book_id) {
+      recalculateBookRating(row.book_id)
     }
   })
   audit({
@@ -502,13 +527,14 @@ export function createAnnouncement(
 ) {
   const text = String(input.text ?? '').trim()
   if (!text) throw new HttpError(400, '公告内容不能为空', 'EMPTY_ANNOUNCEMENT')
+  const href = safeInternalLink(input.href, null)
   const id = uid('ann')
   run(
     'INSERT INTO announcements(id, tag, text, href, active, sort_order, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)',
     id,
     String(input.tag ?? '公告').slice(0, 10),
     text.slice(0, 200),
-    input.href ?? null,
+    href,
     input.active === false ? 0 : 1,
     Number(input.sortOrder ?? 0),
     nowIso(),
@@ -532,7 +558,7 @@ export function updateAnnouncement(actor: AuthUser, id: string, patch: Record<st
   }
   if (patch.href !== undefined) {
     fields.push('href = ?')
-    params.push(patch.href ?? null)
+    params.push(safeInternalLink(patch.href, null))
   }
   if (patch.active !== undefined) {
     fields.push('active = ?')
@@ -581,6 +607,7 @@ export function createPromo(
   input: Record<string, unknown>,
   ip?: string,
 ) {
+  const href = safeInternalLink(input.href, '/') ?? '/'
   const id = uid('promo')
   run(
     `INSERT INTO promos(id, kind, badge, title, subtitle, description, cta, href, icon, book_id, image,
@@ -593,7 +620,7 @@ export function createPromo(
     String(input.subtitle ?? ''),
     input.desc ? String(input.desc) : null,
     String(input.cta ?? '查看'),
-    String(input.href ?? '/'),
+    href,
     String(input.icon ?? 'Megaphone'),
     input.bookId ?? null,
     input.image ?? null,
@@ -634,7 +661,8 @@ export function updatePromo(actor: AuthUser, id: string, patch: Record<string, u
     if (!(key in patch)) continue
     fields.push(`${column} = ?`)
     const value = patch[key]
-    params.push(key === 'active' ? (value ? 1 : 0) : value ?? null)
+    if (key === 'href') params.push(safeInternalLink(value, '/') ?? '/')
+    else params.push(key === 'active' ? (value ? 1 : 0) : value ?? null)
   }
   if (fields.length) run(`UPDATE promos SET ${fields.join(', ')} WHERE id = ?`, ...params, id)
   audit({ actorId: actor.id, action: 'admin.promo.update', targetType: 'promo', targetId: id, detail: patch, ip })
@@ -658,6 +686,7 @@ export function broadcast(
   const title = String(input.title ?? '').trim()
   const content = String(input.content ?? '').trim()
   if (!title || !content) throw new HttpError(400, '标题和内容不能为空', 'INVALID_BROADCAST')
+  const link = safeInternalLink(input.link, null)
   const where = input.role ? 'role = ? AND status = ?' : 'status = ?'
   const params = input.role ? [input.role, 'active'] : ['active']
   const users = all<{ id: string }>(`SELECT id FROM users WHERE ${where}`, ...params)
@@ -670,7 +699,7 @@ export function broadcast(
         title,
         content,
         actorId: actor.id,
-        link: input.link ?? null,
+        link,
       })), { emit: false })
       users.forEach((u, index) => prepared.push({ userId: u.id, notification: notifications[index]! }))
     })
@@ -716,10 +745,11 @@ export function listAuditLogs(opts: { action?: string; actorId?: string; limit: 
 }
 
 export function listSearchLogs(limit = 50) {
+  const safeLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50
   return all(
     `SELECT query, COUNT(*) AS count, MAX(created_at) AS last_at
      FROM search_logs GROUP BY query ORDER BY count DESC LIMIT ?`,
-    Math.min(200, limit),
+    safeLimit,
   ).map((r) => ({ query: r.query, count: Number(r.count), lastAt: r.last_at }))
 }
 

@@ -13,6 +13,23 @@ import type { Illustration } from '../../../shared/contracts/reader.ts'
 
 import { acceptsCategory } from './curation.service.ts'
 
+function safeCoverUrl(value: unknown): string | null {
+  if (value == null || value === '') return null
+  const url = String(value).trim()
+  if (!url) return null
+  if (url.length > 500 || url.includes('..') || /^\/uploads\/private(?:\/|$)/i.test(url) || !/^\/(?:uploads|hero)\/[A-Za-z0-9_./%-]+$/.test(url)) {
+    throw new HttpError(400, '封面地址必须是站内 /uploads/ 或 /hero/ 路径', 'INVALID_COVER_URL')
+  }
+  return url
+}
+
+function optionalText(value: unknown, limit = 80): string | null {
+  if (value == null || value === '') return null
+  if (typeof value !== 'string') throw new HttpError(400, '字段格式不正确', 'INVALID_FIELD')
+  const trimmed = value.trim().slice(0, limit)
+  return trimmed || null
+}
+
 export function createBook(
   user: AuthUser,
   input: {
@@ -58,10 +75,10 @@ export function createBook(
     now,
     now,
     input.tagline ? String(input.tagline).slice(0, 100) : null,
-    input.coverUrl ?? null,
-    input.hero ?? null,
-    input.place ?? null,
-    input.item ?? null,
+    safeCoverUrl(input.coverUrl),
+    optionalText(input.hero, 60),
+    optionalText(input.place, 60),
+    optionalText(input.item, 60),
     format,
   )
   for (const tag of [...new Set([...(input.tags ?? []), input.category])].slice(0, 8)) {
@@ -107,10 +124,10 @@ export function updateBook(
   if (patch.synopsis !== undefined) set('synopsis', String(patch.synopsis).slice(0, 2000))
   if (patch.tagline !== undefined) set('tagline', patch.tagline ? String(patch.tagline).slice(0, 100) : null)
   if (patch.hue !== undefined) set('hue', Math.max(0, Math.min(360, Number(patch.hue) || 0)))
-  if (patch.coverUrl !== undefined) set('cover_url', patch.coverUrl ? String(patch.coverUrl) : null)
-  if (patch.hero !== undefined) set('hero', patch.hero ?? null)
-  if (patch.place !== undefined) set('place', patch.place ?? null)
-  if (patch.item !== undefined) set('item', patch.item ?? null)
+  if (patch.coverUrl !== undefined) set('cover_url', safeCoverUrl(patch.coverUrl))
+  if (patch.hero !== undefined) set('hero', optionalText(patch.hero, 60))
+  if (patch.place !== undefined) set('place', optionalText(patch.place, 60))
+  if (patch.item !== undefined) set('item', optionalText(patch.item, 60))
   if (patch.visibility !== undefined) {
     requireDirectPublication()
     if (!['public', 'private', 'deleted'].includes(String(patch.visibility))) {

@@ -16,6 +16,8 @@ docs
 *.log
 .env
 .env.*
+.haifeng
+storybook-static
 server/data
 server/test
 README.md

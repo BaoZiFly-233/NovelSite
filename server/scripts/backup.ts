@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -68,15 +68,29 @@ if (args.includes('--list')) {
   const source = path.resolve(path.isAbsolute(file) ? file : path.join(backupDir, file))
   if (source === path.resolve(config.dbFile)) throw new Error('备份源不能是当前数据库')
   verify(source, true)
+  for (const suffix of ['-wal', '-shm']) {
+    if (existsSync(config.dbFile + suffix)) throw new Error('数据库仍有 WAL/SHM 文件，请确认 API 已停止')
+  }
+  mkdirSync(path.dirname(config.dbFile), { recursive: true })
   const safety = `${config.dbFile}.before-restore-${stamp()}`
   if (existsSync(config.dbFile)) {
-    const current = new DatabaseSync(config.dbFile)
-    try { current.exec(`VACUUM INTO '${safety.replaceAll("'", "''")}'`) } finally { current.close() }
-    for (const suffix of ['-wal', '-shm']) {
-      if (existsSync(config.dbFile + suffix)) throw new Error('数据库仍有 WAL/SHM 文件，请确认 API 已停止')
+    try {
+      const current = new DatabaseSync(config.dbFile)
+      try { current.exec(`PRAGMA busy_timeout = 5000; VACUUM INTO '${safety.replaceAll("'", "''")}'`) } finally { current.close() }
+    } catch {
+      // 目标库已损坏时退回原始字节备份，不阻塞灾难恢复
+      try { if (existsSync(safety)) unlinkSync(safety) } catch {}
+      copyFileSync(config.dbFile, safety)
     }
   }
-  copyFileSync(source, config.dbFile)
+  const staged = `${config.dbFile}.restoring-${stamp()}`
+  try {
+    copyFileSync(source, staged)
+    renameSync(staged, config.dbFile)
+  } catch (error) {
+    try { if (existsSync(staged)) unlinkSync(staged) } catch {}
+    throw error
+  }
   console.log(`已恢复：${source} · 恢复前快照：${safety}`)
 } else if (args.includes('--prune')) {
   const days = Number(args[args.indexOf('--prune') + 1] ?? 14)
@@ -89,10 +103,18 @@ if (args.includes('--list')) {
   }
   console.log(`已删除 ${removed} 个超过 ${days} 天的备份，至少保留最新一份`)
 } else {
-  const target = path.join(backupDir, `novelsite-${stamp()}.db`)
+  const name = `novelsite-${stamp()}.db`
+  const temp = path.join(backupDir, `.tmp-${name}`)
+  const target = path.join(backupDir, name)
   if (!existsSync(config.dbFile)) throw new Error(`数据库不存在：${config.dbFile}`)
-  const database = new DatabaseSync(config.dbFile)
-  try { database.exec(`PRAGMA busy_timeout = 5000; VACUUM INTO '${target.replaceAll("'", "''")}'`) } finally { database.close() }
-  verify(target)
+  try {
+    const database = new DatabaseSync(config.dbFile)
+    try { database.exec(`PRAGMA busy_timeout = 5000; VACUUM INTO '${temp.replaceAll("'", "''")}'`) } finally { database.close() }
+    verify(temp)
+    renameSync(temp, target)
+  } catch (error) {
+    try { if (existsSync(temp)) unlinkSync(temp) } catch {}
+    throw error
+  }
   console.log(`备份完成：${target} (${(statSync(target).size / 1024 / 1024).toFixed(1)}MB)`)
 }

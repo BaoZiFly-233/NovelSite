@@ -101,7 +101,9 @@ function xhtml(path: string, ordinal: number): Entry | null {
       const before = lines.length === 0 || attrs['data-position'] === 'before'
       const anchor = before ? lines.length : lines.length - 1
       const align = attrs['data-align'] === 'left' || attrs['data-align'] === 'right' ? attrs['data-align'] : 'center'
-      illustrations.push({ url, anchor, align, sizePercent: Number(attrs['data-width']) || 100, position: before ? 'before' : 'after',
+      const rawWidth = Number(attrs['data-width'])
+      const sizePercent = Number.isFinite(rawWidth) && rawWidth > 0 ? Math.min(100, Math.max(10, Math.round(rawWidth))) : 100
+      illustrations.push({ url, anchor, align, sizePercent, position: before ? 'before' : 'after',
         caption: (attrs.alt ?? '').slice(0, 160), width: 0, height: 0 })
     }
   }, name => {
@@ -114,6 +116,19 @@ function xhtml(path: string, ordinal: number): Entry | null {
     if (capture) fallback += value
     if (body && !hidden) line += value
   })
+  if (lines.length) {
+    for (const item of illustrations) {
+      if (item.anchor >= lines.length) {
+        item.anchor = lines.length - 1
+        item.position = 'after'
+      } else if (item.anchor < 0) {
+        item.anchor = 0
+        item.position = 'before'
+      }
+    }
+  } else {
+    illustrations.length = 0
+  }
   if (!lines.length) {
     if (illustrations.length) invalid()
     return null

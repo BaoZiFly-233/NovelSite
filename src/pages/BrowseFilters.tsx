@@ -114,7 +114,7 @@ export default function BrowseFilters({ params, tags, apply }: { params: URLSear
       <Button disabled={busy} variant="link" size="sm" onClick={() => preferences(true)}>保存标签偏好</Button>
     </div>}
     <div className="flex gap-3 border-t p-5 pb-[max(20px,env(safe-area-inset-bottom))]">
-      <Button variant="ghost" onClick={() => { const next = new URLSearchParams(draft); for (const key of ['format', 'status', 'words', 'tag', 'excludeTag', 'page']) next.delete(key); setDraft(next); setSearch('') }}>重置</Button>
+      <Button variant="ghost" onClick={() => { const next = new URLSearchParams(draft); for (const key of ['format', 'status', 'words', 'route', 'heroines', 'trait', 'tagMode', 'tag', 'excludeTag', 'page']) next.delete(key); setDraft(next); setSearch('') }}>重置</Button>
       <Button className="flex-1" onClick={() => { const next = new URLSearchParams(draft); next.delete('filters'); apply(next) }}>应用筛选</Button>
     </div>
   </>

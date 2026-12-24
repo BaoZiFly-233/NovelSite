@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useContext, useEffect } from 'react'
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, useRouteLoaderData, type HeadersArgs, type LoaderFunctionArgs } from 'react-router'
 export { RouteErrorBoundary as ErrorBoundary } from './lib/route-error'
+import { NonceContext } from './lib/nonce'
 
 import { ViewTransitions } from '@/components/layout/ViewTransitions'
 import { Toaster } from '@/components/ui/sonner'
@@ -74,22 +75,29 @@ function HydrateStores() {
       else useUserService.getState().logout()
     }
     let restoreRevision = 0
-    const restore = () => {
+    const restore = (clearFirst = true) => {
       const revision = ++restoreRevision
-      clear()
+      if (clearFirst) clear()
       void restoreApiSession().then(({ user }) => {
-        if (!cancelled && revision === restoreRevision && user?.id) useUserService.getState().upsertApiUser(user)
+        if (cancelled || revision !== restoreRevision) return
+        if (user?.id) {
+          useUserService.getState().upsertApiUser(user)
+        } else if (!clearFirst && useUserService.getState().currentUserId) {
+          clear()
+        }
       }).catch(() => {
         if (cancelled || revision !== restoreRevision) return
-        useBookService.setState({ status: 'error' })
-        toast.error('无法确认登录状态', { action: { label: '重试', onClick: restore } })
+        if (clearFirst) {
+          useBookService.setState({ status: 'error' })
+          toast.error('无法确认登录状态', { action: { label: '重试', onClick: () => restore(true) } })
+        }
       })
     }
-    const onOnline = () => restore()
+    const onOnline = () => restore(false)
     const onStorage = (event: StorageEvent) => {
       if (event.key === SESSION_KEY || event.key === TOKEN_KEY || event.key === null) {
         setApiToken(null, false)
-        restore()
+        restore(true)
       }
     }
     window.addEventListener('storage', onStorage)
@@ -119,7 +127,9 @@ const documentStyles = {
 } as React.CSSProperties
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const nonce = useRouteLoaderData<typeof loader>('root')?.nonce
+  const ssrNonce = useContext(NonceContext)
+  const loaderNonce = useRouteLoaderData<typeof loader>('root')?.nonce
+  const nonce = ssrNonce ?? loaderNonce
   return (
     <html lang="zh-CN" style={documentStyles} suppressHydrationWarning>
       <head>
