@@ -1,6 +1,6 @@
 import { paginated, type Router } from '../lib/http.ts'
 import { saveSticker, stickers } from '../services/comment-media.service.ts'
-import { body, numberField, page, param, query, queryBool, required, stringArray, user } from '../lib/params.ts'
+import { body, numberField, page, param, query, queryBool, queryInt, required, stringArray, user } from '../lib/params.ts'
 import {
   addBookToList,
   circleDiscussions,
@@ -79,7 +79,7 @@ export function registerSocialRoutes(router: Router): void {
     tags: ['comments'],
   })
 
-  router.get('/api/v1/chapters/:id/comments', (ctx) => listChapterComments(param(ctx, 'id'), Number(ctx.query.get('limit') ?? 500)), {
+  router.get('/api/v1/chapters/:id/comments', (ctx) => listChapterComments(param(ctx, 'id'), queryInt(ctx, 'limit', 500) ?? 500), {
     summary: '章节全部评论（章评 + 段评，阅读页水合用）',
     tags: ['comments'],
   })

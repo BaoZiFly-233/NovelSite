@@ -4,9 +4,11 @@ import { nowIso, pageMeta, uid, type PageInput } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
 
 export function listPromos(position?: string) {
+  const now = nowIso()
+  const windowClause = '(starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at >= ?)'
   const rows = position
-    ? all('SELECT * FROM promos WHERE active = 1 AND position = ? ORDER BY sort_order', position)
-    : all('SELECT * FROM promos WHERE active = 1 ORDER BY position, sort_order')
+    ? all(`SELECT * FROM promos WHERE active = 1 AND position = ? AND ${windowClause} ORDER BY sort_order`, position, now, now)
+    : all(`SELECT * FROM promos WHERE active = 1 AND ${windowClause} ORDER BY position, sort_order`, now, now)
   return rows.map((p) => ({
     id: p.id,
     kind: p.kind,
@@ -58,8 +60,8 @@ export function submitPromoRequest(
 ) {
   const title = String(input.title ?? '').trim()
   if (title.length < 2 || title.length > 80) throw new HttpError(400, '标题需要 2-80 个字', 'INVALID_TITLE')
-  const slot = get('SELECT id FROM promo_slots WHERE id = ?', input.slot)
-  if (!slot) throw new HttpError(400, '推广位不存在', 'INVALID_SLOT')
+  const slot = get('SELECT id FROM promo_slots WHERE id = ? AND active = 1', input.slot)
+  if (!slot) throw new HttpError(400, '推广位不存在或已关闭', 'INVALID_SLOT')
   const reason = String(input.reason ?? '').trim()
   if (reason.length < 10) throw new HttpError(400, '申请理由至少 10 个字', 'REASON_TOO_SHORT')
   const pending = Number(

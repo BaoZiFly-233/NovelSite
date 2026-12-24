@@ -111,7 +111,11 @@ export class Router {
       if (!m) continue
       const params: Record<string, string> = {}
       route.keys.forEach((key, i) => {
-        params[key] = decodeURIComponent(m[i + 1] ?? '')
+        try {
+          params[key] = decodeURIComponent(m[i + 1] ?? '')
+        } catch {
+          throw new HttpError(400, '请求路径编码无效', 'INVALID_URL')
+        }
       })
       return { route, params }
     }
@@ -329,16 +333,46 @@ export function stopHttpMaintenance(): void {
   clearInterval(rateCleanup)
 }
 
+export function appendVary(res: ServerResponse, ...fields: string[]): void {
+  const existing = res.getHeader('vary')
+  const parts = new Set(
+    (Array.isArray(existing) ? existing.join(',') : String(existing ?? ''))
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  )
+  for (const field of fields) {
+    if (field && ![...parts].some((item) => item.toLowerCase() === field.toLowerCase())) parts.add(field)
+  }
+  if (parts.size) res.setHeader('vary', [...parts].join(', '))
+}
+
 function corsHeaders(origin: string | undefined): Record<string, string> {
   const allowAll = config.corsOrigins.includes('*')
-  const allowed = allowAll || (origin ? config.corsOrigins.includes(origin) : false)
+  if (allowAll) {
+    return {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'access-control-allow-headers': 'content-type,authorization,x-request-id,x-session-mode,x-session-id',
+      'access-control-expose-headers': 'x-request-id,x-ratelimit-remaining,retry-after',
+    }
+  }
+  const allowed = origin ? config.corsOrigins.includes(origin) : false
   return {
-    'access-control-allow-origin': allowed ? origin ?? '*' : config.corsOrigins[0] ?? '*',
+    'access-control-allow-origin': allowed && origin ? origin : config.corsOrigins[0] ?? '',
     'access-control-allow-credentials': 'true',
     'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
     'access-control-allow-headers': 'content-type,authorization,x-request-id,x-session-mode,x-session-id',
     'access-control-expose-headers': 'x-request-id,x-ratelimit-remaining,retry-after',
     vary: 'Origin',
+  }
+}
+
+function safeParseUrl(req: IncomingMessage): URL | null {
+  try {
+    return new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+  } catch {
+    return null
   }
 }
 
@@ -371,6 +405,7 @@ export function createRequestHandler(options: ServerOptions) {
     const ip = clientIp(req)
     const method = (req.method ?? 'GET').toUpperCase()
     let status = 500
+    let parsedUrl: URL | null = null
 
     for (const [k, v] of Object.entries(cors)) res.setHeader(k, v)
     res.setHeader('x-request-id', requestId)
@@ -389,11 +424,13 @@ export function createRequestHandler(options: ServerOptions) {
         throw new HttpError(429, '请求过于频繁，请稍后再试', 'RATE_LIMITED')
       }
 
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
-      const pathname = decodeURIComponent(url.pathname)
+      const url = safeParseUrl(req)
+      if (!url) throw new HttpError(400, '请求地址无效', 'INVALID_URL')
+      parsedUrl = url
+      const rawPathname = url.pathname
 
       // /api/docs 与 /api/openapi.json 由 index.ts 注册为普通路由
-      const matched = options.router.match(method, pathname)
+      const matched = options.router.match(method, rawPathname)
       const cookie = cookieToken(req)
       if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && (cookie || browserSession(req) || origin || req.headers['sec-fetch-site']) && !trustedWriteSource(req)) {
         throw new HttpError(403, '请求来源不受信任', 'UNTRUSTED_ORIGIN')
@@ -456,7 +493,7 @@ export function createRequestHandler(options: ServerOptions) {
           status = res.statusCode
           return
         }
-        throw new HttpError(404, `接口不存在：${method} ${pathname}`, 'NOT_FOUND')
+        throw new HttpError(404, `接口不存在：${method} ${rawPathname}`, 'NOT_FOUND')
       }
 
       if (matched.route.meta.auth && !ctx.user) {
@@ -487,14 +524,15 @@ export function createRequestHandler(options: ServerOptions) {
       }
       if (status >= 500) console.error(`[${requestId}]`, err)
     } finally {
+      const logUrl = parsedUrl ?? new URL('/', 'http://localhost')
       options.onRequest?.(
         {
           req,
           res,
-          url: new URL(req.url ?? '/', 'http://localhost'),
+          url: logUrl,
           method,
           params: {},
-          query: new URLSearchParams(),
+          query: logUrl.searchParams,
           body: {},
           user: null,
           sessionId: null,

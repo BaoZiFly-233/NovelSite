@@ -33,7 +33,7 @@ import {
 import { createBook, creatorStats, deleteBook, deleteChapter, deleteDraft, getDraft, listDrafts, myBooks, saveDraft, updateBook, updateChapter } from '../services/creator.service.ts'
 import { createDanmaku, getBooklist, hotParaComments, listBooklists, listDanmaku, listReviews, publishChapter, rateChapter } from '../services/social.service.ts'
 import { draftVersion, draftVersions, editableChapter, chapterVersions, chapterVersion, restoreChapterVersion } from '../services/creator.service.ts'
-import { categorySettings, editions, tagCounts } from '../services/curation.service.ts'
+import { acceptsCategory, categorySettings, editions, tagCounts } from '../services/curation.service.ts'
 import { applyOutline, creatorOutline } from '../services/outline.service.ts'
 import { exportNovel } from '../services/novel-export.service.ts'
 import { deleteManuscript, listManuscripts, publishManuscript, saveManuscript, scheduleManuscript } from '../services/manuscript.service.ts'
@@ -401,14 +401,14 @@ export function registerCatalogRoutes(router: Router): void {
   /* ── 首页 / 排行 / 搜索 ── */
   router.get('/api/v1/home', (ctx) => {
     if (ctx.req.headers['x-home-format'] === 'normalized') {
-      cachedResponse(ctx, 'home:anon:normalized', () => homeFeedNormalized(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
+      cachedResponse(ctx, 'home:anon:normalized', () => homeFeedNormalized(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS, vary: ['X-Home-Format'] })
       return undefined
     }
     if (ctx.user) {
       ctx.res.setHeader('cache-control', 'private, no-store')
       return homeFeed(ctx.user)
     }
-    cachedResponse(ctx, 'home:anon', () => homeFeed(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
+    cachedResponse(ctx, 'home:anon', () => homeFeed(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS, vary: ['X-Home-Format'] })
   }, { summary: '首页聚合数据', tags: ['home'] })
   router.get('/api/v1/home/normalized', (ctx) => {
     cachedResponse(ctx, 'home:anon:normalized', () => homeFeedNormalized(), undefined, { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
@@ -417,9 +417,14 @@ export function registerCatalogRoutes(router: Router): void {
   router.get(
     '/api/v1/rankings',
     (ctx) => {
-      const type = query(ctx, 'type') ?? 'hot'
-      const limit = queryInt(ctx, 'limit', 20) ?? 20
-      const category = query(ctx, 'category')
+      const rawType = query(ctx, 'type') ?? 'hot'
+      const type = ['hot', 'rise', 'new', 'done', 'votes', 'likes', 'views'].includes(rawType) ? rawType : 'hot'
+      const limit = Math.min(100, Math.max(1, queryInt(ctx, 'limit', 20) ?? 20))
+      const rawCategory = query(ctx, 'category')
+      const category = rawCategory && rawCategory.length <= 40 ? rawCategory : undefined
+      if (category && !acceptsCategory(category)) {
+        return rankBooks(type, category, limit, ctx.user)
+      }
       cachedResponse(ctx, `rankings:${JSON.stringify([type, category, limit])}`, () => rankBooks(type, category, limit), (books) => withBookViewer(books, ctx.user), { ttlMs: PUBLIC_AGGREGATE_TTL_MS })
     },
     { summary: '作品榜单（hot / rise / new / done / votes / likes / views）', tags: ['rankings'] },
@@ -455,13 +460,14 @@ export function registerCatalogRoutes(router: Router): void {
     (ctx) => {
       const q = (query(ctx, 'q') ?? '').trim()
       if (!q) return { items: [] }
-      const like = `%${q}%`
+      const escaped = q.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')
+      const like = `%${escaped}%`
       const books = all<{ id: string; title: string }>(
-        'SELECT id, title FROM books WHERE title LIKE ? ORDER BY hot DESC LIMIT 5',
+        "SELECT id, title FROM books WHERE visibility = 'public' AND title LIKE ? ESCAPE '\\' ORDER BY hot DESC LIMIT 5",
         like,
       )
       const users = all<{ id: string; name: string }>(
-        'SELECT id, name FROM users WHERE name LIKE ? OR handle LIKE ? ORDER BY followers_count DESC LIMIT 3',
+        "SELECT id, name FROM users WHERE status = 'active' AND (name LIKE ? ESCAPE '\\' OR handle LIKE ? ESCAPE '\\') ORDER BY followers_count DESC LIMIT 3",
         like,
         like,
       )
