@@ -50,9 +50,10 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
-/** XML / 属性值转义 */
+/** XML / 属性值转义（同时移除 XML 1.0 非法控制字符） */
 export function escapeXml(value: string): string {
-  return escapeHtml(value)
+  // oxlint-disable-next-line no-control-regex
+  return escapeHtml(value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''))
 }
 
 export function excerpt(text: string, n = 80): string {
@@ -68,8 +69,10 @@ export interface PageInput {
 }
 
 export function readPage(search: URLSearchParams, defaultSize = 20): PageInput {
-  const page = clamp(Number(search.get('page') ?? 1) || 1, 1, 100_000)
-  const pageSize = clamp(Number(search.get('pageSize') ?? search.get('limit') ?? defaultSize) || defaultSize, 1, 100)
+  const rawPage = Number(search.get('page') ?? 1)
+  const rawSize = Number(search.get('pageSize') ?? search.get('limit') ?? defaultSize)
+  const page = clamp(Number.isFinite(rawPage) && rawPage >= 1 ? Math.trunc(rawPage) : 1, 1, 100_000)
+  const pageSize = clamp(Number.isFinite(rawSize) && rawSize >= 1 ? Math.trunc(rawSize) : defaultSize, 1, 100)
   return { page, pageSize, offset: (page - 1) * pageSize }
 }
 

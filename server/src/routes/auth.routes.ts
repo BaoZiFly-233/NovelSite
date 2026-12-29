@@ -2,6 +2,7 @@ import type { MailOptions } from '../../../shared/contracts/account-rules.ts'
 import { get, run } from '../db/client.ts'
 import { authenticate, createSession, extractBearer, revokeSession } from '../lib/auth.ts'
 import { HttpError, type Context, type Router } from '../lib/http.ts'
+import { closeUserStreams } from '../lib/sse.ts'
 import { browserSession, sessionCookie, cookieToken, DEVICE_COOKIE } from '../lib/session.ts'
 import { configureFactor } from '../services/auth.service.ts'
 import { securityInfo } from '../services/factor.service.ts'
@@ -124,6 +125,7 @@ export function registerAuthRoutes(router: Router): void {
       )
       audit({ actorId: current.id, action: 'auth.session.revoke-all', detail: { count: Number(res.changes) }, ip: ctx.ip })
       run('DELETE FROM trusted_devices WHERE user_id=?', current.id)
+      closeUserStreams(current.id, ctx.sessionId)
       return { revoked: Number(res.changes) }
     },
     { summary: '下线其它所有设备', auth: true, tags: ['auth'] },

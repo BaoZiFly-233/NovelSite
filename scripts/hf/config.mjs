@@ -144,7 +144,7 @@ function ensureParentWritable(target) {
   return current
 }
 
-export function validateProfile(profile, options = {}) {
+export function validateProfile(profile, _options = {}) {
   const errors = {}
   const name = profile?.profile
   if (!name || typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$/.test(name)) errors.profile = 'profile 名称只能包含字母、数字、短横线和下划线'
@@ -211,7 +211,12 @@ export function validateProfile(profile, options = {}) {
     const value = Number(advanced[key])
     if (!Number.isInteger(value) || value < 1 || value > 3650) errors[`advanced.${key}`] = '保留天数必须是 1-3650 的整数'
   }
-  if (advanced.lanEnabled) {
+  for (const [key, label] of [['trustProxy', 'TRUST_PROXY'], ['hotReload', '启用热更新'], ['lanEnabled', 'LAN 访问']]) {
+    if (advanced[key] !== undefined && typeof advanced[key] !== 'boolean') {
+      errors[`advanced.${key}`] = `${label} 必须为布尔值`
+    }
+  }
+  if (advanced.lanEnabled === true) {
     const bind = String(advanced.lanBind ?? '')
     if (!bind || bind === '0.0.0.0' || bind === '::') errors['advanced.lanBind'] = 'LAN 模式必须指定明确的监听地址，不能使用 0.0.0.0'
     if (!advanced.lanPassword || advanced.lanPassword === SECRET_MASK) errors['advanced.lanPassword'] = 'LAN 模式必须设置独立访问密码'

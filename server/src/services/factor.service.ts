@@ -5,6 +5,7 @@ import { all, get, run, transaction } from '../db/client.ts'
 import { audit } from '../lib/audit.ts'
 import { HttpError } from '../lib/http.ts'
 import { RateLimiter } from '../lib/rate-limit.ts'
+import { closeUserStreams } from '../lib/sse.ts'
 import { nowIso } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
 
@@ -108,6 +109,7 @@ export function factorAction(user: AuthUser, sessionId: string, input: Record<st
     }
     run('UPDATE sessions SET revoked_at=? WHERE user_id=? AND id!=? AND revoked_at IS NULL',nowIso(),id,sessionId)
     run('DELETE FROM trusted_devices WHERE user_id=?',id)
+    closeUserStreams(id, sessionId)
     audit({ actorId:id, action:'auth.factor.' + action })
     if (action === 'disable') {
       run('DELETE FROM account_factors WHERE user_id=?',id)

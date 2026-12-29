@@ -234,7 +234,12 @@ function authorMeta(user: { id: string; name: string; role: string; bio: string;
 
 export function getSeoPage(inputPath: string): SeoPage {
   const path = norm(inputPath)
-  return cache.getOrSet(`seo:${path}`, () => buildSeoPage(path), 60_000)
+  const key = `seo:${path}`
+  const cached = cache.get<SeoPage>(key)
+  if (cached) return cached
+  const page = buildSeoPage(path)
+  if (page.meta.status === 200) cache.set(key, page, 60_000)
+  return page
 }
 
 function buildSeoPage(path: string): SeoPage {

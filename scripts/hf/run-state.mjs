@@ -194,6 +194,11 @@ export class RunStateStore {
         })
       }
       try { unlinkSync(this.lockFile) } catch {}
+    } else if (existsSync(this.lockFile)) {
+      // 清理进程异常中断遗留的 0 字节或损坏锁文件，避免永久死锁
+      try {
+        if (Date.now() - statSync(this.lockFile).mtimeMs > 5000) unlinkSync(this.lockFile)
+      } catch {}
     }
     const data = { token, operation, pid: process.pid, createdAt: new Date().toISOString() }
     try {

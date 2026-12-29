@@ -33,8 +33,8 @@ async function parseFile<Result>(buffer: ArrayBuffer, archive?: { epub: boolean 
         ? new HttpError(422, '请检查压缩包、章节目录和本地插画，支持图文 EPUB、海风团小说备份或 TXT/MD 合集', 'INVALID_ARCHIVE')
         : new HttpError(422, 'Word 文稿无法读取，请检查文件是否损坏、加密或过大', 'INVALID_WORD'))
       const timer = setTimeout(fail, 10000)
-      worker.once('message', resolve)
-      worker.once('error', fail)
+      worker.once('message', (result: Result) => { clearTimeout(timer); resolve(result) })
+      worker.once('error', () => { clearTimeout(timer); fail() })
       worker.once('exit', () => { clearTimeout(timer); fail() })
     })
   } finally {

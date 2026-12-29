@@ -415,24 +415,28 @@ function Stat({ label, value, icon }: { label: string; value: string; icon?: Rea
 function ParaCommentItem({ comment, comic }: { comment: Comment; comic: boolean }) {
   const chapter = useChapter(comment.bookId, comment.chapterId)
   const user = useUser(comment.authorId)
-  const text = chapter?.paragraphs[comment.paraIndex ?? 0] ?? ''
+  const text = chapter?.paragraphs[comment.paraIndex ?? 0] ?? comment.paragraphExcerpt ?? ''
   const excerpt = text.length > 70 ? `${text.slice(0, 70)}…` : text
+  const chapterTitle = chapter?.title ?? comment.chapterTitle ?? ''
+  const displayContent = comment.content.replaceAll('\uFFFC', '[表情]')
 
   return (
     <Link
       to={`/read/${comment.bookId}/${comment.chapterId}?p=${comment.paraIndex}`}
       className="block rounded-lg border border-border/70 bg-card p-4 transition-colors hover:border-primary/40"
     >
-      <p className="border-l-2 border-dashed border-primary/50 pl-2.5 text-xs leading-relaxed text-muted-foreground">{comic ? `第 ${(comment.paraIndex ?? 0) + 1} 页` : excerpt}</p>
+      {(comic || excerpt) && (
+        <p className="border-l-2 border-dashed border-primary/50 pl-2.5 text-xs leading-relaxed text-muted-foreground">{comic ? `第 ${(comment.paraIndex ?? 0) + 1} 页` : excerpt}</p>
+      )}
       <div className="mt-2.5 flex items-start gap-2">
         <UserAvatar user={user} size="xs" />
         <p className="min-w-0 flex-1 text-sm leading-relaxed">
           <span className="font-medium">{user?.name ?? '书友'}：</span>
-          {comment.content}
+          {displayContent}
         </p>
       </div>
       <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
-        <span>{chapter?.title}</span>
+        {chapterTitle && <span>{chapterTitle}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           <ThumbsUp className="size-3" />
           {comment.likes}

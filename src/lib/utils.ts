@@ -15,9 +15,19 @@ export function formatLength(book: { format?: string; pageCount?: number; wordCo
 const wordUnits = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })
 
 export function formatWords(wan: number): string {
+  if (!Number.isFinite(wan) || wan < 0) return '0字'
   if (wan < 0.1) return `${Math.round(wan * 10000)}字`
   if (wan >= 10000) return `${wordUnits.format(wan / 10000)}亿字`
   return `${wordUnits.format(wan)}万字`
+}
+
+// oxlint-disable-next-line no-control-regex
+const SAFE_INTERNAL_HREF = /^\/(?!\/)[^\\\s\u0000-\u001F\u007F]*$/
+
+export function safeInternalHref(href: string | null | undefined, fallback = '/'): string {
+  if (!href) return fallback
+  const trimmed = href.trim()
+  return SAFE_INTERNAL_HREF.test(trimmed) ? trimmed : fallback
 }
 
 export function pad2(n: number): string {

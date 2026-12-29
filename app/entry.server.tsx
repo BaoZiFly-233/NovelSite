@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { isbot } from 'isbot'
 import { renderToPipeableStream } from 'react-dom/server'
 import { ServerRouter, type AppLoadContext, type EntryContext } from 'react-router'
+import { NonceContext } from './lib/nonce'
 import { securityHeaders } from './lib/security.server'
 import { hasAuthCookie, isPrivatePage } from './lib/session.server'
 
@@ -52,7 +53,9 @@ export default function handleRequest(
     const readyOption = isbot(request.headers.get('user-agent') ?? '') || routerContext.isSpaMode ? 'onAllReady' : 'onShellReady'
     const timer = setTimeout(() => abort(), streamTimeout + 1000)
     const { pipe, abort } = renderToPipeableStream(
-      <ServerRouter context={routerContext} url={request.url} nonce={nonce} />,
+      <NonceContext.Provider value={nonce}>
+        <ServerRouter context={routerContext} url={request.url} nonce={nonce} />
+      </NonceContext.Provider>,
       {
         nonce,
         [readyOption]() {

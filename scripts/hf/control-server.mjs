@@ -1,11 +1,10 @@
 import { createServer } from 'node:http'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { HfError, toHfError } from './errors.mjs'
 import { CONTROL_APP_ID } from './constants.mjs'
-import { isPidAlive } from './run-state.mjs'
 
 const HTML_FILE = path.join(import.meta.dirname, 'control.html')
 
@@ -117,8 +116,12 @@ export async function startControlServer(core, options = {}) {
     }
   }
   const token = core.store.getOrCreateToken()
+  const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  const boundOrigin = `http://${formattedHost}:${port}`
   const localOrigin = `http://127.0.0.1:${port}`
   const localOriginAlt = `http://localhost:${port}`
+  const allowedOrigins = new Set([localOrigin, localOriginAlt, boundOrigin])
+  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `${formattedHost}:${port}`])
   const subscribers = new Set()
   let lastJobSignature = ''
   let jobPoll = null
@@ -129,7 +132,7 @@ export async function startControlServer(core, options = {}) {
 
   async function tryExisting() {
     try {
-      const response = await fetch(`${localOrigin}/_control/ping`, { signal: AbortSignal.timeout(1200) })
+      const response = await fetch(`${boundOrigin}/_control/ping`, { signal: AbortSignal.timeout(1200) })
       if (!response.ok) return null
       const payload = await response.json()
       if (payload?.app !== CONTROL_APP_ID) return null
@@ -158,7 +161,7 @@ export async function startControlServer(core, options = {}) {
     if (secFetchSite && !['same-origin', 'none'].includes(String(secFetchSite))) {
       throw new HfError('FORBIDDEN', '拒绝跨站控制中心请求', { exitCode: 4, httpStatus: 403 })
     }
-    if (origin && origin !== localOrigin && origin !== localOriginAlt) {
+    if (origin && !allowedOrigins.has(origin)) {
       throw new HfError('FORBIDDEN', '控制中心仅允许同源修改请求', { exitCode: 4, httpStatus: 403 })
     }
     const contentType = String(req.headers['content-type'] ?? '').toLowerCase()
@@ -185,9 +188,8 @@ export async function startControlServer(core, options = {}) {
 
   const server = createServer(async (req, res) => {
     const started = performance.now()
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? `127.0.0.1:${port}`}`)
-    const pathname = url.pathname
     const method = (req.method ?? 'GET').toUpperCase()
+    let pathname = '/'
     let status = 500
     let logged = false
     const finishLog = () => {
@@ -199,6 +201,17 @@ export async function startControlServer(core, options = {}) {
     try {
       res.setHeader('x-content-type-options', 'nosniff')
       res.setHeader('referrer-policy', 'no-referrer')
+      const rawHost = typeof req.headers.host === 'string' ? req.headers.host.trim() : ''
+      if (rawHost && !allowedHosts.has(rawHost.toLowerCase())) {
+        throw new HfError('FORBIDDEN', '拒绝非本机或未授权 Host 访问控制中心', { exitCode: 4, httpStatus: 403 })
+      }
+      let url
+      try {
+        url = new URL(req.url ?? '/', boundOrigin)
+      } catch {
+        throw new HfError('INVALID_REQUEST', '请求地址不合法', { exitCode: 2, httpStatus: 400 })
+      }
+      pathname = url.pathname
       if (method === 'GET' && pathname === '/favicon.ico') { res.writeHead(204); res.end(); status = 204; return }
       if (method === 'GET' && pathname === '/_control/ping') {
         sendJson(res, 200, { app: CONTROL_APP_ID, schemaVersion: 1, pid: process.pid })
@@ -346,7 +359,7 @@ export async function startControlServer(core, options = {}) {
 
   // EventBus 订阅：将核心动作事件广播给 SSE 客户端。
   const unsubscribeBus = core.events.subscribe(event => {
-    const { type, time, ...payload } = event
+    const { type, time: _time, ...payload } = event
     broadcast(type, payload)
   })
 
@@ -364,7 +377,7 @@ export async function startControlServer(core, options = {}) {
     if (maybe && maybe.alreadyRunning) {
       unsubscribeBus()
       if (jobPoll) clearInterval(jobPoll)
-      return { alreadyRunning: true, port, url: `${localOrigin}/#token=${encodeURIComponent(token)}`, token }
+      return { alreadyRunning: true, port, url: `${boundOrigin}/#token=${encodeURIComponent(token)}`, token }
     }
     jobPoll = setInterval(() => {
       if (!subscribers.size) return
@@ -382,7 +395,7 @@ export async function startControlServer(core, options = {}) {
       server,
       port,
       host,
-      url: `${localOrigin}/#token=${encodeURIComponent(token)}`,
+      url: `${boundOrigin}/#token=${encodeURIComponent(token)}`,
       token,
       close: () => new Promise(resolve => {
         unsubscribeBus()

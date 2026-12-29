@@ -3,6 +3,8 @@ import type { ClosureQueueItem, ClosureRequest } from '../../../shared/contracts
 import { all, get, run, transaction } from '../db/client.ts'
 import { audit } from '../lib/audit.ts'
 import { HttpError } from '../lib/http.ts'
+import { closeUserStreams } from '../lib/sse.ts'
+import { storage } from '../lib/storage.ts'
 import { nowIso } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
 import { confirmPassword } from './auth.service.ts'
@@ -54,7 +56,9 @@ export function reviewClosure(user: AuthUser, id: string, input: Record<string,u
   const { action } = input
   const note = typeof input.note === 'string' ? input.note.trim() : ''
   if ((action !== 'approve' && action !== 'reject') || note.length > 500 || action === 'reject' && !note) throw new HttpError(400,'请核对处理方式和退回理由','INVALID_REVIEW')
-  return transaction(() => {
+  let orphanProofKeys: string[] = []
+  let closedUserId: string | null = null
+  const result = transaction(() => {
     const request = get<{ user_id: string; works: string }>(`SELECT user_id,works FROM closure_requests WHERE status='pending' AND id=?`,id)
     if (!request || request.user_id === user.id) throw changed()
     const target = request.user_id
@@ -62,8 +66,14 @@ export function reviewClosure(user: AuthUser, id: string, input: Record<string,u
     const status = action === 'approve' ? 'approved' : 'rejected'
     if (action === 'approve') {
       if (!get(`SELECT 1 FROM users WHERE id=? AND role!='admin' AND status='active'`,target)) throw changed()
+      const candidateKeys = all<{ image_key: string }>(
+        'SELECT DISTINCT p.image_key FROM tieba_review_proofs p JOIN tieba_reviews r ON r.id = p.review_id WHERE r.user_id = ? AND p.image_key IS NOT NULL',
+        target,
+      ).map((row) => row.image_key)
       run(`DELETE FROM email_challenges WHERE email=(SELECT email FROM users WHERE id=?)`,target)
       for (const table of ['verified_emails','account_factors','staff_duties','profile_banners','sessions','tieba_reviews']) run(`DELETE FROM ${table} WHERE user_id=?`,target)
+      orphanProofKeys = candidateKeys.filter((key) => !get('SELECT 1 FROM tieba_review_proofs WHERE image_key = ? LIMIT 1', key))
+      closedUserId = target
       run('DELETE FROM reader_invitations WHERE inviter_id=?',target)
       run(`UPDATE users SET status='deleted',name='已注销用户',handle=?,role='reader',email=NULL,password_hash=NULL,password_salt=NULL,
         avatar_url=NULL,bio='',badges='[]',location=NULL,updated_at=? WHERE id=?`,'closed_' + randomUUID(),now,target)
@@ -79,4 +89,7 @@ export function reviewClosure(user: AuthUser, id: string, input: Record<string,u
     audit({ actorId:user.id,action:'admin.closure.' + action,targetType:'closure',targetId:id,detail:{ works:request.works },ip })
     return { id,status }
   })
+  if (closedUserId) closeUserStreams(closedUserId)
+  for (const key of orphanProofKeys) void storage.remove(key).catch(() => {})
+  return result
 }

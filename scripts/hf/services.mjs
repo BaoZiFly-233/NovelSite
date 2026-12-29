@@ -36,9 +36,11 @@ async function reserveTriple(ports) {
       ports: [...ports],
       closePort(port) {
         const index = servers.findIndex(item => item.port === port)
-        if (index < 0) return
+        if (index < 0) return Promise.resolve()
         const [{ server }] = servers.splice(index, 1)
-        server.close()
+        return new Promise((resolve) => {
+          try { server.close(() => resolve()) } catch { resolve() }
+        })
       },
       release() {
         while (servers.length) {
@@ -136,7 +138,13 @@ async function runCapture(command, args, options = {}) {
     }
     child.stdout?.on('data', append)
     child.stderr?.on('data', append)
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('命令执行超时')) }, options.timeoutMs ?? 240_000)
+    const timer = setTimeout(() => {
+      if (process.platform === 'win32' && child.pid) {
+        try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 3000 }) } catch {}
+      }
+      child.kill('SIGKILL')
+      reject(new Error('命令执行超时'))
+    }, options.timeoutMs ?? 240_000)
     child.on('error', error => { clearTimeout(timer); reject(error) })
     child.on('exit', code => {
       clearTimeout(timer)
@@ -196,8 +204,11 @@ export class ServiceManager {
       PUBLIC_SITE_URL: publicSiteUrl,
       PUBLIC_API_URL: publicApiUrl,
       CORS_ORIGINS: corsOrigins,
-      TRUST_PROXY: profile.advanced?.trustProxy ? 'true' : 'false',
+      TRUST_PROXY: profile.advanced?.trustProxy === true ? 'true' : 'false',
       METRICS_TOKEN: profile.advanced?.metricsToken || '',
+      RESEND_API_KEY: custom.RESEND_API_KEY ?? '',
+      MAIL_FROM: custom.MAIL_FROM ?? '',
+      EMAIL_VERIFICATION_REQUIRED: custom.EMAIL_VERIFICATION_REQUIRED ?? '',
     }
     const ssrEnv = {
       ...common,
@@ -454,7 +465,7 @@ export class ServiceManager {
       }
       this.store.writeState(state)
       for (const name of ['api', 'ssr', 'gateway']) {
-        reservation.closePort(ports[name])
+        await reservation.closePort(ports[name])
         const serviceEnv = name === 'api' ? env.apiEnv : name === 'ssr' ? env.ssrEnv : env.gatewayEnv
         const info = this.spawnService(name, ports, serviceEnv, runId)
         spawned[name] = info
@@ -586,10 +597,9 @@ export class ServiceManager {
     const service = state.services?.[name]
     if (service?.pid && isPidAlive(service.pid)) return { name, started: false, state }
     const active = this.activeProfile()
-    const profileData = profile ?? active.profile
-    const snapshot = this.snapshotManager.getCurrent(profileData)
+    const profileData = profile ?? (state.profile ? this.configStore.load()?.profiles?.[state.profile] : null) ?? active.profile
     const ports = state.ports
-    const env = this.buildEnv(profileData, snapshot, state.runDir, ports, state.runId)
+    const env = this.buildEnv(profileData, null, state.runDir, ports, state.runId)
     if (name === 'api' || name === 'ssr' || name === 'gateway') {
       // 无需额外端口预留；若端口被别的进程占用，spawn 后健康检查会失败。
     }

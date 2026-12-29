@@ -165,7 +165,7 @@ export function bookDto(row: BookRow, viewer?: AuthUser | null): BookDto {
 }
 
 function bookSearchClause(query: string, params: unknown[]): string {
-  const words = [...new Set(query.trim().split(/\s+/).filter(Boolean))]
+  const words = [...new Set(query.replaceAll('\0', '').trim().split(/\s+/).filter(Boolean))]
   if (words.length > 16) throw new HttpError(400, '请将搜索词精简到 16 个以内', 'TOO_MANY_WORDS')
   return words.map(word => keywordClause(word, params)).join(' AND ') || '1'
 }
@@ -638,6 +638,7 @@ export function rankBooks(type: string, category: string | undefined, limit: num
 export function similarBooks(bookId: string, limit = 6, viewer?: AuthUser | null) {
   const book = get<BookRow>("SELECT * FROM books WHERE id=? AND visibility='public'", bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
+  const safeLimit = Number.isFinite(limit) ? Math.min(50, Math.max(1, Math.trunc(limit))) : 6
   const tags = bookTags(bookId)
   const rows = all<BookRow>(
     `SELECT DISTINCT b.*,
@@ -651,7 +652,7 @@ export function similarBooks(bookId: string, limit = 6, viewer?: AuthUser | null
     ...tags,
     book.author_id,
     bookId,
-    limit,
+    safeLimit,
   )
   return bookDtos(rows, viewer)
 }
@@ -708,7 +709,7 @@ export function hotSearches(limit = 10): Array<{ query: string; count: number }>
 }
 
 export function voteBook(user: AuthUser, bookId: string) {
-  const book = get<BookRow>('SELECT * FROM books WHERE id = ?', bookId)
+  const book = get<BookRow>("SELECT * FROM books WHERE id = ? AND visibility = 'public'", bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const quota = voteQuota(user.id)
   if (quota.remain <= 0) throw new HttpError(409, '今日推荐票已用完', 'VOTE_QUOTA_EXCEEDED', quota)
@@ -735,7 +736,7 @@ export function voteBook(user: AuthUser, bookId: string) {
 }
 
 export function toggleBookLike(user: AuthUser, bookId: string) {
-  const book = get<BookRow>('SELECT * FROM books WHERE id = ?', bookId)
+  const book = get<BookRow>("SELECT * FROM books WHERE id = ? AND visibility = 'public'", bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const liked = !!get('SELECT 1 FROM book_likes WHERE book_id = ? AND user_id = ?', bookId, user.id)
   transaction(() => {
@@ -761,7 +762,7 @@ export function toggleBookLike(user: AuthUser, bookId: string) {
 }
 
 export function urgeBook(user: AuthUser, bookId: string) {
-  const book = get<BookRow>('SELECT * FROM books WHERE id = ?', bookId)
+  const book = get<BookRow>("SELECT * FROM books WHERE id = ? AND visibility = 'public'", bookId)
   if (!book) throw new HttpError(404, '作品不存在', 'BOOK_NOT_FOUND')
   const used = Number(
     get<{ n: number }>('SELECT COUNT(*) AS n FROM book_urges WHERE user_id = ? AND book_id = ? AND day = ?', user.id, bookId, dayKey())
@@ -1013,9 +1014,10 @@ export function overviewStats() {
 }
 
 export function userRanking(limit = 20) {
+  const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.trunc(limit))) : 20
   return all<Parameters<typeof authorDto>[0]>(
     "SELECT * FROM users WHERE status = 'active' ORDER BY exp DESC LIMIT ?",
-    Math.min(100, limit),
+    safeLimit,
   ).map((u, i) => ({ rank: i + 1, ...authorDto(u) }))
 }
 

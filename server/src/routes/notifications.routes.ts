@@ -3,7 +3,7 @@ import { notificationTypes, retentionDays } from '../../../shared/contracts/noti
 import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, user } from '../lib/params.ts'
 import { subscribe } from '../lib/sse.ts'
-import { consumeStreamTicket, issueStreamTicket } from '../lib/stream-tickets.ts'
+import { consumeStreamTicketWithSession, issueStreamTicket } from '../lib/stream-tickets.ts'
 import { extractBearer } from '../lib/auth.ts'
 import { cookieToken } from '../lib/session.ts'
 import {
@@ -53,9 +53,9 @@ export function registerNotificationRoutes(router: Router): void {
 
   router.get('/api/v1/notifications/stream', (ctx) => {
     const ticket = query(ctx,'ticket')
-    const me = ticket ? consumeStreamTicket(ticket) : ctx.user
-    if (!me || ctx.user && ctx.user.id !== me.id) throw new HttpError(401,'通知会话已变化','UNAUTHORIZED')
-    subscribe(me.id, ctx.res)
+    const streamAuth = ticket ? consumeStreamTicketWithSession(ticket) : (ctx.user ? { user: ctx.user, sessionId: ctx.sessionId } : null)
+    if (!streamAuth || (ctx.user && ctx.user.id !== streamAuth.user.id)) throw new HttpError(401,'通知会话已变化','UNAUTHORIZED')
+    subscribe(streamAuth.user.id, ctx.res, streamAuth.sessionId)
     return undefined
   }, { summary: 'SSE 实时通知流（EventSource 使用一次性 ?ticket=）', tags: ['notifications'] })
 

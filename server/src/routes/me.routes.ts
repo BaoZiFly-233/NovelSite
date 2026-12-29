@@ -1,6 +1,6 @@
 import { applyForAuthor, latestApplication } from '../services/author-application.service.ts'
 import { myTieba, submitTieba, updateVisibility } from '../services/tieba.service.ts'
-import { paginated, type Router } from '../lib/http.ts'
+import { HttpError, paginated, type Router } from '../lib/http.ts'
 import { body, page, param, query, queryBool, required, user } from '../lib/params.ts'
 import { levelSummary, checkIn, voteQuota } from '../services/level.service.ts'
 import {
@@ -26,7 +26,6 @@ import {
   readingStats,
   removeBookmark,
   removeNote,
-  requestDeletion,
   setProgress,
   setShelf,
   updateNote,
@@ -267,10 +266,13 @@ export function registerMeRoutes(router: Router): void {
     tags: ['me'],
   })
 
-  router.post('/api/v1/me/delete', (ctx) => requestDeletion(user(ctx), String(body(ctx).password ?? '')), {
-    summary: '注销账号（软删除，需要密码确认）',
+  router.post('/api/v1/me/delete', () => {
+    throw new HttpError(410, '旧注销接口已下线，请前往账号安全使用正式注销申请流程', 'LEGACY_ENDPOINT_REMOVED')
+  }, {
+    summary: '已下线（请使用 POST /api/v1/auth/closure）',
     auth: true,
     tags: ['me'],
+    hidden: true,
   })
 
   router.get('/api/v1/me/notifications/unread', (ctx) => ({

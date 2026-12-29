@@ -4,7 +4,22 @@ import { all, db, getMeta, run } from '../db/client.ts'
 import { HttpError } from '../lib/http.ts'
 import { storage } from '../lib/storage.ts'
 
+function hasAllowedRasterMagic(buffer: Buffer): boolean {
+  if (buffer.length < 12) return false
+  // PNG
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return true
+  // JPEG
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return true
+  // WebP
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') return true
+  // GIF
+  const head = buffer.subarray(0, 6).toString('ascii')
+  if (head === 'GIF87a' || head === 'GIF89a') return true
+  return false
+}
+
 export async function processImage(buffer: Buffer, ownerId: string, purpose: string) {
+  if (!hasAllowedRasterMagic(buffer)) throw new HttpError(400, '只支持 PNG / JPEG / WebP / GIF 位图图片', 'INVALID_IMAGE')
   let processed: Buffer
   let thumbnail: Buffer | undefined
   let comicSize: { width: number; height: number } | undefined
@@ -91,7 +106,7 @@ function collectReferenceUrls(): Set<string> {
   }
   scan("SELECT rowid, pages AS value FROM chapter_revisions WHERE pages != '[]'")
   scan('SELECT rowid, url AS value FROM comment_uploads WHERE saved_at IS NOT NULL')
-  scan('SELECT m.rowid AS rowid, m.url AS value FROM comment_media m JOIN comments c ON c.id = m.comment_id WHERE c.status = \'visible\'', 'm.rowid')
+  scan("SELECT m.rowid AS rowid, m.url AS value FROM comment_media m JOIN comments c ON c.id = m.comment_id WHERE c.status IN ('visible', 'hidden')", 'm.rowid')
   return urls
 }
 
@@ -115,18 +130,32 @@ export async function cleanupUploads(now = new Date()): Promise<number> {
     WHERE upload_assets.url = ref.asset_url`, timestamp)
   const cutoff = new Date(now.getTime() - 7 * 86_400_000).toISOString()
   let removed = 0
+  let cursor = ''
   for (;;) {
     const expired = all<{ hash: string; storage_key: string }>(
-      'SELECT hash, storage_key FROM upload_assets WHERE unreferenced_since IS NOT NULL AND unreferenced_since < ? ORDER BY unreferenced_since LIMIT 100',
+      'SELECT hash, storage_key FROM upload_assets WHERE unreferenced_since IS NOT NULL AND unreferenced_since < ? AND hash > ? ORDER BY hash LIMIT 100',
       cutoff,
+      cursor,
     )
     if (!expired.length) break
+    cursor = expired[expired.length - 1]!.hash
     for (const asset of expired) {
+      let deleted = 0
+      try {
+        deleted = Number(run(
+          'DELETE FROM upload_assets WHERE hash = ? AND unreferenced_since IS NOT NULL AND unreferenced_since < ?',
+          asset.hash,
+          cutoff,
+        ).changes)
+      } catch {
+        // 并发写入的新外键引用（如 comic_assets / submission_assets）：保留资产并跳过
+        continue
+      }
+      if (!deleted) continue
+      removed += 1
       await storage.remove(asset.storage_key)
       await storage.remove(asset.storage_key.replace('.webp', '-480.webp'))
-      run('DELETE FROM upload_assets WHERE hash = ?', asset.hash)
     }
-    removed += expired.length
     if (expired.length < 100) break
   }
   db.exec('DELETE FROM reference_url')

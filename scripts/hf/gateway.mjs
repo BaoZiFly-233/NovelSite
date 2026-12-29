@@ -15,7 +15,15 @@ function apiRoute(pathname) {
 }
 
 const server = createServer((incoming, outgoing) => {
-  const url = new URL(incoming.url ?? '/', `http://${incoming.headers.host ?? `${host}:${port}`}`)
+  let url
+  try {
+    url = new URL(incoming.url ?? '/', `http://${incoming.headers.host ?? `${host}:${port}`}`)
+  } catch {
+    const body = JSON.stringify({ error: { code: 'INVALID_REQUEST', message: '请求地址或 Host 头无效' } })
+    outgoing.writeHead(400, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body), 'cache-control': 'no-store' })
+    outgoing.end(body)
+    return
+  }
   if (url.pathname === '/__hf/health') {
     const body = JSON.stringify({ ok: true, service: 'gateway', runId, port, apiPort, ssrPort, now: new Date().toISOString() })
     outgoing.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body), 'cache-control': 'no-store' })

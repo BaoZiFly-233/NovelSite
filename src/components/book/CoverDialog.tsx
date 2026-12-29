@@ -18,7 +18,10 @@ export function CoverDialog({ bookId, coverUrl, open, onOpenChange }: {
     setBusy(true)
     try {
       const updated = await apiPatchBook(bookId, { coverUrl: url || null })
-      useBookService.getState().patchBook(bookId, { coverUrl: updated.coverUrl ?? (url || null) })
+      useBookService.getState().patchBook(bookId, {
+        coverUrl: updated.coverUrl ?? (url || null),
+        coverThumbUrl: updated.coverThumbUrl ?? null,
+      })
       toast.success(url ? '封面已更新' : '封面已移除')
       onOpenChange(false)
     } catch (err) {

@@ -32,7 +32,7 @@ export function queryInt(ctx: Context, key: string, fallback?: number): number |
   const raw = ctx.query.get(key)
   if (raw === null || raw === '') return fallback
   const n = Number(raw)
-  return Number.isFinite(n) ? n : fallback
+  return Number.isFinite(n) ? Math.trunc(n) : fallback
 }
 
 export function queryBool(ctx: Context, key: string): boolean {

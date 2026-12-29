@@ -101,16 +101,23 @@ async function readError(res: Response, fallback: string) {
   return new ApiError(payload?.error?.message ?? fallback, payload?.error?.code ?? 'REQUEST_FAILED')
 }
 
+const PUBLIC_AUTH_PATHS = new Set(['login', 'register', 'reset-password', 'email-code'])
+
 export async function authPost<Result>(path: string, body: unknown): Promise<Result> {
+  const bearer = PUBLIC_AUTH_PATHS.has(path) ? null : token()
   const res = await fetch(apiUrl('/api/v1/auth/' + path), {
     method: 'POST',
     credentials: 'include',
     cache: 'no-store',
-    headers: { 'content-type': 'application/json', 'x-session-mode': 'cookie', ...(token() ? { 'x-session-id': token()! } : {}) },
+    headers: { 'content-type': 'application/json', 'x-session-mode': 'cookie', ...(bearer ? { 'x-session-id': bearer } : {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
   })
-  if (!res.ok) throw await readError(res, '请求失败，请稍后重试')
+  if (!res.ok) {
+    const error = await readError(res, '请求失败，请稍后重试')
+    if (bearer && (res.status === 401 || error.code === 'SESSION_CHANGED') && bearer === token()) setApiToken(null)
+    throw error
+  }
   return (await res.json()).data as Result
 }
 
@@ -194,7 +201,11 @@ export async function downloadWork(bookId: string, format: string, signal: Abort
     credentials: 'include', cache: 'no-store', signal: withDeadline(120_000, signal),
     headers: { 'x-session-mode': 'cookie', 'x-session-id': session },
   })
-  if (!res.ok) throw await readError(res, '导出失败，请稍后重试')
+  if (!res.ok) {
+    const error = await readError(res, '导出失败，请稍后重试')
+    if ((res.status === 401 || error.code === 'SESSION_CHANGED') && session === token()) setApiToken(null)
+    throw error
+  }
   const file = await res.blob()
   if (session !== token() || signal.aborted) throw new Error('当前下载已取消')
   if (!file.size || !res.headers.get('content-disposition')?.startsWith('attachment')) throw new Error('未收到作品文件')
@@ -257,7 +268,11 @@ async function uploadAsset(file: File, purpose: ImagePurpose, signal?: AbortSign
     setApiToken(null)
     throw new Error('登录已过期，请重新登录')
   }
-  if (!res.ok) throw await readError(res, '上传失败')
+  if (!res.ok) {
+    const error = await readError(res, '上传失败')
+    if (error.code === 'SESSION_CHANGED' && token() === tokenValue) setApiToken(null)
+    throw error
+  }
   const payload = (await res.json()) as { data?: { url?: string; width?: number; height?: number } }
   if (token() !== tokenValue) throw new Error('登录账号已更改')
   const url = payload.data?.url

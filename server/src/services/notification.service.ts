@@ -401,10 +401,14 @@ export function markRead(userId: string, id: string): boolean {
 }
 
 export function markAllRead(userId: string, type?: string): number {
-  const res =
-    type && type !== 'all'
-      ? run('UPDATE notifications SET is_read = 1, read_at = ? WHERE user_id = ? AND type = ? AND is_read=0', nowIso(), userId, type)
-      : run('UPDATE notifications SET is_read = 1, read_at = ? WHERE user_id = ? AND is_read=0', nowIso(), userId)
+  const where = ['user_id = ?', 'is_read = 0']
+  const params: unknown[] = [userId]
+  if (type && type !== 'all') noticeFilter(type, where, params)
+  const res = run(
+    `UPDATE notifications SET is_read = 1, read_at = ? WHERE ${where.join(' AND ')}`,
+    nowIso(),
+    ...params,
+  )
   return Number(res.changes)
 }
 

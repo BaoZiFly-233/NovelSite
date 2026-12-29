@@ -136,6 +136,6 @@ export function updateCuration(actor: AuthUser, input: Record<string, unknown>, 
     audit({ actorId: actor.id, action: 'admin.curation.' + input.kind, targetType: input.kind, targetId: id, detail: { revision: previous + 1 }, ip })
     return curation(actor)
   })
-  for (const prefix of ['home:', 'book:', 'categories:', 'rankings:', 'seo:', 'chapter:']) cache.invalidate(prefix, 'curation')
+  for (const prefix of ['home:', 'book:', 'categories:', 'rankings:', 'seo:', 'chapter:', 'site:']) cache.invalidate(prefix, 'curation')
   return result
 }

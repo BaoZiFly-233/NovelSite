@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -272,7 +273,14 @@ export async function runCli(argv = process.argv.slice(2)) {
   }
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : ''
+const invokedPath = (() => {
+  if (!process.argv[1]) return ''
+  try {
+    return pathToFileURL(realpathSync(process.argv[1])).href
+  } catch {
+    return pathToFileURL(path.resolve(process.argv[1])).href
+  }
+})()
 if (import.meta.url === invokedPath || process.argv[1]?.endsWith('hf-cli.mjs')) {
   const code = await runCli(process.argv.slice(2))
   process.exitCode = code

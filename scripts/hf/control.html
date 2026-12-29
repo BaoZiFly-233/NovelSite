@@ -683,6 +683,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
         let value = raw;
         if (input.type === 'number') value = Number(raw);
         if (input.type === 'checkbox') value = !!raw;
+        if (['advanced.trustProxy', 'advanced.hotReload', 'advanced.lanEnabled'].includes(key)) {
+          value = raw === 'true' || raw === true;
+        }
         if (key.endsWith('Secret') || key.endsWith('Password') || key.endsWith('Token')) {
           value = String(raw) === '' ? '••••••••' : String(raw);
         }
@@ -696,7 +699,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
       }
     }
     values.profile = name;
-    if (!values.autoPorts) values.autoPorts = false;
+    if (form.querySelector('input[name="autoPorts"]') && !values.autoPorts) values.autoPorts = false;
     if (typeof values.openBrowser === 'string') values.openBrowser = values.openBrowser === 'true';
     if (typeof values.allowOffline === 'string') values.allowOffline = values.allowOffline === 'true';
     return values;

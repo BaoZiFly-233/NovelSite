@@ -13,7 +13,7 @@ import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
 
 export type ChapterMeta = ChapterSummary
-export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'coverThumbUrl' | 'status' | 'format' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null; tags?: string[] }
+export type LibraryBook = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'coverUrl' | 'coverThumbUrl' | 'status' | 'format' | 'wordCount' | 'pageCount' | 'chapters' | 'updatedAt'> & { firstChapterId?: string | null; tags?: string[] }
 
 export interface Draft {
   baseVersion?: string | null

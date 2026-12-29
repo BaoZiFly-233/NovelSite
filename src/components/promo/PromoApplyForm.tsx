@@ -45,12 +45,12 @@ function ApplicationForm() {
     const session = getApiToken()
     Promise.all([
       publicRequest<typeof slots>('promo-slots'),
-      userId ? apiRequest<PromoRequest[]>('me/promo-requests') : [],
+      userId ? apiRequest<PromoRequest[] | { items?: PromoRequest[] }>('me/promo-requests') : [],
     ]).then(([available, mine]) => {
       if (!active || session !== getApiToken()) return
       setSlots(available)
       setSlot((current) => available.some((item) => item.id === current) ? current : available[0]?.id ?? '')
-      setRequests(mine)
+      setRequests(Array.isArray(mine) ? mine : Array.isArray(mine?.items) ? mine.items : [])
     }).catch(() => { if (active && session === getApiToken()) setFailed(true) })
     return () => { active = false }
   }, [userId, revision])

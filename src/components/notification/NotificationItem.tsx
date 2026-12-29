@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react'
 import { TimeAgo } from '@/components/common/TimeAgo'
 import { UserAvatar } from '@/components/common/UserAvatar'
 import { useRouteNavigate } from '@/lib/route-motion'
+import { safeInternalHref } from '@/lib/utils'
 import { NOTIFICATION_META } from '@/services/notification.service'
 import { useUser } from '@/services/user.service'
 import type { Notification, NotificationType } from '@/types'
@@ -35,7 +36,10 @@ export function NotificationItem({ n, onRead, onClose, compact = false, disabled
     if (onSelect) return onSelect()
     if (!n.read) onRead(n.id)
     onClose?.()
-    if (n.link) void navigate(n.link)
+    if (n.link) {
+      const target = safeInternalHref(n.link, '')
+      if (target) void navigate(target)
+    }
   }
   return <div className="notice-row" data-notice-id={n.id} data-compact={compact || undefined} data-unread={!n.read || undefined} data-selected={selected || undefined}>
     {onSelect && <input type="checkbox" aria-label={'选择通知 ' + n.title} checked={selected} onChange={onSelect} disabled={disabled} />}

@@ -222,11 +222,13 @@ export function taskStatus(userId: string, task: LevelTask) {
 export function levelSummary(userId: string) {
   const user = get<{ exp: number }>('SELECT exp FROM users WHERE id = ?', userId)
   const exp = Number(user?.exp ?? 0)
+  const startOfDay = new Date()
+  startOfDay.setHours(0, 0, 0, 0)
   const todayExp = Number(
     get<{ n: number }>(
       "SELECT COALESCE(SUM(amount), 0) AS n FROM exp_logs WHERE user_id = ? AND created_at >= ?",
       userId,
-      `${dayKey()}T00:00:00`,
+      startOfDay.toISOString(),
     )?.n ?? 0,
   )
   const logs = all<{ id: string; reason: string; amount: number; created_at: string }>(

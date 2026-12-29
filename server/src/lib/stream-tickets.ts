@@ -14,7 +14,7 @@ export function issueStreamTicket(token: string): { ticket: string; expiresIn: n
   return { ticket, expiresIn: 30 }
 }
 
-export function consumeStreamTicket(ticket: string) {
+export function consumeStreamTicketWithSession(ticket: string) {
   const entry = tickets.get(ticket)
   tickets.delete(ticket)
   if (!entry || entry.expiresAt <= Date.now()) throw new HttpError(401, '通知连接凭证已失效', 'INVALID_STREAM_TICKET')
@@ -22,5 +22,9 @@ export function consumeStreamTicket(ticket: string) {
   if (!auth) {
     throw new HttpError(401, '登录已过期', 'UNAUTHORIZED')
   }
-  return auth.user
+  return auth
+}
+
+export function consumeStreamTicket(ticket: string) {
+  return consumeStreamTicketWithSession(ticket).user
 }
