@@ -79,7 +79,7 @@ interface ApiOptions {
 
 async function api<T = any>(pathname: string, options: ApiOptions = {}): Promise<{ status: number; body: T; headers: Headers }> {
   const headers: Record<string, string> = { ...(options.headers ?? {}) }
-  if (options.body !== undefined && !(options.body instanceof FormData)) headers['content-type'] = 'application/json'
+  if (options.body !== undefined && !(options.body instanceof FormData)) headers['content-type'] ??= 'application/json'
   if (options.token) headers.authorization = `Bearer ${options.token}`
   const res = await fetch(`${base}${pathname}`, {
     method: options.method ?? 'GET',
@@ -739,6 +739,87 @@ test('书架 / 书签 / 笔记 / 进度 / 阅读时长', async () => {
   assert.equal(log.body.data.added, 12)
   const stats = await api('/api/v1/me/reading-stats?days=7', { token })
   assert.equal(stats.body.data.days.length, 7)
+})
+
+test('私有笔记支持分页检索和版本检查，保留旧列表、书架和编辑契约', async () => {
+  const path = '/api/v1/me/notes'
+  const search = (q: unknown, suffix = '', owner = token) =>
+    api(path + '/search' + suffix, { method: 'POST', token: owner, body: { q } })
+  assert.equal((await search('', '', '')).status, 401)
+  assert.equal((await api(path)).status, 401)
+  assert.equal((await api(path + '/search', { method: 'POST', token })).status, 415)
+  assert.equal((await api(path + '/search', {
+    method: 'POST', token, headers: { 'content-type': 'application/json; charset=utf-8' }, body: { q: '' },
+  })).status, 200)
+  for (const q of [undefined, null, 42, [], {}, '长'.repeat(101)]) {
+    assert.equal((await search(q, '?q=ignored')).body.error.code, 'INVALID_NOTE_QUERY')
+  }
+  assert.equal((await search('  ' + '长'.repeat(100) + '  ')).status, 200)
+  const form = new FormData()
+  form.set('q', '测试')
+  assert.equal((await api(path + '/search', { method: 'POST', token, body: form })).status, 415)
+
+  const thought = '分页样本%_SEA'
+  const ids: string[] = []
+  for (const chapterId of ['b1-c2', 'b1-c3']) {
+    const note = await api(path, { method: 'POST', token, body: { bookId: 'b1', chapterId, text: '原文', thought } })
+    assert.equal(note.status, 200)
+    ids.push(note.body.data.id)
+  }
+  const first = await search('  %_sea  ', '?pageSize=1')
+  assert.equal(first.status, 200)
+  assert.match(first.headers.get('cache-control')!, /private, no-store/)
+  assert.deepEqual(first.body.meta, { page: 1, pageSize: 1, total: 2, totalPages: 2, hasMore: true })
+  const second = await search(thought, '?pageSize=1&page=2')
+  assert.deepEqual([first.body.data[0].id, second.body.data[0].id].sort(), [...ids].sort())
+  assert.equal(second.body.meta.hasMore, false)
+  assert.equal((await search(thought, '', adminToken)).body.meta.total, 0)
+  const all = await search(' ')
+  assert.equal(all.body.meta.pageSize, 20)
+  assert.equal((await search('', '?pageSize=999')).body.meta.pageSize, 100)
+  const legacy = (await api('/api/v1/me/library', { token })).body.data
+  const compact = (await api('/api/v1/me/library?notes=count', { token })).body.data
+  assert.equal(legacy.noteCount, all.body.meta.total)
+  assert.equal(legacy.notes.length, legacy.noteCount)
+  assert.equal(compact.noteCount, legacy.noteCount)
+  assert.deepEqual(compact.notes, [])
+
+  const list = await api(path + '?bookId=b1&chapterId=b1-c2', { token })
+  assert.match(list.headers.get('cache-control')!, /private, no-store/)
+  assert.equal(list.body.meta.pageSize, 100)
+  const bookPage = await api(path + '?bookId=b1&page=2&pageSize=1', { token })
+  assert.equal(bookPage.body.meta.page, 2)
+  assert.equal(bookPage.body.data.length, 1)
+  assert.equal(bookPage.body.data[0].id, second.body.data[0].id)
+  assert.ok(Array.isArray(list.body.data))
+  assert.equal(list.body.data[0].id, ids[0])
+  assert.equal(list.body.meta.total, 1)
+  assert.equal((await api(path + '?bookId=b2&chapterId=b1-c2', { token })).body.meta.total, 0)
+  const patch = (body: unknown, owner = token) => api(path + '/' + ids[0], { token: owner, method: 'PATCH', body })
+  assert.equal((await patch({ thought: '越权' }, adminToken)).status, 403)
+  assert.equal((await patch({ thought: '未登录' }, '')).status, 401)
+  for (const thought of [null, undefined, 42, [], {}]) {
+    assert.equal((await patch({ thought })).body.error.code, 'INVALID_NOTE')
+  }
+  assert.equal((await patch({ thought: '  ' })).body.error.code, 'EMPTY_NOTE')
+  assert.equal((await patch({ thought: '长'.repeat(2001) })).body.error.code, 'NOTE_TOO_LONG')
+  assert.equal((await patch({ thought: '版本不匹配', expectedUpdatedAt: '' })).status, 409)
+  assert.equal((await patch({ thought: '无效版本', expectedUpdatedAt: null })).status, 400)
+  const expectedUpdatedAt = list.body.data[0].updatedAt
+  const edited = await patch({ thought: ' 新想法 ', expectedUpdatedAt, text: '不应修改', paraIndex: 23 })
+  assert.equal(edited.status, 200)
+  assert.match(edited.headers.get('cache-control')!, /private, no-store/)
+  assert.equal(edited.body.data.text, '原文')
+  assert.equal(edited.body.data.paraIndex, 0)
+  assert.equal(edited.body.data.thought, '新想法')
+  assert.ok(edited.body.data.bookTitle && edited.body.data.bookAuthor)
+  assert.equal((await search(thought)).body.meta.total, 1)
+  const stale = await patch({ thought: '旧想法', expectedUpdatedAt })
+  assert.equal(stale.status, 409)
+  assert.equal(stale.body.error.code, 'NOTE_CHANGED')
+  assert.equal((await patch({ thought: '旧客户端修改' })).status, 200)
+  for (const id of ids) assert.equal((await api(path + '/' + id, { method: 'DELETE', token })).status, 200)
+  assert.equal((await search(thought)).body.meta.total, 0)
 })
 
 test('动态：发布、点赞、转发', async () => {

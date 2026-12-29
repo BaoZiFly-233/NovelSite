@@ -73,8 +73,8 @@ export function registerMeRoutes(router: Router): void {
   router.get('/api/v1/me/bootstrap', (ctx) => bootstrap(user(ctx).id), {
     summary: '登录初始化（书架与少量通知状态）', auth: true, tags: ['me'],
   })
-  router.get('/api/v1/me/library', (ctx) => library(user(ctx).id), {
-    summary: '收藏与阅读位置', auth: true, tags: ['me'],
+  router.get('/api/v1/me/library', (ctx) => library(user(ctx).id, { countNotesOnly: query(ctx, 'notes') === 'count' }), {
+    summary: '收藏与阅读位置（notes=count 仅返回笔记总数）', auth: true, tags: ['me'],
   })
   router.get('/api/v1/me/library/books', (ctx) => libraryBooks(user(ctx).id), {
     summary: '书架展示所需的作品摘要', auth: true, tags: ['me'],
@@ -158,9 +158,19 @@ export function registerMeRoutes(router: Router): void {
 
   /* ── 笔记 ── */
   router.get('/api/v1/me/notes', (ctx) => {
-    const result = listNotes(user(ctx).id, query(ctx, 'bookId'), page(ctx, 200))
-    return result.items
-  }, { summary: '我的划线笔记', auth: true, tags: ['me'] })
+    const result = listNotes(user(ctx).id, { bookId: query(ctx, 'bookId'), chapterId: query(ctx, 'chapterId'), page: page(ctx, 100) })
+    paginated(ctx.res, result.items, result.page, result.total)
+  }, { summary: '我的划线笔记（可按作品和章节分页）', auth: true, tags: ['me'] })
+
+  router.post('/api/v1/me/notes/search', (ctx) => {
+    if (ctx.req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+      throw new HttpError(415, '请用 JSON 提交搜索词', 'INVALID_CONTENT_TYPE')
+    }
+    const q = body(ctx).q
+    if (typeof q !== 'string') throw new HttpError(400, '搜索词应为文本', 'INVALID_NOTE_QUERY')
+    const result = listNotes(user(ctx).id, { q, page: page(ctx) })
+    paginated(ctx.res, result.items, result.page, result.total)
+  }, { summary: '搜索我的笔记（正文传入 q，留空返回全部）', auth: true, tags: ['me'] })
 
   router.post('/api/v1/me/notes', (ctx) => {
     const input = body(ctx)
@@ -177,11 +187,13 @@ export function registerMeRoutes(router: Router): void {
     })
   }, { summary: '添加划线笔记', auth: true, tags: ['me'] })
 
-  router.patch('/api/v1/me/notes/:id', (ctx) => updateNote(user(ctx).id, param(ctx, 'id'), String(body(ctx).thought ?? '')), {
-    summary: '编辑笔记',
-    auth: true,
-    tags: ['me'],
-  })
+  router.patch('/api/v1/me/notes/:id', (ctx) => {
+    const { thought, expectedUpdatedAt } = body(ctx)
+    if (typeof thought !== 'string' || (expectedUpdatedAt !== undefined && typeof expectedUpdatedAt !== 'string')) {
+      throw new HttpError(400, '笔记内容或版本格式不正确', 'INVALID_NOTE')
+    }
+    return updateNote(user(ctx).id, param(ctx, 'id'), thought, expectedUpdatedAt)
+  }, { summary: '编辑笔记想法（可传 expectedUpdatedAt 核对版本）', auth: true, tags: ['me'] })
 
   router.delete('/api/v1/me/notes/:id', (ctx) => removeNote(user(ctx).id, param(ctx, 'id')), {
     summary: '删除笔记',
