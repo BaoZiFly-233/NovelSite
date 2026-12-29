@@ -3,7 +3,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { GuestShelfIntro } from '@/components/common/GuestShelfIntro'
 import { useRouteNavigate } from '@/lib/route-motion'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -25,6 +25,7 @@ import { useMounted } from '@/hooks/use-mounted'
 import './shelf.css'
 
 const emptyBooks: Summary[] = []
+const ShelfNotes = lazy(() => import('@/components/book/ShelfNotes'))
 
 function positionLabel(book: Summary, progress: ReadProgress) {
   const unit = book.format === 'comic' ? `话 · 第 ${(progress.paraIndex ?? 0) + 1} 页` : '章'
@@ -215,11 +216,11 @@ function LibraryPage() {
   const shelf = useBookService((s) => s.shelf)
   const history = useBookService((s) => s.history)
   const bookmarks = useReaderService((s) => s.bookmarks)
-  const notes = useReaderService((s) => s.notes)
+  const noteCount = useReaderService((s) => s.noteCount)
   const readingLog = useReaderService((s) => s.readingLog)
   const me = useCurrentUser()
   const [tab, setTab] = useState('shelf')
-  const libraryIds = [...new Set([...shelf, ...history, ...bookmarks, ...notes].map((item) => item.bookId))].sort().join(',')
+  const libraryIds = [...new Set([...shelf, ...history, ...bookmarks].map((item) => item.bookId))].sort().join(',')
   const owner = me?.id
   const ready = cached && cached.owner === owner && cached.ids === libraryIds
   const books = ready ? cached.books : emptyBooks
@@ -257,7 +258,9 @@ function LibraryPage() {
   const max = Math.max(60, ...week.map((d) => d.minutes))
   const today = week[week.length - 1]?.minutes ?? 0
 
-  if (me && (status === 'error' || detailsStatus === 'error' || failedIds === libraryIds)) return (
+  if (!me) return <GuestShelf />
+  const failed = status === 'error' || detailsStatus === 'error' || failedIds === libraryIds
+  const retry = failed && (
     <div className="py-16 text-center"><Button variant="outline" onClick={() => {
       setFailedIds(undefined)
       if (status === 'error') void loadLibrary()
@@ -265,7 +268,8 @@ function LibraryPage() {
       setRevision((value) => value + 1)
     }}>书架加载失败，重试</Button></div>
   )
-  if (!me) return <GuestShelf />
+  // 笔记有独立数据源。后台刷新书架失败时，保留正在编辑的想法。
+  if (failed && tab !== 'notes') return retry
   const loading = status === 'loading' || detailsStatus !== 'ready' || (!!libraryIds && !ready)
 
   return (
@@ -274,14 +278,14 @@ function LibraryPage() {
         <div>
           <h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><span className="shelf-mark"><Library aria-hidden="true" /></span>我的书架</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {loading ? '正在加载书架…' : `${shelfBooks.length} 本收藏 · ${bookmarks.length} 个书签 · ${notes.length} 条笔记`}
+            {failed ? '暂时无法更新书架概览' : loading ? '正在加载书架…' : `${shelfBooks.length} 本收藏 · ${bookmarks.length} 个书签 · ${noteCount} 条笔记`}
           </p>
         </div>
         <Button className="rounded-full px-5" asChild><Link to="/browse">去书库<ArrowUpRight /></Link></Button>
       </header>
 
       {/* 阅读统计 */}
-      <section className="shelf-overview mb-6 grid md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+      {retry || <section className="shelf-overview mb-6 grid md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         {loading ? <ResumePlaceholder /> : lastBook && lastRead?.chapterId ? <ResumeBook book={lastBook} chapterId={lastRead.chapterId} chapterTitle={lastRead.chapterTitle} at={lastRead.at} /> :
           <div className="flex flex-col items-start justify-center gap-4 p-6">
             <h2 className="text-xl font-bold">今天读点什么？</h2>
@@ -305,7 +309,7 @@ function LibraryPage() {
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label="书架分类" className="shelf-tabs">
@@ -387,26 +391,8 @@ function LibraryPage() {
         </TabsContent>
 
         {/* 笔记 */}
-        <TabsContent value="notes" className="mt-4 space-y-3">
-          {notes.map((n) => {
-            const book = byId.get(n.bookId)
-            return (
-              <div key={n.id} data-reveal="row" className="shelf-entry flex items-start gap-3 p-4">
-                <div className="min-w-0 flex-1">
-                  <Link to={`/read/${n.bookId}/${n.chapterId}?p=${n.paraIndex}`} className="text-sm font-bold hover:text-primary">
-                    {book?.title ?? '作品'} · {n.chapterTitle}
-                  </Link>
-                  <p className="mt-1.5 border-l-2 border-primary/50 pl-2.5 text-sm leading-relaxed">「{n.text}」</p>
-                  {n.thought && <p className="mt-2 text-sm leading-relaxed">{n.thought}</p>}
-                  <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={n.createdAt} /></p>
-                </div>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeNote(n.id)} aria-label="删除笔记">
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
-            )
-          })}
-          {notes.length === 0 && <EmptyState icon="file" title="在阅读页选中一段文字，点「写想法」就能记下来" />}
+        <TabsContent value="notes" className="mt-4">
+          <Suspense fallback={<p role="status">正在加载笔记…</p>}><ShelfNotes /></Suspense>
         </TabsContent>
       </Tabs>
     </div>

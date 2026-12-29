@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware'
 import { persistStorage } from '@/lib/persist-storage'
 
 import { todayKey } from '@/lib/utils'
-import { apiRequest, getApiToken } from '@/lib/api'
+import { apiPage, apiRequest, getApiToken } from '@/lib/api'
 import { toast } from 'sonner'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
@@ -52,6 +52,8 @@ interface ReaderState {
   progress: Record<string, ReadProgress>
   bookmarks: Bookmark[]
   notes: Note[]
+  noteCount: number
+  noteRevision: number
   /** 用户发送的弹幕 */
   danmaku: Danmaku[]
   /** 章节评价：chapterId -> { 精彩 / 一般 / 拖沓 } */
@@ -66,27 +68,37 @@ interface ReaderState {
   toggleBookmark: (b: Omit<Bookmark, 'id' | 'createdAt'>) => Promise<void>
   removeBookmark: (id: string) => void
   addNote: (n: Omit<Note, 'id' | 'createdAt'>) => Promise<boolean>
-  removeNote: (id: string) => void
+  removeNote: (id: string) => Promise<boolean>
   addDanmaku: (chapterId: string, paraIndex: number, text: string) => Promise<boolean>
   rateChapter: (chapterId: string, value: ChapterRatingValue) => void
   logReading: (minutes: number) => void
   addCustomFont: (font: ReaderFont) => void
 }
 
-const sending = new Set<string>()
+const sending = new Map<string, Promise<unknown>>()
+
+/** 只等待当前会话的笔记增删，避免把已生效、尚未确认的写入重复计数。 */
+export function pendingNoteWrites(token: string) {
+  const writes: Promise<unknown>[] = []
+  for (const [key, request] of sending) if (key.startsWith(token + ':me/notes')) writes.push(request)
+  return writes
+}
 
 async function send<Result>(path: string, body?: unknown) {
   if (!useUserService.getState().currentUserId) {
     useUIStore.getState().setAuthOpen(true)
     return null
   }
-  const key = getApiToken() + ':' + path
+  const token = getApiToken()
+  const key = token + ':' + path
   if (sending.has(key)) return null
-  sending.add(key)
+  const request = apiRequest<Result>(path, body ? 'POST' : 'DELETE', body)
+  sending.set(key, request)
   try {
-    return await apiRequest<Result>(path, body ? 'POST' : 'DELETE', body)
+    const result = await request
+    return token === getApiToken() ? result : null
   } catch (error) {
-    toast.error(error instanceof Error ? error.message : '未能保存，请重试')
+    if (token === getApiToken()) toast.error(error instanceof Error ? error.message : '未能保存，请重试')
     return null
   } finally { sending.delete(key) }
 }
@@ -98,6 +110,8 @@ export const useReaderService = create<ReaderState>()(
       progress: {},
       bookmarks: [],
       notes: [],
+      noteCount: 0,
+      noteRevision: 0,
       danmaku: [],
       ratings: {},
       readingLog: {},
@@ -130,11 +144,21 @@ export const useReaderService = create<ReaderState>()(
       async addNote(input) {
         const note = await send<Note>('me/notes', input)
         if (!note?.id) return false
-        set((s) => ({ notes: [note, ...s.notes] }))
+        set(state => ({
+          notes: [note, ...state.notes.filter(item => item.id !== note.id)],
+          noteCount: state.noteCount + 1,
+          noteRevision: state.noteRevision + 1,
+        }))
         return true
       },
       async removeNote(id) {
-        if (await send('me/notes/' + encodeURIComponent(id))) set({ notes: get().notes.filter((item) => item.id !== id) })
+        if (!await send('me/notes/' + encodeURIComponent(id))) return false
+        set(state => ({
+          notes: state.notes.filter(item => item.id !== id),
+          noteCount: Math.max(0, state.noteCount - 1),
+          noteRevision: state.noteRevision + 1,
+        }))
+        return true
       },
       async addDanmaku(chapterId, paraIndex, text) {
         const item = await send<Danmaku>(`chapters/${encodeURIComponent(chapterId)}/danmaku`, { paraIndex, text })
@@ -181,21 +205,24 @@ export function recentReading(log: Record<string, number>, days = 7): { date: st
 
 let contextToken = ''
 const loadedProgress = new Map<string, Promise<void>>()
-const loadedContext = new Set<string>()
+const loadedBookmarks = new Set<string>()
+const noteScope = new Map<string, 'book' | 'chapter'>()
 
 function syncContextToken(): void {
   const token = getApiToken() ?? ''
   if (token !== contextToken) {
     contextToken = token
     loadedProgress.clear()
-    loadedContext.clear()
+    loadedBookmarks.clear()
+    noteScope.clear()
   }
 }
 
 export function resetReaderContext(): void {
   contextToken = ''
   loadedProgress.clear()
-  loadedContext.clear()
+  loadedBookmarks.clear()
+  noteScope.clear()
 }
 
 /** 只读取当前作品的最新阅读位置，用于继续阅读与滚动恢复。 */
@@ -243,25 +270,58 @@ async function readBookProgress(bookId: string, token: string) {
   }))
 }
 
-/** 按当前作品加载书签与划线笔记，避免登录时一次性拉取全量数据。 */
-export async function loadBookContext(bookId: string): Promise<void> {
+export async function loadBookBookmarks(bookId: string): Promise<void> {
   const token = getApiToken()
   if (!token || !bookId) return
   syncContextToken()
-  if (loadedContext.has(bookId)) return
-  loadedContext.add(bookId)
-  const encoded = encodeURIComponent(bookId)
+  if (loadedBookmarks.has(bookId)) return
+  loadedBookmarks.add(bookId)
   try {
-    const [notes, bookmarks] = await Promise.all([
-      apiRequest<Note[]>(`me/notes?bookId=${encoded}`),
-      apiRequest<Bookmark[]>(`me/bookmarks?bookId=${encoded}`),
-    ])
+    const bookmarks = await apiRequest<Bookmark[]>(`me/bookmarks?bookId=${encodeURIComponent(bookId)}`)
     if (token !== getApiToken()) return
     useReaderService.setState(state => ({
-      notes: [...state.notes.filter(note => note.bookId !== bookId), ...notes],
       bookmarks: [...state.bookmarks.filter(bookmark => bookmark.bookId !== bookId), ...bookmarks],
     }))
   } catch {
-    loadedContext.delete(bookId)
+    if (token === getApiToken()) loadedBookmarks.delete(bookId)
   }
+}
+
+/** 小书复用整书缓存，从书架回到划线时重新核对其他窗口的更改。大书只补齐当前章节。 */
+export async function loadChapterNotes(bookId: string, chapterId: string, signal: AbortSignal, refresh = false) {
+  const token = getApiToken()
+  if (!token || !bookId || !chapterId) return
+  syncContextToken()
+  if (noteScope.get(bookId) === 'book' && !refresh) return
+  const params = new URLSearchParams({ bookId, pageSize: '100' })
+  const before = new Map(useReaderService.getState().notes
+    .filter(note => note.bookId === bookId).map(note => [note.id, note]))
+  const notes = new Map<string, Note>()
+  const read = () => apiPage<Note>(`me/notes?${params}`, 'GET', undefined, signal)
+  if (noteScope.get(bookId) !== 'chapter') {
+    const first = await read()
+    if (signal.aborted || token !== getApiToken()) return
+    noteScope.set(bookId, first.meta.hasMore ? 'chapter' : 'book')
+    if (!first.meta.hasMore) for (const note of first.data) notes.set(note.id, note)
+  }
+  if (noteScope.get(bookId) === 'chapter') {
+    params.set('chapterId', chapterId)
+    for (let page = 1; ; page++) {
+      params.set('page', String(page))
+      const result = await read()
+      if (signal.aborted || token !== getApiToken()) return
+      if (result.meta.page !== page || (result.meta.hasMore && !result.data.length)) throw new Error('笔记分页异常')
+      for (const note of result.data) notes.set(note.id, note)
+      if (!result.meta.hasMore) break
+    }
+  }
+  useReaderService.setState(state => {
+    // 只让响应覆盖请求前未变的条目，保留在途期间完成的新增、编辑和删除。
+    for (const note of state.notes) {
+      if (before.get(note.id) !== note) notes.set(note.id, note)
+      before.delete(note.id)
+    }
+    for (const removed of before.keys()) notes.delete(removed)
+    return { notes: [...notes.values()] }
+  })
 }

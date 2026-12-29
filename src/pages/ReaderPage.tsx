@@ -48,7 +48,7 @@ import { cn } from '@/lib/utils'
 import { useBook, useChapter } from '@/services/book.service'
 import { useContentSnapshot } from '@/lib/content-context'
 import { useReadingPercent, useReadingPosition, type ReadingProgressSource } from '@/hooks/use-reading-position'
-import { loadBookContext, loadBookProgress, useReaderService } from '@/services/reader.service'
+import { loadBookBookmarks, loadBookProgress, loadChapterNotes, useReaderService } from '@/services/reader.service'
 import { useParaStats } from '@/services/social.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { Note } from '@/types'
@@ -102,6 +102,8 @@ export default function ReaderPage() {
   }, [reading])
   const comic = book?.format === 'comic' && !!chapter?.illustrations?.length
   const [searchParams] = useSearchParams()
+  const paragraph = searchParams.get('para')
+  const noteTarget = paragraph && /^\d+$/.test(paragraph) ? paragraph : null
   const navigate = useRouteNavigate()
   const motion = useMotionMode()
   const navigation = useContentSnapshot()?.navigation
@@ -132,12 +134,28 @@ export default function ReaderPage() {
   useEffect(() => {
     if (!viewerId || !bookId) return
     let cancelled = false
-    void loadBookContext(bookId)
+    void loadBookBookmarks(bookId)
     void loadBookProgress(bookId).then(() => {
       if (!cancelled) setRestored({ viewerId, bookId })
     })
     return () => { cancelled = true }
   }, [viewerId, bookId])
+
+  useEffect(() => {
+    if (!viewerId || !bookId || !chapterId || comic) return
+    const controller = new AbortController()
+    const load = () => {
+      if (controller.signal.aborted) return
+      void loadChapterNotes(bookId, chapterId, controller.signal, noteTarget !== null).catch(() => {
+        if (!controller.signal.aborted) toast.error('划线加载失败', { id: 'chapter-notes', action: { label: '重试', onClick: load } })
+      })
+    }
+    load()
+    return () => {
+      controller.abort()
+      toast.dismiss('chapter-notes')
+    }
+  }, [viewerId, bookId, chapterId, comic, noteTarget])
 
   const settings = useReaderService((s) => s.settings)
   const setSetting = useReaderService((s) => s.setSetting)
@@ -158,7 +176,7 @@ export default function ReaderPage() {
     setTool(name)
   }, [setActivePara])
   const paged = comic ? settings.comicMode === 'single' : settings.readingMode === 'page'
-  const positionTarget = target ?? (searchParams.get('entry') === 'start' ? 'start' : null)
+  const positionTarget = target ?? noteTarget ?? (searchParams.get('entry') === 'start' ? 'start' : null)
   const { progress: readingProgress, barVisible, page, seek } = useReadingPosition(chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady)
   const pageCount = chapter?.illustrations?.length ?? 0
   const comicTurn = useRef<ComicTurn>(null)
@@ -595,7 +613,9 @@ export default function ReaderPage() {
       {settingsMounted && <Suspense fallback={null}><ReaderSettingsPanel comic={comic} open={tool === 'settings'} onOpenChange={open => setTool(open ? 'settings' : null)} tts={comic ? undefined : tts} /></Suspense>}
       <DanmakuLayer chapter={chapter} page={comic ? page : undefined} enabled={!quiet && motion === 'full' && settings.danmaku} opacity={settings.danmakuOpacity} />
       {!comic && <SelectionToolbar
+        key={`${viewerId ?? ''}:${chapter.id}`}
         containerRef={contentRef}
+        onLogin={me ? undefined : () => useUIStore.getState().setAuthOpen(true)}
         onHighlight={addNote}
         onShare={(paraIndex, text) => setShare({ paraIndex, text })}
       />}

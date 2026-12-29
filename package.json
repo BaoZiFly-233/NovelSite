@@ -28,6 +28,7 @@
     "typecheck": "react-router typegen && tsc -b",
     "test:ssr": "node scripts/ssr-smoke.mjs",
     "test:browser": "node scripts/browser-smoke.mjs",
+    "test:browser:notes": "node scripts/shelf-notes-smoke.mjs",
     "test:browser:v2": "node scripts/v2-browser-smoke.mjs",
     "hf": "node scripts/hf-cli.mjs"
   },

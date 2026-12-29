@@ -9,7 +9,7 @@ interface Confirmation {
   destructive?: boolean
 }
 
-export function useConfirmation() {
+export function useConfirmation(focusAfterConfirm?: React.RefObject<HTMLElement | null>) {
   const cancel = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLElement | null>(null)
   const pending = useRef<(() => void) | null>(null)
@@ -27,6 +27,7 @@ export function useConfirmation() {
   function finish(accepted: boolean) {
     const accept = pending.current
     pending.current = null
+    if (accepted && focusAfterConfirm?.current) trigger.current = focusAfterConfirm.current
     setOpen(false)
     if (accepted) accept?.()
   }

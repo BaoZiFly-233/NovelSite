@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { copyText } from '@/lib/utils'
+import { noteThoughtLimit } from '../../../shared/contracts/library'
 
 interface Selection {
   text: string
@@ -20,12 +21,13 @@ interface Selection {
 
 interface SelectionToolbarProps {
   containerRef: React.RefObject<HTMLElement | null>
+  onLogin?: () => void
   onHighlight: (paraIndex: number, text: string, thought: string, startOffset: number, endOffset: number) => Promise<boolean>
   onShare: (paraIndex: number, text: string) => void
 }
 
 /** 选中文字后的浮动工具条：划线 / 写想法 / 复制 / 分享 */
-export function SelectionToolbar({ containerRef, onHighlight, onShare }: SelectionToolbarProps) {
+export function SelectionToolbar({ containerRef, onLogin, onHighlight, onShare }: SelectionToolbarProps) {
   const [sel, setSel] = useState<Selection | null>(null)
   const [noteOpen, setNoteOpen] = useState(false)
   const [thought, setThought] = useState('')
@@ -135,6 +137,11 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
               variant="ghost"
               size="xs"
               onClick={() => {
+                if (onLogin) {
+                  clear()
+                  onLogin()
+                  return
+                }
                 setPending(sel)
                 clear()
                 setThought('')
@@ -171,13 +178,13 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
         )}
 
       <Dialog open={noteOpen} onOpenChange={setNoteOpen}>
-        <DialogContent className="sm:max-w-[460px]">
+        <DialogContent className="max-h-[88dvh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle className="">写一条划线笔记</DialogTitle>
             <DialogDescription>笔记会保存到「我的书架 · 笔记」</DialogDescription>
           </DialogHeader>
           {pending && (
-            <blockquote className="border-l-2 border-primary/60 pl-3 text-sm leading-relaxed text-muted-foreground italic">
+            <blockquote className="max-h-[20dvh] overflow-y-auto border-l-2 border-primary/60 pl-3 text-sm leading-relaxed text-muted-foreground italic">
               {pending.text}
             </blockquote>
           )}
@@ -187,7 +194,10 @@ export function SelectionToolbar({ containerRef, onHighlight, onShare }: Selecti
             placeholder="写下此刻的想法…"
             rows={4}
             autoFocus
-            maxLength={500}
+            maxLength={noteThoughtLimit}
+            aria-label="我的想法"
+            autoComplete="off"
+            className="[&>textarea]:max-h-[40dvh]"
           />
           <DialogFooter>
             <Button variant="ghost" onClick={() => setNoteOpen(false)}>
