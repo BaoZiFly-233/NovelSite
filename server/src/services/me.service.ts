@@ -1,6 +1,6 @@
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
-import { groupNameLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
+import { groupNameLimit, noteSearchLimit, noteThoughtLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
 import { verifyPassword } from '../lib/auth.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, nowIso, uid, type PageInput } from '../lib/utils.ts'
@@ -195,10 +195,12 @@ export function allProgress(userId: string) {
   }))
 }
 
-export function library(userId: string) {
+export function library(userId: string, { countNotesOnly = false } = {}) {
+  const notes = listNotes(userId, { countOnly: countNotesOnly })
   return {
     bookmarks: listBookmarks(userId).items,
-    notes: listNotes(userId).items,
+    notes: notes.items,
+    noteCount: notes.total,
     readingLog: Object.fromEntries(readingStats(userId, 7).days.map((item) => [item.date, item.minutes])),
     shelf: shelfData(userId, true),
     history: all(`SELECT h.book_id AS bookId, c.id AS chapterId, h.chapter_index AS chapterIndex,
@@ -360,12 +362,19 @@ export function removeBookmark(userId: string, id: string) {
 
 /* ───────────────────────── 笔记 ───────────────────────── */
 
-const noteSelect = 'SELECT n.*, a.start_offset, a.end_offset FROM notes n LEFT JOIN note_anchors a ON a.note_id = n.id'
+const noteFrom = `FROM notes n
+  JOIN chapters c ON c.id = n.chapter_id AND c.book_id = n.book_id AND c.status = 'published'
+  JOIN books bk ON bk.id = n.book_id AND bk.visibility = 'public'`
+const noteSelect = `SELECT n.id, n.user_id, n.book_id, n.chapter_id, c.chapter_index, c.title AS chapter_title,
+  n.para_index, n.text, n.thought, n.created_at, n.updated_at, a.start_offset, a.end_offset,
+  bk.title AS book_title, bk.author AS book_author
+  ${noteFrom} LEFT JOIN note_anchors a ON a.note_id = n.id`
 
-function noteDto(row: Record<string, unknown>) {
+function noteDto(row: Record<string, unknown>, includeBook = false) {
   return {
     id: row.id,
     bookId: row.book_id,
+    ...(includeBook && { bookTitle: row.book_title, bookAuthor: row.book_author }),
     chapterId: row.chapter_id,
     chapterIndex: row.chapter_index,
     chapterTitle: row.chapter_title,
@@ -379,27 +388,44 @@ function noteDto(row: Record<string, unknown>) {
   }
 }
 
-export function listNotes(userId: string, bookId?: string, page?: PageInput) {
-  const where = ["n.user_id = ?", "c.status = 'published'", "bk.visibility = 'public'"]
-  const params: unknown[] = [userId]
+interface NoteFilters {
+  bookId?: string
+  chapterId?: string
+  q?: string
+  page?: PageInput
+  countOnly?: boolean
+}
+
+export function listNotes(userId: string, { bookId, chapterId, q, page, countOnly }: NoteFilters = {}) {
+  const where = ['n.user_id = ?']
+  const params = [userId]
   if (bookId) {
     where.push('n.book_id = ?')
     params.push(bookId)
   }
-  const join = 'JOIN chapters c ON c.id = n.chapter_id JOIN books bk ON bk.id = c.book_id'
+  if (chapterId) {
+    where.push('n.chapter_id = ?')
+    params.push(chapterId)
+  }
+  const keyword = q?.trim()
+  if (keyword) {
+    if (keyword.length > noteSearchLimit) throw new HttpError(400, `搜索词最多 ${noteSearchLimit} 字`, 'INVALID_NOTE_QUERY')
+    const fields = ['bk.title', 'bk.author', 'c.title', 'n.text', 'n.thought']
+    where.push('(' + fields.map(field => `instr(lower(${field}), lower(?)) > 0`).join(' OR ') + ')')
+    params.push(...fields.map(() => keyword))
+  }
   const clause = where.join(' AND ')
-  const total = count(`SELECT COUNT(*) AS n FROM notes n ${join} WHERE ${clause}`, ...params)
-  const limit = page?.pageSize ?? 200
-  const offset = page?.offset ?? 0
+  const total = count(`SELECT COUNT(*) AS n ${noteFrom} WHERE ${clause}`, ...params)
+  const paging = page ?? { page: 1, pageSize: 200, offset: 0 }
   return {
-    items: all<Record<string, unknown>>(
-      `${noteSelect} ${join} WHERE ${clause} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`,
+    items: countOnly || paging.offset >= total ? [] : all(
+      `${noteSelect} WHERE ${clause} ORDER BY n.created_at DESC, n.id DESC LIMIT ? OFFSET ?`,
       ...params,
-      limit,
-      offset,
-    ).map(noteDto),
+      paging.pageSize,
+      paging.offset,
+    ).map(row => noteDto(row, q !== undefined)),
     total,
-    page: page ?? { page: 1, pageSize: limit, offset },
+    page: paging,
   }
 }
 
@@ -431,7 +457,7 @@ export function addNote(
     : (Number.isFinite(input.chapterIndex) && input.chapterIndex >= 0 ? Math.trunc(input.chapterIndex) : chapter.chapter_index)
   const thought = String(input.thought ?? '').trim()
   if (!thought && !input.text.trim()) throw new HttpError(400, '划线或笔记内容不能为空', 'EMPTY_NOTE')
-  if (thought.length > 2000) throw new HttpError(400, '笔记最多 2000 字', 'NOTE_TOO_LONG')
+  if (thought.length > noteThoughtLimit) throw new HttpError(400, `笔记最多 ${noteThoughtLimit} 字`, 'NOTE_TOO_LONG')
   const hasAnchor = input.startOffset != null || input.endOffset != null
   if (hasAnchor) {
     const paragraph = get<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id = ? AND para_index = ?', chapter.id, paraIndex)
@@ -443,7 +469,7 @@ export function addNote(
   }
   const id = uid('note')
   const now = nowIso()
-  transaction(() => {
+  const note = transaction(() => {
     run(
       `INSERT INTO notes(id, user_id, book_id, chapter_id, chapter_index, chapter_title, para_index, text, thought, created_at, updated_at)
        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -460,19 +486,29 @@ export function addNote(
       now,
     )
     if (hasAnchor) run('INSERT INTO note_anchors(note_id, start_offset, end_offset) VALUES(?, ?, ?)', id, input.startOffset!, input.endOffset!)
+    const row = get(`${noteSelect} WHERE n.id = ?`, id)
+    if (!row) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
+    return noteDto(row)
   })
   rewardDaily(user.id, 'note', '写划线笔记')
-  return noteDto(get<Record<string, unknown>>(`${noteSelect} WHERE n.id = ?`, id)!)
+  return note
 }
 
-export function updateNote(userId: string, id: string, thought: string) {
-  const row = get<{ user_id: string }>('SELECT user_id FROM notes WHERE id = ?', id)
-  if (!row) throw new HttpError(404, '笔记不存在', 'NOTE_NOT_FOUND')
-  if (row.user_id !== userId) throw new HttpError(403, '只能编辑自己的笔记', 'FORBIDDEN')
-  const value = String(thought ?? '').trim()
+export function updateNote(userId: string, id: string, thought: string, expectedUpdatedAt?: string) {
+  const value = thought.trim()
   if (!value) throw new HttpError(400, '笔记内容不能为空', 'EMPTY_NOTE')
-  run('UPDATE notes SET thought = ?, updated_at = ? WHERE id = ?', value.slice(0, 2000), nowIso(), id)
-  return noteDto(get<Record<string, unknown>>(`${noteSelect} WHERE n.id = ?`, id)!)
+  if (value.length > noteThoughtLimit) throw new HttpError(400, `笔记最多 ${noteThoughtLimit} 字`, 'NOTE_TOO_LONG')
+  return transaction(() => {
+    const row = get(`${noteSelect} WHERE n.id = ?`, id)
+    if (!row) throw new HttpError(404, '笔记不存在', 'NOTE_NOT_FOUND')
+    if (row.user_id !== userId) throw new HttpError(403, '只能编辑自己的笔记', 'FORBIDDEN')
+    if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== row.updated_at) {
+      throw new HttpError(409, '这条笔记已更新，请刷新后再编辑', 'NOTE_CHANGED')
+    }
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(String(row.updated_at)) + 1 || 0)).toISOString()
+    run('UPDATE notes SET thought = ?, updated_at = ? WHERE id = ? AND user_id = ?', value, updatedAt, id, userId)
+    return noteDto({ ...row, thought: value, updated_at: updatedAt }, true)
+  })
 }
 
 export function removeNote(userId: string, id: string) {

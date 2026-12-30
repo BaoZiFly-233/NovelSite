@@ -12,6 +12,7 @@ let profiles: typeof import('../src/services/user.service.ts')
 
 before(async () => {
   process.env.DB_FILE = path.join(directory, 'reader.db')
+  process.env.UPLOAD_DIR = path.join(directory, 'uploads')
   database = await import('../src/db/client.ts')
   reader = await import('../src/services/me.service.ts')
   profiles = await import('../src/services/user.service.ts')
@@ -37,7 +38,14 @@ test('划线保存精确 UTF-16 区间，拒绝过期选区并级联清理锚点
     assert.equal(note.startOffset, 7)
     assert.equal(note.endOffset, 11)
     assert.equal(listNotes(user.id).items[0]?.startOffset, 7)
-    assert.equal(updateNote(user.id, String(note.id), '保留精确位置').startOffset, 7)
+    const edited = updateNote(user.id, String(note.id), ' 保留精确位置 ', String(note.updatedAt))
+    assert.deepEqual(edited, { ...note, thought: '保留精确位置', bookTitle: '作品', bookAuthor: '读者', updatedAt: edited.updatedAt })
+    assert.ok(String(edited.updatedAt) > String(note.updatedAt))
+    assert.throws(() => updateNote(user.id, String(note.id), '覆盖旧版本', String(note.updatedAt)), { status: 409, code: 'NOTE_CHANGED' })
+    assert.throws(() => updateNote(user.id, String(note.id), '  '), { status: 400, code: 'EMPTY_NOTE' })
+    assert.throws(() => updateNote(user.id, String(note.id), '长'.repeat(2001)), { status: 400, code: 'NOTE_TOO_LONG' })
+    assert.equal(listNotes(user.id).items[0]?.thought, '保留精确位置')
+    assert.equal(updateNote(user.id, String(note.id), '文'.repeat(2000)).thought, '文'.repeat(2000))
     for (const offsets of [
       { startOffset: -1, endOffset: 3 },
       { startOffset: 1, endOffset: 5 },
@@ -51,6 +59,58 @@ test('划线保存精确 UTF-16 区间，拒绝过期选区并级联清理锚点
     removeNote(user.id, String(note.id))
     assert.equal(get('SELECT * FROM note_anchors WHERE note_id = ?', String(note.id)), undefined)
     assert.equal(listNotes(user.id).total, 1)
+})
+
+test('笔记按创建时间和 ID 分页，搜索全部可见记录，隐藏他人、私稿与回收章节', async () => {
+  const { run } = database
+  const { listNotes, library, updateNote } = reader
+  const { metricsSnapshot } = await import('../src/lib/metrics.ts')
+  const owner = 'note-owner'
+  run(`INSERT INTO users(id,name,handle,joined_at,created_at,updated_at) VALUES
+    ('note-owner','摘录者','note-owner','','',''), ('note-other','同行者','note-other','','','')`)
+  run(`INSERT INTO books(id,title,author,author_id,category,updated_at,created_at,visibility) VALUES
+    ('note-book','长夜纪事','星河','note-owner','科幻','','','public'),
+    ('note-private','下架作品','星河','note-owner','科幻','','','private')`)
+  run(`INSERT INTO chapters(id,book_id,chapter_index,title,published_at,updated_at,status) VALUES
+    ('note-ch','note-book',0,'归航','','','published'),
+    ('note-trash','note-book',1,'已回收','','','deleted'),
+    ('note-hidden','note-private',0,'已下架','','','published')`)
+  run(`WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<200)
+    INSERT INTO notes(id,user_id,book_id,chapter_id,chapter_title,para_index,text,thought,created_at,updated_at)
+    SELECT printf('n-%03d',i),'note-owner','note-book','note-ch','原章节名',0,
+      CASE WHEN i=0 THEN '原文%_片段' ELSE '原文A1片段' END,
+      CASE WHEN i=0 THEN 'Echo想法' ELSE '' END,'2026-01-01','2026-01-01' FROM seq`)
+  run(`INSERT INTO notes(id,user_id,book_id,chapter_id,para_index,text,created_at,updated_at) VALUES
+    ('other','note-other','note-book','note-ch',0,'不可见','',''),
+    ('trash','note-owner','note-book','note-trash',0,'不可见','',''),
+    ('hidden','note-owner','note-private','note-hidden',0,'不可见','','')`)
+
+  const queries = () => Number(metricsSnapshot().business.dbQueries ?? 0)
+  const before = queries()
+  const full = library(owner)
+  const afterFull = queries()
+  const compact = library(owner, { countNotesOnly: true })
+  assert.equal(queries() - afterFull, afterFull - before - 1)
+  assert.equal(full.noteCount, 201)
+  assert.equal(full.notes.length, 200)
+  assert.equal(full.notes[0]?.id, 'n-200')
+  assert.deepEqual(compact, { ...full, notes: [] })
+  const last = listNotes(owner, { q: '', page: { page: 3, pageSize: 100, offset: 200 } })
+  assert.deepEqual(last.items.map(item => item.id), ['n-000'])
+  assert.equal(last.items[0]?.bookTitle, '长夜纪事')
+  assert.equal(last.items[0]?.bookAuthor, '星河')
+  assert.equal(last.items[0]?.chapterTitle, '归航')
+  for (const q of ['夜纪', '星河', '归航', '   归航  ', ' ']) assert.equal(listNotes(owner, { q }).total, 201)
+  assert.throws(() => listNotes(owner, { q: '长'.repeat(101) }), { status: 400, code: 'INVALID_NOTE_QUERY' })
+  for (const q of ['原文%_', '%', '_', 'eCHo想']) {
+    assert.deepEqual(listNotes(owner, { q }).items.map(item => item.id), ['n-000'])
+  }
+  for (const q of ['不可见', '原章节名']) assert.equal(listNotes(owner, { q }).total, 0)
+  assert.equal(listNotes('note-other').total, 1)
+  assert.throws(() => updateNote(owner, 'other', '越权修改'), { status: 403 })
+  for (const id of ['trash', 'hidden', 'missing']) {
+    assert.throws(() => updateNote(owner, id, '修改'), { status: 404, code: 'NOTE_NOT_FOUND' })
+  }
 })
 
 test('个人主页仅公开白名单横幅和真实公开总数，保留其它设置私密性', () => {

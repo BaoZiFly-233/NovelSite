@@ -172,7 +172,12 @@ export async function publicRequest<T>(path: string, method = 'GET', signal?: Ab
   return (await publicEnvelope<{ data: T }>(path, signal, method)).data
 }
 
-export async function apiRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+export interface ApiPage<T> {
+  data: T[]
+  meta: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }
+}
+
+async function apiEnvelope<T>(path: string, method: string, body?: unknown, signal?: AbortSignal) {
   const bearer = await ensureToken()
   const multipart = body instanceof FormData
   const res = await fetch(apiUrl('/api/v1/' + path), {
@@ -189,10 +194,24 @@ export async function apiRequest<T>(path: string, method = 'GET', body?: unknown
     if ((res.status === 401 || error.code === 'SESSION_CHANGED') && bearer === token()) setApiToken(null)
     throw error
   }
-  const payload = await res.json() as { data?: T }
+  const payload = await res.json() as { data: T; meta?: ApiPage<unknown>['meta'] }
   if (bearer !== token()) throw new Error('登录账号已更改')
   if (payload.data === undefined) throw new Error('服务器返回异常')
-  return payload.data
+  return payload
+}
+
+export async function apiRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  return (await apiEnvelope<T>(path, method, body, signal)).data
+}
+
+export async function apiPage<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<ApiPage<T>> {
+  const { data, meta } = await apiEnvelope<T[]>(path, method, body, signal)
+  if (!Array.isArray(data) || !meta || !Number.isSafeInteger(meta.page) || meta.page < 1 ||
+      !Number.isSafeInteger(meta.pageSize) || meta.pageSize < 1 || !Number.isSafeInteger(meta.total) || meta.total < 0 ||
+      meta.totalPages !== Math.max(1, Math.ceil(meta.total / meta.pageSize)) || meta.hasMore !== (meta.page < meta.totalPages)) {
+    throw new Error('服务器返回的分页信息不完整')
+  }
+  return { data, meta }
 }
 
 export async function downloadWork(bookId: string, format: string, signal: AbortSignal) {

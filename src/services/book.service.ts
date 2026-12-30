@@ -4,10 +4,10 @@ import { create } from 'zustand'
 import { apiRequest, getApiToken } from '@/lib/api'
 import { useContentSnapshot } from '@/lib/content-context'
 import { optimisticMutate } from '@/lib/optimistic-mutate'
-import type { Book, Bookmark, CategoryId, HistoryItem, Note, NotificationPrefs, ReadProgress, ShelfItem } from '@/types'
+import type { Book, Bookmark, CategoryId, HistoryItem, NotificationPrefs, ReadProgress, ShelfItem } from '@/types'
 import type { ChapterSummary, Illustration } from '../../shared/contracts/reader'
 import type { ShelfPreferences } from '../../shared/contracts/library'
-import { resetReaderContext, useReaderService } from './reader.service'
+import { pendingNoteWrites, resetReaderContext, useReaderService } from './reader.service'
 import { useNotificationService } from './notification.service'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
@@ -27,7 +27,8 @@ export interface Draft {
 
 interface Library {
   bookmarks: Bookmark[]
-  notes: Note[]
+  noteCount?: number
+  notes?: unknown[]
   readingLog: Record<string, number>
   shelf: ShelfItem[]
   history: HistoryItem[]
@@ -165,7 +166,7 @@ export async function loadLibrary() {
 let detailsInflight: Promise<void> | null = null
 let detailsToken = ''
 
-/** 书架页/需要的页面再拉取完整书签、笔记、历史与阅读进度。 */
+/** 书架页按需加载摘要，笔记正文仅在打开笔记页签或阅读时加载。 */
 export function loadLibraryDetails(force = false): Promise<void> {
   const token = getApiToken()
   if (!token) return Promise.resolve()
@@ -173,8 +174,13 @@ export function loadLibraryDetails(force = false): Promise<void> {
   detailsToken = token
   const version = shelfVersion
   if (useBookService.getState().detailsStatus !== 'ready') useBookService.setState({ detailsStatus: 'loading' })
-  const promise = apiRequest<Library>('me/library').then(({ shelf, history, progress, bookmarks, notes, readingLog }) => {
+  const { noteCount: previousCount, noteRevision } = useReaderService.getState()
+  const promise = apiRequest<Library>('me/library?notes=count').then(async ({ shelf, history, progress, bookmarks, noteCount, notes, readingLog }) => {
+    const pending = pendingNoteWrites(token)
+    if (pending.length) await Promise.allSettled(pending)
     if (token !== getApiToken() || promise !== detailsInflight) return
+    // 首次加载时还不知道总数，增删后也可能恰好回到旧值。只在请求跨过写入时重新核对。
+    if (pending.length || noteRevision !== useReaderService.getState().noteRevision) return loadLibraryDetails(true)
     const merged: Record<string, ReadProgress> = Object.fromEntries(progress.map((item) => [item.bookId, {
       chapterId: item.chapterId ?? undefined,
       chapterIndex: item.chapterIndex,
@@ -187,7 +193,11 @@ export function loadLibraryDetails(force = false): Promise<void> {
       const server = merged[bookId]
       if (local?.at && server && local.chapterId === server.chapterId && local.at > server.at) merged[bookId] = local
     }
-    useReaderService.setState({ bookmarks, notes, readingLog, progress: merged })
+    // 旧版摘要仅含 notes。后台请求不能覆盖笔记页返回的最新计数。
+    useReaderService.setState(state => ({
+      bookmarks, readingLog, progress: merged,
+      noteCount: state.noteCount === previousCount ? noteCount ?? notes?.length ?? previousCount : state.noteCount,
+    }))
     useBookService.setState(state => ({ shelf: version === shelfVersion && !Object.values(state.busy).some(Boolean) ? shelf : state.shelf, history, detailsStatus: 'ready' }))
   }).catch(() => {
     if (token === getApiToken() && promise === detailsInflight) useBookService.setState({ detailsStatus: 'error' })
@@ -203,7 +213,7 @@ export function resetLibrary() {
   detailsInflight = null
   resetReaderContext()
   useBookService.setState(initial)
-  useReaderService.setState({ progress: {}, bookmarks: [], notes: [], danmaku: [], ratings: {}, readingLog: {} })
+  useReaderService.setState({ progress: {}, bookmarks: [], notes: [], noteCount: 0, noteRevision: 0, danmaku: [], ratings: {}, readingLog: {} })
 }
 
 const emptyBooks: Book[] = []

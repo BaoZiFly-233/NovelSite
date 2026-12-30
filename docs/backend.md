@@ -75,6 +75,19 @@ Node HTTP request
 - `GET /api/v1/support/inbox` 支持队列、状态、搜索和分页；`PATCH /api/v1/support/:id/assignment` 比较原负责人及更新时间。站内回复写入成功后才投递邮件。`POST /api/v1/support/:id/mail/:message` 只重试明确失败的邮件，最多 3 次重试，复用原幂等键。超时、5xx、响应不完整或投递进程中断均须核对服务商记录，不自动重发。邮件服务接收不代表收件人已收件。当前不自动导入外部邮箱来信。
 - `PATCH /api/v1/me/shelf/:bookId` 保留 `?pinned=` 兼容入口，JSON 更新 `groupName`、`readingState`、`notify`。单书静音优先于作者关注通知。`notifications/inbox` 按账号分页；`notifications/batch` 支持手动选择或跨页筛选和排除，已读自动清理默认关闭，可选 7、30、90、180 天。
 
+### 书架笔记
+
+以下接口均要求登录，按会话中的账号查询，响应为 `private, no-store`。只有仍属公开作品、已发布章节的笔记可参与查询、计数和编辑。书名、作者及章节名取当前公开版本。
+
+| 接口 | 行为 |
+|---|---|
+| `GET /api/v1/me/library?notes=count` | 返回可见笔记总数 `noteCount` 和空的 `notes` 数组，省去正文查询。不传该选项时保留原有最近 200 条笔记，同时提供总数。 |
+| `POST /api/v1/me/notes/search?page=1&pageSize=20` | 只读检索。JSON 正文中的 `q` 必须为字符串，去首尾空白后最多 100 个 UTF-16 代码单元。空串列出全部。按书名、作者、章节名、划线和想法匹配字面子串，ASCII 字母不区分大小写，`%` 和 `_` 无通配含义。结果附 `bookTitle` 和 `bookAuthor`。关键词不进 URL。 |
+| `GET /api/v1/me/notes` | 可同时传 `bookId` 和 `chapterId`。保留 `data` 数组，新增 `meta`，默认每页 100 条。 |
+| `PATCH /api/v1/me/notes/:id` | 仅修改本人的 `thought`，保留摘录、段落、偏移与创建时间。客户端传入上次读到的 `expectedUpdatedAt`，版本不同返回 409 `NOTE_CHANGED`。旧客户端仍可省略版本。空白或超过 2,000 个 UTF-16 代码单元的内容返回 400。 |
+
+两种列表均按创建时间、ID 降序排列，单页最多 100 条。翻页使用 `meta.page`、`totalPages` 和 `hasMore`，不从当前页长度推算。无需迁移数据库，先部署 API 再部署前端，回退时顺序相反。
+
 ## 5. 缓存
 
 服务端和 SSR 至少存在以下层：

@@ -260,6 +260,7 @@ export interface Note {
   text: string
   thought: string
   createdAt: string
+  updatedAt?: string
 }
 
 export interface Danmaku {
