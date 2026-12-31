@@ -129,6 +129,12 @@ pnpm test:browser
 
 书架用例在同一会话打开两个标签页，一边填写分组，另一边保存阅读状态和静音。第一边必须保留未提交分组并同步其他字段，保存后另一页和刷新后的书架均须显示三项结果。`scripts/editorial-smoke.mjs` 与 `scripts/inbox-smoke.mjs` 由浏览器主脚本调用，分别验证双审发布、客服回复及跨页通知选择。
 
+### 阅读书签专项
+
+构建后启动 `pnpm preview:isolated` 的内置测试库，在另一终端执行 `pnpm test:browser:bookmarks`。测试使用独立注册的读者和浏览器上下文，只接受本机回环地址和 `fixtures` 标记。自定义地址与浏览器沿用下方笔记专项的环境变量。
+
+覆盖同章不同屏的添加、目录内跳转、按位置取消、窄屏书架回跳、旧记录回章首。服务端测试另覆盖同段 201 条记录、漫画、多用户、修订版本和级联清理。手工验收时再检查放大字号后的超长段落、单页与连续漫画、跨窗口删除和末页删空。
+
 ### 书架笔记专项
 
 先执行 `pnpm build`。在未设置 `HAIFENG_LIBRARY` 的独立测试环境运行 `pnpm preview:isolated`，另开终端执行 `pnpm test:browser:notes`。如指定 `PREVIEW_HOST` 或 `PREVIEW_PORT`，同步设置测试的 `BASE_URL`。脚本仅接受本机回环地址和标明 `fixtures` 的隔离预览，拒绝迁移文库。

@@ -113,6 +113,52 @@ test('笔记按创建时间和 ID 分页，搜索全部可见记录，隐藏他�
   }
 })
 
+test('同章位置书签幂等、独立取消、旧版兼容、超百条分页与账号隔离', () => {
+  const { run, get } = database
+  const { addBookmark, removeBookmark, listBookmarks, library, exportData } = reader
+  const owner = { id: 'mark-reader' } as AuthUser
+  run(`INSERT INTO users(id,name,handle,joined_at,created_at,updated_at) VALUES('mark-reader','读者','mark-reader','','','')`)
+  run(`INSERT INTO books(id,title,author,author_id,category,updated_at,created_at) VALUES('mark-book','作品','读者','mark-reader','科幻','','')`)
+  run(`INSERT INTO chapters(id,book_id,chapter_index,title,published_at,updated_at) VALUES('mark-ch','mark-book',0,'首章','','v1')`)
+  run('INSERT INTO paragraphs(chapter_id,para_index,content) VALUES(?,?,?)', 'mark-ch', 0, '🌙' + '长文'.repeat(200))
+  const base = { bookId: 'mark-book', chapterId: 'mark-ch', excerpt: '旧版摘录' }
+  const position = { kind: 'text', index: 0, offset: 2, version: 'v1' }
+  const save = (offset: number) => addBookmark(owner, { ...base, position: { ...position, offset } })
+  const old = addBookmark(owner, base)
+  const mark = save(2)
+  assert.equal(save(2).id, mark.id)
+  assert.equal(listBookmarks(owner.id).total, 2)
+  assert.equal(addBookmark(owner, base).id, old.id)
+  assert.equal(listBookmarks(owner.id).items[0]?.id, mark.id)
+  assert.equal(listBookmarks(owner.id).items[0]?.excerpt, '长文'.repeat(30))
+  for (const offset of [-1, 0.2, 1, 402, NaN]) assert.throws(() => save(offset), { status: 400 })
+  for (const change of [{ kind: 'comic' }, { index: 1 }, { kind: 'start' }]) {
+    assert.throws(() => addBookmark(owner, { ...base, position: { ...position, ...change } }), { status: 400 })
+  }
+  assert.throws(() => addBookmark(owner, { ...base, bookId: 'wrong', position }), { status: 404 })
+  assert.throws(() => addBookmark(owner, { ...base, position: { ...position, version: 'stale' } }), { status: 409 })
+  for (let offset = 3; offset <= 202; offset++) save(offset)
+  run("UPDATE bookmarks SET created_at='2026-01-01' WHERE user_id=?", owner.id)
+  const pages = [1, 2, 3].map(page => listBookmarks(owner.id, base.bookId, { page, pageSize: 100, offset: (page - 1) * 100 }, base.chapterId))
+  assert.deepEqual(pages.map(part => part.items.length), [100, 100, 1])
+  assert.equal(new Set(pages.flatMap(part => part.items.map(item => item.id))).size, 201)
+  assert.equal(library(owner.id).bookmarkCount, 201)
+  assert.equal(exportData(owner).bookmarkAnchors.length, 201)
+  assert.equal(listBookmarks('other').total, 0)
+  assert.equal(listBookmarks(owner.id, base.bookId, undefined, 'wrong').total, 0)
+  assert.throws(() => removeBookmark('other', mark.id), { status: 404 })
+  removeBookmark(owner.id, mark.id)
+  assert.equal(get('SELECT * FROM bookmark_anchors WHERE bookmark_id=?', mark.id), undefined)
+  assert.equal(listBookmarks(owner.id).total, 200)
+  run("UPDATE chapters SET updated_at='v2' WHERE id='mark-ch'")
+  assert.ok(listBookmarks(owner.id).items.every(item => item.outdated))
+  run("UPDATE books SET visibility='private' WHERE id='mark-book'")
+  assert.equal(listBookmarks(owner.id).total, 0)
+  run("UPDATE books SET visibility='public' WHERE id='mark-book'")
+  run("UPDATE chapters SET status='deleted' WHERE id='mark-ch'")
+  assert.equal(listBookmarks(owner.id).total, 0)
+})
+
 test('个人主页仅公开白名单横幅和真实公开总数，保留其它设置私密性', () => {
   const { run } = database
   run(`INSERT INTO users(id, name, handle, joined_at, created_at, updated_at, followers_count, following_count) VALUES('profile', '主页', 'profile', '', '', '', 999, 999), ('visitor', '访客', 'visitor', '', '', '', 0, 0)`)

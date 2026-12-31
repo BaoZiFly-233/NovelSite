@@ -698,6 +698,15 @@ CREATE TABLE IF NOT EXISTS bookmarks (
   created_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_chapter ON bookmarks(user_id, book_id, chapter_id);
+
+CREATE TABLE IF NOT EXISTS bookmark_anchors (
+  bookmark_id TEXT PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('start','text','comic')),
+  item_index INTEGER NOT NULL CHECK(item_index >= 0),
+  text_offset INTEGER NOT NULL CHECK(text_offset >= 0),
+  chapter_version TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS notes (
   id            TEXT PRIMARY KEY,

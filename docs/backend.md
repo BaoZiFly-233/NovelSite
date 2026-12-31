@@ -75,6 +75,21 @@ Node HTTP request
 - `GET /api/v1/support/inbox` 支持队列、状态、搜索和分页；`PATCH /api/v1/support/:id/assignment` 比较原负责人及更新时间。站内回复写入成功后才投递邮件。`POST /api/v1/support/:id/mail/:message` 只重试明确失败的邮件，最多 3 次重试，复用原幂等键。超时、5xx、响应不完整或投递进程中断均须核对服务商记录，不自动重发。邮件服务接收不代表收件人已收件。当前不自动导入外部邮箱来信。
 - `PATCH /api/v1/me/shelf/:bookId` 保留 `?pinned=` 兼容入口，JSON 更新 `groupName`、`readingState`、`notify`。单书静音优先于作者关注通知。`notifications/inbox` 按账号分页；`notifications/batch` 支持手动选择或跨页筛选和排除，已读自动清理默认关闭，可选 7、30、90、180 天。
 
+### 同章多书签
+
+以下接口要求登录，只处理本人书签。查询和保存只接受仍然公开、已发布且归属匹配的章节。
+
+| 请求 | 行为 |
+|---|---|
+| `GET /api/v1/me/bookmarks` | 可按 `bookId`、`chapterId` 过滤。按创建时间和 ID 降序，使用 `page`、`pageSize`，每页最多 100 条。返回 `data` 数组与 `meta`。 |
+| `GET /api/v1/me/library?notes=count&bookmarks=count` | 两个开关独立生效。书签摘要提供 `bookmarkCount`，指定仅计数时 `bookmarks` 为空数组，省略时兼容旧版最近 200 条。 |
+| `POST /api/v1/me/bookmarks` | 传入 `bookId`、`chapterId`、`position`。同账号、同章、同版本、同位置重复请求返回原记录及 `created: false`。只有省略位置的兼容请求才切换旧版章级书签。 |
+| `DELETE /api/v1/me/bookmarks/:id` | 仅移除本人指定记录，级联清理位置。 |
+
+`position` 包含 `kind`、`index`、`offset` 和章节 `version`。小说 `text` 记录从零开始的段落序号与段内 UTF-16 偏移，`start` 表示章首，两项均为零。漫画 `comic` 记录从零开始的画页序号，偏移为零。服务端核验归属、范围和格式，按正文生成摘录，拒绝版本过期的写入（409）。章节更新时间变化时保守标记 `outdated`，包括仅修改标题的情况。旧书签的 `position` 为 `null`。
+
+启动 API 时自动创建 `bookmark_anchors` 和索引，保留原书签表和数据。先部署 API，再部署前端。回退前端时保留新版 API，旧版 API 按章节切换，可能误删位置书签。需要回退 API 时先停写并备份数据库。
+
 ### 书架笔记
 
 以下接口均要求登录，按会话中的账号查询，响应为 `private, no-store`。只有仍属公开作品、已发布章节的笔记可参与查询、计数和编辑。书名、作者及章节名取当前公开版本。

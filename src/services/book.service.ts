@@ -27,6 +27,7 @@ export interface Draft {
 
 interface Library {
   bookmarks: Bookmark[]
+  bookmarkCount?: number
   noteCount?: number
   notes?: unknown[]
   readingLog: Record<string, number>
@@ -174,13 +175,13 @@ export function loadLibraryDetails(force = false): Promise<void> {
   detailsToken = token
   const version = shelfVersion
   if (useBookService.getState().detailsStatus !== 'ready') useBookService.setState({ detailsStatus: 'loading' })
-  const { noteCount: previousCount, noteRevision } = useReaderService.getState()
-  const promise = apiRequest<Library>('me/library?notes=count').then(async ({ shelf, history, progress, bookmarks, noteCount, notes, readingLog }) => {
+  const { noteCount: previousCount, noteRevision, bookmarkRevision, bookmarkCount: previousBookmarks } = useReaderService.getState()
+  const promise = apiRequest<Library>('me/library?notes=count&bookmarks=count').then(async ({ shelf, history, progress, bookmarks, bookmarkCount, noteCount, notes, readingLog }) => {
     const pending = pendingNoteWrites(token)
     if (pending.length) await Promise.allSettled(pending)
     if (token !== getApiToken() || promise !== detailsInflight) return
     // 首次加载时还不知道总数，增删后也可能恰好回到旧值。只在请求跨过写入时重新核对。
-    if (pending.length || noteRevision !== useReaderService.getState().noteRevision) return loadLibraryDetails(true)
+    if (pending.length || bookmarkRevision !== useReaderService.getState().bookmarkRevision || noteRevision !== useReaderService.getState().noteRevision) return loadLibraryDetails(true)
     const merged: Record<string, ReadProgress> = Object.fromEntries(progress.map((item) => [item.bookId, {
       chapterId: item.chapterId ?? undefined,
       chapterIndex: item.chapterIndex,
@@ -195,7 +196,8 @@ export function loadLibraryDetails(force = false): Promise<void> {
     }
     // 旧版摘要仅含 notes。后台请求不能覆盖笔记页返回的最新计数。
     useReaderService.setState(state => ({
-      bookmarks, readingLog, progress: merged,
+      readingLog, progress: merged,
+      bookmarkCount: state.bookmarkCount === previousBookmarks ? bookmarkCount ?? bookmarks.length : state.bookmarkCount,
       noteCount: state.noteCount === previousCount ? noteCount ?? notes?.length ?? previousCount : state.noteCount,
     }))
     useBookService.setState(state => ({ shelf: version === shelfVersion && !Object.values(state.busy).some(Boolean) ? shelf : state.shelf, history, detailsStatus: 'ready' }))
@@ -213,7 +215,7 @@ export function resetLibrary() {
   detailsInflight = null
   resetReaderContext()
   useBookService.setState(initial)
-  useReaderService.setState({ progress: {}, bookmarks: [], notes: [], noteCount: 0, noteRevision: 0, danmaku: [], ratings: {}, readingLog: {} })
+  useReaderService.setState({ progress: {}, bookmarkCount: 0, bookmarkRevision: 0, notes: [], noteCount: 0, noteRevision: 0, danmaku: [], ratings: {}, readingLog: {} })
 }
 
 const emptyBooks: Book[] = []

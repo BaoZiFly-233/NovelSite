@@ -737,6 +737,8 @@ test('书架 / 书签 / 笔记 / 进度 / 阅读时长', async () => {
   })
   assert.equal(bookmark.status, 200)
   const bookmarks = await api('/api/v1/me/bookmarks', { token })
+  assert.equal(bookmarks.body.meta.page, 1)
+  assert.match(bookmarks.headers.get('cache-control') ?? '', /no-store/)
   assert.ok(bookmarks.body.data.some((b: any) => b.chapterId === 'b1-c2'))
   await api(`/api/v1/me/bookmarks/${bookmark.body.data.id}`, { method: 'DELETE', token })
 
@@ -807,6 +809,10 @@ test('私有笔记支持分页检索和版本检查，保留旧列表、书架�
   assert.equal(legacy.notes.length, legacy.noteCount)
   assert.equal(compact.noteCount, legacy.noteCount)
   assert.deepEqual(compact.notes, [])
+  const counts = (await api('/api/v1/me/library?notes=count&bookmarks=count', { token })).body.data
+  assert.deepEqual(counts.bookmarks, [])
+  assert.equal(counts.bookmarkCount, legacy.bookmarkCount)
+  assert.equal(counts.noteCount, legacy.noteCount)
 
   const list = await api(path + '?bookId=b1&chapterId=b1-c2', { token })
   assert.match(list.headers.get('cache-control')!, /private, no-store/)
@@ -1255,6 +1261,17 @@ test('漫画：画页归属、顺序、幂等发布、按页续读和删除统�
   const { chapter, book } = (await api(chapterPath)).body.data
   assert.equal(book.format, 'comic')
   assert.equal(chapter.wordCount, 0)
+  const savePage = (index: number) => api('/api/v1/me/bookmarks', { method: 'POST', token,
+    body: { bookId, chapterId, position: { kind: 'comic', index, offset: 0, version: chapter.version } } })
+  const firstPage = (await savePage(0)).body.data
+  const secondPage = (await savePage(1)).body.data
+  assert.equal(secondPage.excerpt, '第 2 页')
+  assert.equal((await savePage(2)).status, 400)
+  const marks = () => api(`/api/v1/me/bookmarks?bookId=${bookId}&chapterId=${chapterId}&pageSize=1`, { token })
+  assert.equal((await marks()).body.meta.hasMore, true)
+  await api(`/api/v1/me/bookmarks/${firstPage.id}`, { token, method: 'DELETE' })
+  assert.equal((await marks()).body.data[0].id, secondPage.id)
+  assert.equal((await marks()).body.meta.total, 1)
   assert.equal((await picture()).status, 200)
   assert.deepEqual(chapter.illustrations.map((image: { url: string; width: number; anchor: number }) => [image.url, image.width, image.anchor]), [[pages[0], 80, 0], [pages[1], 70, 1]])
   const progress = `/api/v1/me/progress/${bookId}`

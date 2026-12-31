@@ -1,5 +1,26 @@
 export type WorkFormat = 'novel' | 'illustrated' | 'comic'
 
+export interface BookmarkPosition {
+  kind: 'text' | 'comic' | 'start'
+  /** Zero-based paragraph or comic page. Text offsets use UTF-16 like note selections. */
+  index: number
+  offset: number
+  version: string
+}
+
+export interface Bookmark {
+  id: string
+  bookId: string
+  bookTitle: string
+  chapterId: string
+  chapterIndex: number
+  chapterTitle: string
+  excerpt: string
+  createdAt: string
+  position: BookmarkPosition | null
+  outdated: boolean
+}
+
 export interface Illustration {
   anchor: number
   position: 'before' | 'after'

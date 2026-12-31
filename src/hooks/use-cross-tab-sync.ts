@@ -48,6 +48,7 @@ export function useCrossTabSync() {
       if (pendingRefresh && state.busy !== previous.busy && !Object.values(state.busy).some(Boolean)) refreshLibrary()
     })
     const offReader = useReaderService.subscribe((state, previous) => {
+      if (state.bookmarkRevision > previous.bookmarkRevision) publish('bookmarks')
       if (state.progress !== previous.progress) publish('progress', state.progress)
       if (state.settings.dayPaper !== previous.settings.dayPaper || state.settings.nightPaper !== previous.settings.nightPaper) {
         publish('paper', paperPreferences(state.settings))
@@ -84,7 +85,8 @@ export function useCrossTabSync() {
             if (patch) useNotificationService.setState(patch)
           } else useNotificationService.setState(state => ({ ...patch, inboxVersion: state.inboxVersion + 1 }))
         }
-        else if (data.type === 'library' && getApiToken()) {
+        else if ((data.type === 'library' || data.type === 'bookmarks') && getApiToken()) {
+          if (data.type === 'bookmarks') useReaderService.setState(state => ({ bookmarkRevision: state.bookmarkRevision + 1 }))
           pendingRefresh = getApiToken()
           refreshLibrary()
         }

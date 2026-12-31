@@ -1,3 +1,4 @@
+import type { Bookmark, BookmarkPosition } from '../../../shared/contracts/reader.ts'
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
 import { groupNameLimit, noteSearchLimit, noteThoughtLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
@@ -195,10 +196,14 @@ export function allProgress(userId: string) {
   }))
 }
 
-export function library(userId: string, { countNotesOnly = false } = {}) {
+export function library(userId: string, { countNotesOnly = false, countBookmarksOnly = false } = {}) {
   const notes = listNotes(userId, { countOnly: countNotesOnly })
+  const bookmarks = countBookmarksOnly
+    ? { items: [], total: count(`SELECT COUNT(*) AS n ${bookmarkFrom} WHERE bm.user_id=?`, userId) }
+    : listBookmarks(userId)
   return {
-    bookmarks: listBookmarks(userId).items,
+    bookmarks: bookmarks.items,
+    bookmarkCount: bookmarks.total,
     notes: notes.items,
     noteCount: notes.total,
     readingLog: Object.fromEntries(readingStats(userId, 7).days.map((item) => [item.date, item.minutes])),
@@ -280,78 +285,110 @@ export function personalDiscovery(userId: string): PersonalDiscovery {
 
 /* ───────────────────────── 书签 ───────────────────────── */
 
-export function listBookmarks(userId: string, bookId?: string, page?: PageInput) {
-  const where = ["bm.user_id = ?", "c.status = 'published'", "bk.visibility = 'public'"]
-  const params: unknown[] = [userId]
-  if (bookId) {
-    where.push('bm.book_id = ?')
-    params.push(bookId)
-  }
-  const join = 'FROM bookmarks bm JOIN chapters c ON c.id = bm.chapter_id JOIN books bk ON bk.id = c.book_id'
-  const clause = where.join(' AND ')
-  const total = count(`SELECT COUNT(*) AS n ${join} WHERE ${clause}`, ...params)
-  const limit = page?.pageSize ?? 200
-  const offset = page?.offset ?? 0
-  const items = all<Record<string, unknown>>(
-    `SELECT bm.* ${join} WHERE ${clause} ORDER BY bm.created_at DESC LIMIT ? OFFSET ?`,
-    ...params,
-    limit,
-    offset,
-  ).map(bookmarkDto)
-  return { items, total, page: page ?? { page: 1, pageSize: limit, offset } }
+const bookmarkFrom = `FROM bookmarks bm
+  JOIN chapters c ON c.id = bm.chapter_id AND c.book_id = bm.book_id AND c.status = 'published'
+  JOIN books bk ON bk.id = c.book_id AND bk.visibility = 'public'
+  LEFT JOIN bookmark_anchors a ON a.bookmark_id = bm.id`
+const bookmarkSelect = `SELECT bm.id, bm.book_id, bk.title AS book_title, bm.chapter_id, c.chapter_index,
+  c.title AS chapter_title, bm.excerpt, bm.created_at, c.updated_at,
+  a.kind, a.item_index, a.text_offset, a.chapter_version ${bookmarkFrom}`
+
+interface BookmarkRow {
+  id: string
+  book_id: string
+  book_title: string
+  chapter_id: string
+  chapter_index: number
+  chapter_title: string
+  excerpt: string
+  created_at: string
+  updated_at: string
+  kind: BookmarkPosition['kind'] | null
+  item_index: number
+  text_offset: number
+  chapter_version: string
 }
 
-function bookmarkDto(row: Record<string, unknown>) {
+function bookmarkDto(row: BookmarkRow): Bookmark {
   return {
-    id: row.id,
-    bookId: row.book_id,
-    chapterId: row.chapter_id,
-    chapterIndex: row.chapter_index,
-    chapterTitle: row.chapter_title,
-    excerpt: row.excerpt,
-    createdAt: row.created_at,
+    id: row.id, bookId: row.book_id, bookTitle: row.book_title,
+    chapterId: row.chapter_id, chapterIndex: row.chapter_index, chapterTitle: row.chapter_title,
+    excerpt: row.excerpt, createdAt: row.created_at,
+    position: row.kind ? { kind: row.kind, index: row.item_index, offset: row.text_offset, version: row.chapter_version } : null,
+    outdated: !!row.kind && row.chapter_version !== row.updated_at,
   }
 }
 
-export function addBookmark(
-  user: AuthUser,
-  input: { bookId: string; chapterId: string; chapterIndex?: number; chapterTitle?: string; excerpt: string },
-) {
-  const chapter = get<{ id: string; chapter_index: number; title: string; book_id: string }>(
-    `SELECT c.id, c.chapter_index, c.title, c.book_id
-     FROM chapters c JOIN books b ON b.id = c.book_id
-     WHERE c.id = ? AND c.status = 'published' AND b.visibility = 'public'`,
-    input.chapterId,
-  )
-  if (!chapter) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
-  const chapterIndex = input.chapterIndex === undefined
-    ? chapter.chapter_index
-    : (Number.isFinite(input.chapterIndex) && input.chapterIndex >= 0 ? Math.trunc(input.chapterIndex) : chapter.chapter_index)
-  const exists = get<{ id: string }>(
-    'SELECT id FROM bookmarks WHERE user_id = ? AND book_id = ? AND chapter_id = ?',
-    user.id,
-    chapter.book_id,
-    input.chapterId,
-  )
-  if (exists) {
-    run('DELETE FROM bookmarks WHERE id = ?', exists.id)
-    return { deleted: true, id: exists.id }
+export function listBookmarks(userId: string, bookId?: string, page?: PageInput, chapterId?: string) {
+  const params = [userId]
+  let clause = 'WHERE bm.user_id = ?'
+  if (bookId) { clause += ' AND bm.book_id = ?'; params.push(bookId) }
+  if (chapterId) { clause += ' AND bm.chapter_id = ?'; params.push(chapterId) }
+  const total = count(`SELECT COUNT(*) AS n ${bookmarkFrom} ${clause}`, ...params)
+  const paging = page ?? { page: 1, pageSize: 200, offset: 0 }
+  const items = all<BookmarkRow>(
+    `${bookmarkSelect} ${clause} ORDER BY bm.created_at DESC, bm.id DESC LIMIT ? OFFSET ?`,
+    ...params, paging.pageSize, paging.offset,
+  ).map(bookmarkDto)
+  return { items, total, page: paging }
+}
+
+function bookmarkLocation(raw: unknown, chapter: { id: string; format: string; updated_at: string; page_count: number }) {
+  const invalid = new HttpError(400, '书签位置无效', 'INVALID_BOOKMARK_POSITION')
+  if (!raw || typeof raw !== 'object') throw invalid
+  const { kind, index, offset, version } = raw as Partial<BookmarkPosition>
+  if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 ||
+      typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || typeof version !== 'string') throw invalid
+  if (version !== chapter.updated_at) throw new HttpError(409, '章节已更新，请刷新后重新添加书签', 'BOOKMARK_VERSION_CHANGED')
+  let excerpt: string
+  if (chapter.format === 'comic') {
+    if (kind !== 'comic' || index >= chapter.page_count || offset !== 0) throw invalid
+    excerpt = `第 ${index + 1} 页`
+  } else if (kind === 'start' && index === 0 && offset === 0) {
+    excerpt = '章节开头'
+  } else {
+    if (kind !== 'text') throw invalid
+    const text = get<{ content: string }>('SELECT content FROM paragraphs WHERE chapter_id=? AND para_index=?', chapter.id, index)?.content
+    if (text === undefined || offset >= Math.max(1, text.length) || /[\uDC00-\uDFFF]/.test(text.charAt(offset))) throw invalid
+    excerpt = Array.from(text.slice(offset, offset + 120)).slice(0, 60).join('').trim() || `第 ${index + 1} 段`
   }
-  const id = uid('bm')
-  const excerpt = String(input.excerpt ?? '').slice(0, 300)
-  run(
-    'INSERT INTO bookmarks(id, user_id, book_id, chapter_id, chapter_index, chapter_title, excerpt, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
-    id,
-    user.id,
-    chapter.book_id,
-    chapter.id,
-    chapterIndex,
-    input.chapterTitle ?? chapter.title,
-    excerpt,
-    nowIso(),
-  )
-  rewardDaily(user.id, 'read', '记录书签')
-  return { id, bookId: chapter.book_id, chapterId: chapter.id, excerpt, createdAt: nowIso() }
+  return { kind, index, offset, version, excerpt }
+}
+
+export function addBookmark(user: AuthUser, input: { bookId: string; chapterId: string; excerpt: string; position?: unknown }) {
+  return transaction(() => {
+    const chapter = get<{ id: string; chapter_index: number; title: string; updated_at: string; format: string; page_count: number }>(
+      `SELECT c.id, c.chapter_index, c.title, c.updated_at, b.format, c.page_count
+       FROM chapters c JOIN books b ON b.id = c.book_id
+       WHERE c.id = ? AND c.book_id = ? AND c.status = 'published' AND b.visibility = 'public'`,
+      input.chapterId, input.bookId,
+    )
+    if (!chapter) throw new HttpError(404, '章节不存在', 'CHAPTER_NOT_FOUND')
+    const position = input.position === undefined ? null : bookmarkLocation(input.position, chapter)
+    const match = position
+      ? 'a.kind=? AND a.item_index=? AND a.text_offset=? AND a.chapter_version=?'
+      : 'a.bookmark_id IS NULL'
+    const existing = get<BookmarkRow>(
+      `${bookmarkSelect} WHERE bm.user_id=? AND bm.book_id=? AND bm.chapter_id=? AND ${match}`,
+      user.id, input.bookId, chapter.id, ...(position ? [position.kind, position.index, position.offset, position.version] : []),
+    )
+    if (existing) {
+      // Retried position writes are idempotent. Legacy clients toggle only chapter-level rows.
+      if (position) return { ...bookmarkDto(existing), created: false }
+      removeBookmark(user.id, existing.id)
+      return { deleted: true, id: existing.id }
+    }
+    const id = uid('bm')
+    run(`INSERT INTO bookmarks(id, user_id, book_id, chapter_id, chapter_index, chapter_title, excerpt, created_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, id, user.id, input.bookId, chapter.id, chapter.chapter_index,
+      chapter.title, position?.excerpt ?? input.excerpt.slice(0, 300), nowIso())
+    if (position) {
+      run('INSERT INTO bookmark_anchors(bookmark_id,kind,item_index,text_offset,chapter_version) VALUES(?,?,?,?,?)',
+        id, position.kind, position.index, position.offset, position.version)
+    }
+    rewardDaily(user.id, 'read', '记录书签')
+    return { ...bookmarkDto(get<BookmarkRow>(`${bookmarkSelect} WHERE bm.id=?`, id)!), created: true }
+  })
 }
 
 export function removeBookmark(userId: string, id: string) {
@@ -646,6 +683,7 @@ export function exportData(user: AuthUser) {
     history: safe('history_items'),
     progress: safe('reading_progress'),
     bookmarks: safe('bookmarks'),
+    bookmarkAnchors: all('SELECT a.* FROM bookmark_anchors a JOIN bookmarks b ON b.id=a.bookmark_id WHERE b.user_id=?', user.id),
     notes: safe('notes'),
     readingLogs: safe('reading_logs'),
     comments: safe('comments', 'author_id'),

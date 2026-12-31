@@ -25,6 +25,7 @@ import { useMounted } from '@/hooks/use-mounted'
 import './shelf.css'
 
 const emptyBooks: Summary[] = []
+const BookmarkList = lazy(() => import('@/components/book/BookmarkList'))
 const ShelfNotes = lazy(() => import('@/components/book/ShelfNotes'))
 
 function positionLabel(book: Summary, progress: ReadProgress) {
@@ -215,12 +216,12 @@ function LibraryPage() {
   const detailsStatus = useBookService((state) => state.detailsStatus)
   const shelf = useBookService((s) => s.shelf)
   const history = useBookService((s) => s.history)
-  const bookmarks = useReaderService((s) => s.bookmarks)
+  const bookmarkCount = useReaderService((s) => s.bookmarkCount)
   const noteCount = useReaderService((s) => s.noteCount)
   const readingLog = useReaderService((s) => s.readingLog)
   const me = useCurrentUser()
   const [tab, setTab] = useState('shelf')
-  const libraryIds = [...new Set([...shelf, ...history, ...bookmarks].map((item) => item.bookId))].sort().join(',')
+  const libraryIds = [...new Set([...shelf, ...history].map((item) => item.bookId))].sort().join(',')
   const owner = me?.id
   const ready = cached && cached.owner === owner && cached.ids === libraryIds
   const books = ready ? cached.books : emptyBooks
@@ -278,7 +279,7 @@ function LibraryPage() {
         <div>
           <h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><span className="shelf-mark"><Library aria-hidden="true" /></span>我的书架</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {failed ? '暂时无法更新书架概览' : loading ? '正在加载书架…' : `${shelfBooks.length} 本收藏 · ${bookmarks.length} 个书签 · ${noteCount} 条笔记`}
+            {failed ? '暂时无法更新书架概览' : loading ? '正在加载书架…' : `${shelfBooks.length} 本收藏 · ${bookmarkCount} 个书签 · ${noteCount} 条笔记`}
           </p>
         </div>
         <Button className="rounded-full px-5" asChild><Link to="/browse">去书库<ArrowUpRight /></Link></Button>
@@ -370,24 +371,7 @@ function LibraryPage() {
 
         {/* 书签 */}
         <TabsContent value="bookmarks" className="mt-4 space-y-3">
-          {bookmarks.map((b) => {
-            const book = byId.get(b.bookId)
-            return (
-              <div key={b.id} data-reveal="row" className="shelf-entry flex items-start gap-3 p-4">
-                <div className="min-w-0 flex-1">
-                  <Link to={`/read/${b.bookId}/${b.chapterId}`} className="text-sm font-bold hover:text-primary">
-                    {book?.title ?? '作品'} · {b.chapterTitle}
-                  </Link>
-                  <p className="mt-1 border-l-2 border-dashed border-primary/50 pl-2.5 text-sm leading-relaxed text-muted-foreground">{b.excerpt}…</p>
-                  <p className="mt-1.5 text-[11px] text-muted-foreground"><TimeAgo date={b.createdAt} /></p>
-                </div>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => useReaderService.getState().removeBookmark(b.id)} aria-label="删除书签">
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
-            )
-          })}
-          {bookmarks.length === 0 && <EmptyState icon="book" title="阅读时点右上角的书签图标即可添加" />}
+          <Suspense fallback={<p role="status">正在加载书签…</p>}><BookmarkList /></Suspense>
         </TabsContent>
 
         {/* 笔记 */}
