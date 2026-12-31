@@ -50,9 +50,12 @@ export default function BrowsePage() {
   const categories = snapshot?.categories ?? []
   const current = meta?.page ?? 1
   const totalPages = meta?.totalPages ?? 1
+  const outOfRange = current > totalPages
   const start = Math.max(1, Math.min(current - 2, totalPages - 4))
   const pages = Array.from({ length: Math.min(5, totalPages) }, (_, index) => start + index)
   const pageUrl = (page: number) => `?${change(params, 'page', String(page))}`
+  const pageInput = useRef<HTMLInputElement>(null)
+  const pageError = `请输入 1 至 ${totalPages} 之间的整数`
   const category = params.get('category') ?? ''
   const genreBar = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -126,14 +129,43 @@ export default function BrowsePage() {
         </button>)}
         <Button size="xs" variant="ghost" onClick={reset}>清空筛选</Button>
       </div>}
-      {books.length ? <div data-cover-area="catalog" className={cn('catalog-results grid', view === 'grid' ? 'grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-4 sm:gap-x-5 md:grid-cols-5 lg:grid-cols-6' : 'gap-3 md:grid-cols-2')}>
+      {outOfRange ? <div role="status">
+        <EmptyState icon="book" title="页码超出范围" description={meta?.total ? `当前筛选结果共 ${totalPages} 页。` : '没有符合条件的作品。'}
+          action={<Link to={pageUrl(1)} className={buttonVariants({ variant: 'outline' })}>回到第一页</Link>} />
+      </div> : books.length ? <div data-cover-area="catalog" className={cn('catalog-results grid', view === 'grid' ? 'grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-4 sm:gap-x-5 md:grid-cols-5 lg:grid-cols-6' : 'gap-3 md:grid-cols-2')}>
         {books.map((book, index) => <BookCard key={book.id} book={book} priority={index < 2} variant={view} openDetail />)}
       </div> : <div className="text-center"><EmptyState icon="book" title="没有符合条件的作品" /><Button variant="outline" onClick={reset}>查看全部作品</Button></div>}
-      {totalPages > 1 && <Pagination className="mt-8"><PaginationContent>
-        {current > 1 && <PaginationItem><PaginationPrevious render={<Link to={pageUrl(current - 1)} />} className={buttonVariants({ variant: 'ghost' })} /></PaginationItem>}
-        {pages.map(page => <PaginationItem key={page}><PaginationLink isActive={page === current} render={<Link to={pageUrl(page)} />} className={buttonVariants({ variant: page === current ? 'outline' : 'ghost', size: 'icon' })}>{page}</PaginationLink></PaginationItem>)}
-        {current < totalPages && <PaginationItem><PaginationNext render={<Link to={pageUrl(current + 1)} />} className={buttonVariants({ variant: 'ghost' })} /></PaginationItem>}
-      </PaginationContent></Pagination>}
+      {!outOfRange && totalPages > 1 && <Pagination className="mt-8 flex-wrap items-center gap-x-5 gap-y-3">
+        <PaginationContent className="flex-wrap justify-center">
+          {current > 1 && <PaginationItem><PaginationPrevious render={<Link to={pageUrl(current - 1)} />} className={buttonVariants({ variant: 'ghost' })} /></PaginationItem>}
+          {pages.map(page => <PaginationItem key={page}><PaginationLink isActive={page === current} render={<Link to={pageUrl(page)} />} className={buttonVariants({ variant: page === current ? 'outline' : 'ghost', size: 'icon' })}>{page}</PaginationLink></PaginationItem>)}
+          {current < totalPages && <PaginationItem><PaginationNext render={<Link to={pageUrl(current + 1)} />} className={buttonVariants({ variant: 'ghost' })} /></PaginationItem>}
+        </PaginationContent>
+        <form method="get" aria-label="书库跳页" className="flex flex-wrap items-center justify-center gap-2" onSubmit={event => {
+          event.preventDefault()
+          const field = pageInput.current
+          if (!field) return
+          const page = Number(field.value)
+          if (!/^\d+$/.test(field.value) || !Number.isSafeInteger(page) || page < 1 || page > totalPages) {
+            field.setCustomValidity(pageError)
+            field.reportValidity()
+            return
+          }
+          field.value = ''
+          if (page !== current) setParams(pageUrl(page))
+        }}>
+          {Array.from(params, ([name, value], index) => name !== 'page' && <input key={index} type="hidden" name={name} value={value} />)}
+          <span id="browse-page-info" aria-live="polite" aria-atomic="true" className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">第 {current} 页，共 {totalPages} 页</span>
+          <div className="flex items-center gap-2">
+            <Input key={`${params}:${totalPages}`} ref={pageInput} name="page" type="number" inputMode="numeric" autoComplete="off"
+              aria-label="书库页码" aria-describedby="browse-page-info" placeholder="页码" required min={1} max={totalPages} step={1}
+              className="w-20 [&>input]:px-1 [&>input]:text-center"
+              onInvalid={event => event.currentTarget.setCustomValidity(pageError)}
+              onInput={event => event.currentTarget.setCustomValidity('')} />
+            <Button type="submit" variant="outline">跳转</Button>
+          </div>
+        </form>
+      </Pagination>}
     </div>
   )
 }
