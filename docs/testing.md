@@ -146,6 +146,8 @@ pnpm test:browser
 
 构建后启动 `pnpm preview:isolated` 的内置样例库，在另一终端运行 `pnpm test:browser:shelf`。用独立读者核对仅有续读进度、已打开全部章节和仍有未读三种状态，以及组合筛选、置顶顺序、键盘重置和清空历史。脚本仅在一次书架摘要中模拟修订标记，`server/test/library.test.ts` 用实际修订和重新阅读验证统计。
 
+同一内置预览可运行 `pnpm test:browser:stats`。检查阅读时长的按需加载、键盘与窄屏操作、失败重试、迟到响应以及跨标签页换号。通过替换摘要和统计响应核对闰日、跨年和同日分钟增长。
+
 ### 书架笔记专项
 
 先执行 `pnpm build`。在未设置 `HAIFENG_LIBRARY` 的独立测试环境运行 `pnpm preview:isolated`，另开终端执行 `pnpm test:browser:notes`。如指定 `PREVIEW_HOST` 或 `PREVIEW_PORT`，同步设置测试的 `BASE_URL`。脚本仅接受本机回环地址和标明 `fixtures` 的隔离预览，拒绝迁移文库。

@@ -1,5 +1,5 @@
 import { Heart } from 'lucide-react'
-import { useLocation } from 'react-router'
+import { useLocation, useRouteLoaderData } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { Logo } from '@/components/common/Logo'
@@ -29,10 +29,9 @@ const COLUMNS = [
   },
 ]
 
-const CURRENT_YEAR = new Date().getFullYear()
-
 export function Footer() {
   const { pathname } = useLocation()
+  const year = useRouteLoaderData<{ siteYear: number }>('root')?.siteYear
   return (
     <footer className="breeze-width breeze-footer">
       <div className="grid grid-cols-2 gap-5 p-5 sm:p-7 md:grid-cols-[1.6fr_1fr_1fr]">
@@ -64,7 +63,7 @@ export function Footer() {
       <div className="border-t border-border">
         <div className="mx-auto flex max-w-[1280px] flex-col gap-1 px-4 py-4 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>
-            © {SITE.since}–{CURRENT_YEAR} {SITE.name} · 非盈利民间团体站点 · 作品版权归原作者所有
+            © {SITE.since}{year && year > SITE.since ? `–${year}` : ''} {SITE.name} · 非盈利民间团体站点 · 作品版权归原作者所有
           </p>
           <nav aria-label="相关链接" className="flex flex-wrap gap-x-4 gap-y-2">
             <a href={SITE.tieba} target="_blank" rel="noopener noreferrer">前往贴吧 ↗</a>

@@ -20,6 +20,7 @@
 
 - [ ] **草稿冲突对照**。在[写作页](src/pages/ChapterEditor.tsx)和[恢复工具](src/pages/DraftTools.tsx)复用[章节历史](src/pages/ChapterHistory.tsx)的段落与插图比较。选择版本前先看标题、正文和插图变化。
   - 两个窗口分别修改同一稿件，较晚保存的窗口可对照双方版本。取消不写入，超长章节显示简化比较提示。
+- [x] **书架阅读时长**。按站点自然日展示近 7 天或近 30 天的阅读时长和合计，支持键盘逐日查看，切到 30 天时才请求详情。
 - [x] **书架未读与修订筛选**。[书架](src/pages/ShelfPage.tsx)可同时筛选有未读、有修订的收藏，与分组、阅读状态、标签和搜索取交集，保留置顶顺序。没有逐章记录时不推断已追平。
   - 叠加分组、标签和阅读状态后仍保留置顶顺序。未取得统计的作品不会被误标为「已追平」。
 - [ ] **通知内检索**。在[收件箱](src/components/notification/use-inbox.ts)按标题和内容查找，列表与[批量操作](server/src/services/notification.service.ts)共用筛选范围。
