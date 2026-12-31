@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Expand, Save, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { BookCover } from '@/components/common/BookCover'
@@ -11,13 +11,14 @@ import { Textarea } from '@/components/ui/textarea'
 import { useConfirmation } from '@/components/ui/use-confirmation'
 import { ApiError, apiPublishChapter, apiRequest, getApiToken } from '@/lib/api'
 import { RouteLink as Link } from '@/lib/RouteLink'
+import { conflictPreview } from '@/lib/paragraph-diff'
 import { countWords } from '@/lib/utils'
 import { readDraft, useBookService, type Draft } from '@/services/book.service'
 import type { Book, Chapter } from '@/types'
 import { chapterContentError } from '../../shared/contracts/content-rules'
 import { equalArt, moveArt, splitParagraphs } from '../../shared/contracts/illustrations'
 import type { Illustration } from '../../shared/contracts/reader'
-import { DraftTools } from './DraftTools'
+import { DraftConflictComparison, DraftTools } from './DraftTools'
 import { IllustrationEditor } from './IllustrationEditor'
 import { ManuscriptBox } from './ManuscriptBox'
 import { ChapterHistory } from './ChapterHistory'
@@ -58,6 +59,7 @@ export default function ChapterEditor({
   const path = 'creator/drafts/' + encodeURIComponent(bookId)
   const [sync, setSync] = useState<'loading' | 'offline' | 'dirty' | 'saving' | 'saved' | 'conflict'>('loading')
   const [remote, setRemote] = useState<Draft | null>(null)
+  const remotePreview = useMemo(() => conflictPreview(remote?.content ?? ''), [remote?.content])
   const version = useRef(draft?.baseVersion ?? null)
   const busy = useRef(false)
   const edited = useRef(false)
@@ -290,11 +292,14 @@ export default function ChapterEditor({
             </div>
             <DraftTools path={path} title={title} content={content} illustrations={illustrations} disabled={publishing || uploading || publicationPending || sync === 'loading' || sync === 'conflict'} onRestore={change} />
           </div>
-          {sync === 'conflict' && <div className="mt-3 rounded-lg border p-4 text-sm" role="alert">
-            <strong>本机和云端的草稿不同，请先核对版本和已发布目录。</strong>
-            <p className="mt-2">{remote ? `云端 · ${remote.title || '无标题'}` : '云端没有这份草稿，可能已发布或删除。'}</p>
-            <pre className="my-2 max-h-48 overflow-auto font-sans whitespace-pre-wrap">{remote?.content}</pre>
+          {sync === 'conflict' && <div className="mt-3 rounded-lg border p-4 text-sm [overflow-wrap:anywhere]">
+            <div role="alert">
+              <strong>本机和云端的草稿不同，请先核对版本和已发布目录。</strong>
+              <p className="mt-2">{remote ? `云端 · ${remote.title || '无标题'}` : '云端没有这份草稿，可能已发布或删除。'}</p>
+            </div>
+            {remotePreview && <pre className="my-2 max-h-48 overflow-auto font-sans whitespace-pre-wrap">{remotePreview}</pre>}
             <div className="flex flex-wrap gap-2">
+              {remote && <DraftConflictComparison remote={remote} local={{ title, content, illustrations }} />}
               {publicationPending ? <Button size="sm" disabled={publishing} onClick={publish}>核对原发布请求</Button> :
                 <Button size="sm" onClick={() => { version.current = remote?.updatedAt ?? null; save(); setSync('dirty') }}>保留本机并同步</Button>}
               <Button size="sm" variant="outline" disabled={publishing || publicationPending} onClick={() => ask({ title: '放弃本机修改？', description: '将以云端草稿为准，未同步的修改将丢失。', action: '放弃修改', destructive: true }, () => adopt(remote))}>放弃本机修改</Button>
