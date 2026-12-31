@@ -384,7 +384,7 @@ export default function ReaderPage() {
         <Button variant="ghost" size="icon" {...preloadOnIntent(loadToc)} onClick={() => openTool('toc')} aria-label="目录 (T)" title="目录">
           <List className="size-4" />
         </Button>
-        <div className="min-w-0 flex-1 px-1">
+        <div className="reader-title min-w-0 flex-1 px-1">
           <p className="truncate text-sm font-medium">{book.title}</p>
           <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {chapter.volume && <span className="max-w-[35%] truncate" title={chapter.volume}>{chapter.volume}</span>}
@@ -607,7 +607,6 @@ export default function ReaderPage() {
         bookTitle={book.title}
         bookId={book.id}
         total={navigation?.total ?? 0}
-        currentIndex={chapter.index}
         currentId={chapter.id}
       /></Suspense>}
       {settingsMounted && <Suspense fallback={null}><ReaderSettingsPanel comic={comic} open={tool === 'settings'} onOpenChange={open => setTool(open ? 'settings' : null)} tts={comic ? undefined : tts} /></Suspense>}

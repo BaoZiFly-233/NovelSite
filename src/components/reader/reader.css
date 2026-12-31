@@ -10,6 +10,10 @@
   padding-top: 8px;
 }
 .reader-tools, .reader-column { grid-area: 1 / 1; }
+@media (max-width: 355px) and (pointer: coarse) {
+  .reader-layout .reader-tools { gap: 0; padding-inline: 1px; }
+  .reader-tools > .reader-title { padding-inline: 0; overflow: hidden; }
+}
 .comic-pages[data-mode=strip] figure + figure { margin-top: 12px; }
 .comic-pages[data-fit=original] .comic-image { overflow-x: auto; }
 .comic-pages img { display: block; width: 100%; height: auto; margin: auto; }
@@ -164,6 +168,7 @@
 .reader-drawer[data-vaul-drawer-direction=bottom] { height: 78dvh; }
 .reader-drawer[data-vaul-drawer-direction=left] {
   width: min(88vw, var(--rail-width, 360px));
+  max-height: 100dvh;
   max-width: none;
   box-shadow: 8px 0 30px #13293408;
 }

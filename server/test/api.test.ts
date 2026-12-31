@@ -459,6 +459,30 @@ test('书库分页、字数边界、目录分页和全目录搜索', async () =>
   assert.ok(reverse.body.data[0].index > 100)
 })
 
+test('目录锚点按可见章节定位，回收前文后跨过第 100 章边界', async () => {
+  const chapters = '/api/v1/books/b1/chapters?pageSize=100&anchor='
+  const before = await api(chapters + 'b1-c100')
+  assert.equal(before.body.meta.page, 1)
+  assert.equal(before.body.data.at(-1).id, 'b1-c100')
+  const db = new DatabaseSync(dbFile)
+  const changeStatus = db.prepare("UPDATE chapters SET status=? WHERE id='b1-c10'")
+  try {
+    changeStatus.run('deleted')
+    const shifted = await api(chapters + 'b1-c101')
+    assert.equal(shifted.body.meta.page, 1)
+    assert.equal(shifted.body.data.at(-1).id, 'b1-c101')
+    const following = await api(chapters + 'b1-c102')
+    assert.equal(following.body.meta.page, 2)
+    assert.equal(following.body.data[0].id, 'b1-c102')
+    const reversed = await api(chapters + 'b1-c101&order=desc')
+    assert.equal(reversed.body.meta.page, Math.floor((shifted.body.meta.total - 100) / 100) + 1)
+    assert.ok(reversed.body.data.some((chapter: { id: string }) => chapter.id === 'b1-c101'))
+  } finally {
+    changeStatus.run('published')
+    db.close()
+  }
+})
+
 test('登录 / 个人资料 / 等级 / 签到', async () => {
   const me = await api('/api/v1/auth/me', { token })
   assert.equal(me.body.data.id, 'u_me')
