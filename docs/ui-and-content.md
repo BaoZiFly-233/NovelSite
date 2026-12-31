@@ -35,6 +35,8 @@
 - `src/index.css`、`src/components/ui/*.css`、阅读器/组件局部 css 定义视觉 token。
 - 优化/minor修正不能破坏现有主题、动态正文排版和无障碍基础。
 
+「通知」支持按标题和正文检索，可叠加分类和只看未读。检索时只处理匹配项，隐藏清除全部已读的入口。选择范围变化时须重新核对后操作。
+
 ## 3. 主题、颜色和字体
 
 - 站点主题和用户选择由 `color-themes.ts`、UI service、`theme-script.ts` 共同管理。

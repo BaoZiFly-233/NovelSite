@@ -142,6 +142,14 @@ Node HTTP request
 - 部署代理要关闭 SSE buffering，设置合理 idle 读超时，并按有效用户而非无限匿名连接授权。
 - 降低查询频率不能靠复用旧完整快照；通知“已读/未读”以实际游标和 server 状态验证。
 
+### 通知内检索与批量处理
+
+收件箱只查询登录账号，响应使用 `private, no-store`。无搜索词仍用 `GET /api/v1/notifications/inbox`。搜索改用 `POST /api/v1/notifications/inbox/search`，在 JSON 正文传入字符串 `q`。关键词去除首尾空白后最多 100 个 UTF-16 码元，按标题或正文字面匹配，英文字母不分大小写。空白查询返回未检索的列表。分页、分类、只看未读及范围上限继续用 `page`、`pageSize`、`type`、`unread=1`、`through`。返回的 `total` 是匹配条数，`counts` 保留账号全量未读数。
+
+`POST /api/v1/notifications/batch` 的 `action` 仍取 `read`、`unread` 或 `delete`。普通批次继续传顶层 `ids` 或 `selection`。搜索批次只在 `search` 对象内同时传非空 `q` 和 `ids` 或 `selection`，不能与顶层选择混用。旧 API 不识别这种批次，会拒绝执行。检索词不放入 URL、日志或跨标签消息。
+
+跨页选择使用列表返回的 `through` 作为通知序号上限，携带当前 `type`、`unread` 和排除的 `except` 列表。搜索批次的仅未读模式必须带回 `unreadVersion`，缺失时拒绝请求。版本变化返回 `409 NOTICE_SELECTION_CHANGED`，用户须重新选择。选择后收到的新通知不纳入该批次。同一范围内的总数变化时，界面撤销原有选择并提醒用户重新核对。
+
 ## 8. 存储、上传与私有材料
 
 私有插画经 `/api/v1/art/:hash` 读取，需本人、符合条件的审稿人员或已发布章节公开引用。图文导入先预览，管理员确认作品和作者后只写存稿箱。支持 TXT、MD、DOC、DOCX、EPUB、ZIP（文本合集或本站备份）；单文件 6 MiB、最多 500 章。压缩包在独立 worker 中解析，解压总量 24 MiB、单项 8 MiB、最多 120 张图；不加载远程插图。

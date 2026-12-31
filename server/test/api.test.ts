@@ -1396,6 +1396,72 @@ test('通知：偏好、已读、SSE 前置检查', async () => {
   assert.equal(read.body.data.read, true)
 })
 
+test('通知检索与批量操作共用本人、关键词、未读、分类和跨页快照范围', async () => {
+  const owner = await login('cat4am', env.DEMO_PASSWORD)
+  const inbox = '/api/v1/notifications/inbox'
+  const search = (q: unknown, suffix = '', session = owner) =>
+    api(inbox + '/search' + suffix, { token: session, method: 'POST', body: { q } })
+  const send = async (title: string, content: string, session = owner) => {
+    const res = await api('/api/v1/notifications/test', { token: session, method: 'POST', body: { title, content } })
+    assert.equal(res.status, 200)
+    return res.body.data.id as string
+  }
+  const batch = (body: object) => api('/api/v1/notifications/batch', { token: owner, method: 'POST', body })
+  assert.equal((await search('通知', '', '')).status, 401)
+  assert.equal((await api(inbox + '/search', { token: owner, method: 'POST' })).status, 415)
+  for (const q of [null, 123, {}, ['通知'], undefined, '\0', '字'.repeat(101)]) {
+    assert.equal((await search(q, '?q=ignored')).body.error.code, 'INVALID_NOTICE_QUERY')
+  }
+  assert.equal((await search(' ' + '字'.repeat(100) + ' ')).status, 200)
+
+  const q = '会合%_sea'
+  const outsider = await send(q, '其他账号', adminToken)
+  const unrelated = await send('会合ABsea', '不应命中')
+  const matches = []
+  for (let i = 0; i < 25; i++) {
+    matches.push(await send(i % 2 ? '普通标题' : q, i % 2 ? '正文含' + q : '普通正文'))
+  }
+  const first = await search('  会合%_SEA  ', '?type=service&unread=1')
+  assert.equal(first.status, 200)
+  assert.match(first.headers.get('cache-control')!, /private, no-store/)
+  const { total, items, through, unreadVersion, counts } = first.body.data
+  assert.equal(total, 25)
+  assert.equal(items.length, 20)
+  assert.ok(counts.all > total)
+  assert.equal((await search(q, '?type=interaction')).body.data.total, 0)
+  assert.deepEqual((await search('  ')).body.data, (await api(inbox, { token: owner })).body.data)
+
+  const fresh = await send(q, '跨页全选后到达')
+  const second = await search(q, `?type=service&unread=1&page=2&through=${through}`)
+  assert.equal(second.body.data.total, 25)
+  const ids = (rows: { id: string }[]) => rows.map(row => row.id)
+  assert.deepEqual(ids([...items, ...second.body.data.items]).sort(), [...matches].sort())
+  const excluded = second.body.data.items[0].id
+  const selection = { type: 'service', unread: true, through, unreadVersion, except: [excluded] }
+  for (const bad of [undefined, null, ' ', {}, '\0', '字'.repeat(101)]) {
+    assert.equal((await batch({ action: 'delete', search: { q: bad, selection } })).status, 400)
+    assert.equal((await batch({ action: 'delete', search: { q: bad, ids: [unrelated] } })).status, 400)
+  }
+  // 拒绝混合两种范围的请求。检索批次不能给老服务端留下可以执行的顶层选择。
+  assert.equal((await batch({ action: 'delete', selection, q })).status, 400)
+  assert.equal((await batch({ action: 'delete', selection: { ...selection, q } })).status, 400)
+  assert.equal((await batch({ action: 'delete', selection, search: { q, selection } })).status, 400)
+  assert.equal((await batch({ action: 'delete', ids: [unrelated], search: { q, selection } })).status, 400)
+  assert.equal((await batch({ action: 'delete', search: { q, ids: [unrelated], selection } })).status, 400)
+  assert.equal((await batch({ action: 'read', search: { q, selection } })).body.data.changed, 24)
+  assert.deepEqual(ids((await search(q, '?unread=1')).body.data.items).sort(), [excluded, fresh].sort())
+  assert.equal((await batch({ action: 'unread', search: { q, ids: [matches[24]] } })).body.data.changed, 1)
+  const missingVersion = { ...selection, unreadVersion: undefined }
+  assert.equal((await batch({ action: 'delete', search: { q, selection: missingVersion } })).status, 400)
+  assert.equal((await batch({ action: 'delete', search: { q, selection } })).body.error.code, 'NOTICE_SELECTION_CHANGED')
+  assert.deepEqual(ids((await search(q, '?unread=1')).body.data.items).sort(), [excluded, fresh, matches[24]].sort())
+  assert.equal((await batch({ action: 'delete', search: { q, selection: { ...selection, unread: false } } })).body.data.changed, 24)
+  assert.deepEqual(ids((await search(q)).body.data.items).sort(), [excluded, fresh].sort())
+  assert.equal((await batch({ action: 'delete', search: { q, ids: [outsider, unrelated] } })).body.data.changed, 0)
+  assert.deepEqual(ids((await search('会合ABsea', '?unread=1')).body.data.items), [unrelated])
+  assert.deepEqual(ids((await search(q, '?unread=1', adminToken)).body.data.items), [outsider])
+})
+
 test('上传拒绝 SVG、伪造 MIME 与非法 base64，合法图片可读取', async () => {
   const limits = await api('/api/v1/uploads/limits')
   assert.deepEqual(limits.body.data.mimeTypes.sort(), ['image/gif', 'image/jpeg', 'image/png', 'image/webp'])

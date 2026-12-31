@@ -26,6 +26,7 @@
     "server:sync": "node ./scripts/haifeng-sync.mjs",
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc -b",
+    "test:browser:notifications": "node scripts/notification-search-smoke.mjs",
     "test:ssr": "node scripts/ssr-smoke.mjs",
     "test:browser:search": "node scripts/search-browse-smoke.mjs",
     "test:browser:browse": "node scripts/browse-jump-smoke.mjs",

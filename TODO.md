@@ -26,7 +26,7 @@
 - [x] **书架阅读时长**。按站点自然日展示近 7 天或近 30 天的阅读时长和合计，支持键盘逐日查看，切到 30 天时才请求详情。
 - [x] **书架未读与修订筛选**。[书架](src/pages/ShelfPage.tsx)可同时筛选有未读、有修订的收藏，与分组、阅读状态、标签和搜索取交集，保留置顶顺序。没有逐章记录时不推断已追平。
   - 叠加分组、标签和阅读状态后仍保留置顶顺序。未取得统计的作品不会被误标为「已追平」。
-- [ ] **通知内检索**。在[收件箱](src/components/notification/use-inbox.ts)按标题和内容查找，列表与[批量操作](server/src/services/notification.service.ts)共用筛选范围。
+- [x] **通知内检索**。在[收件箱](src/components/notification/use-inbox.ts)按标题和内容查找，列表与[批量操作](server/src/services/notification.service.ts)共用筛选范围。
   - 跨页全选后排除一条，再收到一条新通知。批量已读或删除时，排除项、新消息、其他账号和未命中记录均不受影响。
 
 每一项独立提交，按[测试矩阵](docs/testing.md)复核。涉及历史和个人内容的测试仅使用隔离数据。

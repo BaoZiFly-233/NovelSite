@@ -449,7 +449,7 @@ export function createRequestHandler(options: ServerOptions) {
         if (sensitive && rateLimited(`${ip}:${sensitive[0]}`, sensitive[1])) throw new HttpError(429, '操作频繁，请稍后再试', 'RATE_LIMITED')
       }
       const isAuth = authPath?.startsWith('/api/v1/auth/')
-      if (authPath.startsWith('/api/v1/notifications')) res.setHeader('cache-control', 'no-store')
+      if (authPath.startsWith('/api/v1/notifications') && !res.hasHeader('cache-control')) res.setHeader('cache-control', 'no-store')
       if (authPath?.startsWith('/api/v1/me/tieba') || authPath?.startsWith('/api/v1/admin/tieba-applications') || authPath?.startsWith('/api/v1/users/')) {
         res.setHeader('cache-control', 'no-store')
       }
