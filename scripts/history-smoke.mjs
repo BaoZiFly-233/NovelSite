@@ -170,8 +170,22 @@ try {
   })
 
   const reader = await context.newPage()
+  // 进度恢复可以晚于清空，但已打开的正文必须在清空前登记，且恢复不重复登记。
+  const slowProgress = Promise.withResolvers()
+  const resumeProgress = Promise.withResolvers()
+  await reader.route(base + '/api/v1/me/progress/b32', async route => {
+    slowProgress.resolve(route.request())
+    await resumeProgress.promise
+    await route.continue()
+  })
+  let views = 0
+  reader.on('request', req => {
+    if (req.url() === base + '/api/v1/chapters/b32-c1/view') views++
+  })
   const view = await holdRequest(reader, '/api/v1/chapters/b32-c1/view', () => reader.goto('/read/b32/b32-c1'))
   assert.equal(view.request().method(), 'POST')
+  const progress = await slowProgress.promise
+  assert.equal(progress.method(), 'GET')
   const pendingPin = await holdRequest(shelf, '/api/v1/me/shelf/b1', () => pin.click())
   assert.equal(pendingPin.request().method(), 'PATCH')
   assert.equal(new URL(pendingPin.request().url()).searchParams.get('pinned'), 'true')
@@ -181,10 +195,11 @@ try {
   await shelf.getByRole('button', { name: '清空阅读历史' }).click()
   await shelf.getByRole('button', { name: '确认清空' }).click()
   // 第 32 本尚未写入。清空排队后立即放行阅读，不能等 DELETE 返回再放行。
-  await shelf.waitForFunction(async () => {
+  const waitForHistoryQueue = () => shelf.waitForFunction(async () => {
     const { held, pending } = await navigator.locks.query()
     return [held, pending].every(locks => locks.some(lock => lock.name === 'novelsite:reading-history'))
   })
+  await waitForHistoryQueue()
   const [viewed, cleared] = await Promise.all([
     reader.waitForResponse(res => res.request() === view.request()),
     shelf.waitForResponse(res => res.url() === base + history && res.request().method() === 'DELETE'),
@@ -193,6 +208,12 @@ try {
   assert.equal(viewed.status(), 200)
   assert.equal(cleared.status(), 200)
   assert.equal((await cleared.json()).data.deleted, 32)
+  await Promise.all([
+    reader.waitForResponse(res => res.request() === progress),
+    resumeProgress.resolve(),
+  ])
+  await reader.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(views, 1)
   const remaining = await request.get(history, { maxRedirects: 0 })
   assert.equal(remaining.status(), 200)
   const { data, meta } = await remaining.json()
@@ -220,11 +241,32 @@ try {
   assert.doesNotMatch(await card.innerText(), readingMarks)
   await Promise.all([home.close(), detail.close(), reader.close()])
 
+  // 反向顺序：先确认清空，再打开的章节要在锁释放后正常写入。
+  await visit(2)
+  await shelf.reload()
+  await shelf.getByRole('tab', { name: '历史', exact: true }).click()
+  await shelf.getByRole('button', { name: '清空阅读历史' }).click()
+  const clearing = await holdRequest(shelf, history, () => shelf.getByRole('button', { name: '确认清空' }).click())
+  assert.equal(clearing.request().method(), 'DELETE')
+  const nextReader = await context.newPage()
+  await nextReader.goto('/read/b1/b1-c1')
+  await waitForHistoryQueue()
+  const [newView, deleted] = await Promise.all([
+    nextReader.waitForResponse(res => res.url() === base + '/api/v1/chapters/b1-c1/view'),
+    shelf.waitForResponse(res => res.request() === clearing.request()),
+    clearing.continue(),
+  ])
+  assert.equal(deleted.status(), 200)
+  assert.equal((await deleted.json()).data.deleted, 1)
+  assert.equal(newView.status(), 200)
+  const afterClear = await request.get(history, { maxRedirects: 0 })
+  assert.deepEqual((await afterClear.json()).data.map(item => item.chapterId), ['b1-c1'])
+  await nextReader.close()
+
   const other = await browser.newContext({ baseURL: base })
   const account = await register(other.request)
   await post(other.request, 'chapters/b32-c1/view')
   await other.close()
-  await visit(1)
   await page.reload()
   await text('共 1 条记录')
   const releaseLogout = await holdSearch(title)
