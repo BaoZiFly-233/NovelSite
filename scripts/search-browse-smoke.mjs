@@ -33,11 +33,22 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   const input = page.getByRole('searchbox', { name: '站内搜索' })
   const link = page.getByRole('link', { name: '在书库查看全部', exact: true })
-  const cards = page.locator('main [data-book-card] [data-book-id]')
-  const ids = () => cards.evaluateAll(items => items.map(item => item.dataset.bookId))
+  const cardSelector = 'main [data-book-card] [data-book-id]'
+  async function checkCards(expectedIds) {
+    // 地址可能先于路由内容提交。等新页的书卡落入 DOM 后再核对整页顺序。
+    await page.waitForFunction(({ selector, ids }) => {
+      const items = document.querySelectorAll(selector)
+      return items.length === ids.length && items[0]?.dataset.bookId === ids[0]
+    }, { selector: cardSelector, ids: expectedIds })
+    assert.deepEqual(await page.locator(cardSelector).evaluateAll(items => items.map(item => item.dataset.bookId)), expectedIds)
+  }
   const browse = async (q, sort, number = '1') => {
     await page.waitForURL(url => url.pathname === '/browse' && url.searchParams.get('q') === q &&
       url.searchParams.get('sort') === sort && (url.searchParams.get('page') ?? '1') === number)
+    if (q === query) {
+      await page.getByRole('navigation', { name: '分页', exact: true })
+        .locator('a[aria-current="page"]').filter({ hasText: new RegExp('^' + number + '$') }).waitFor()
+    }
     assert.equal(await page.getByRole('searchbox', { name: '在书库中搜索' }).inputValue(), q)
   }
   const submit = async q => {
@@ -53,25 +64,27 @@ try {
   await link.waitFor()
   const href = await link.getAttribute('href')
   assert.ok(html.includes(`href="${href.replaceAll('&', '&amp;')}"`), '服务端首屏缺少书库链接')
-  assert.deepEqual(await ids(), expected.slice(0, 24))
+  await checkCards(expected.slice(0, 24))
   await link.press('Enter')
   await browse(query, 'hot')
-  assert.deepEqual(await ids(), expected.slice(0, 24))
+  await checkCards(expected.slice(0, 24))
   await page.getByRole('link', { name: '下一页' }).click()
   await browse(query, 'hot', '2')
-  assert.deepEqual(await ids(), expected.slice(24))
+  await checkCards(expected.slice(24))
   await page.getByRole('combobox', { name: '作品排序' }).click()
   await page.getByRole('option', { name: '评分', exact: true }).click()
   await browse(query, 'rating')
-  assert.deepEqual(await ids(), (await catalog(query, 'rating')).slice(0, 24))
+  await checkCards((await catalog(query, 'rating')).slice(0, 24))
   await page.goBack()
   await browse(query, 'hot', '2')
+  await checkCards(expected.slice(24))
   await page.goBack()
   await browse(query, 'hot')
+  await checkCards(expected.slice(0, 24))
   await page.goBack()
   await page.waitForURL(original)
   assert.equal(await input.inputValue(), query)
-  assert.deepEqual(await ids(), expected.slice(0, 24))
+  await checkCards(expected.slice(0, 24))
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
@@ -81,7 +94,8 @@ try {
   await link.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await submit(exact)
-  assert.deepEqual(await ids(), await catalog(exact))
+  await link.waitFor({ state: 'detached' })
+  await checkCards(await catalog(exact))
   assert.equal(await link.count(), 0)
 
   // 样例没有含 URL 保留字符的书名。仅这次搜索借用满页结果，书库仍处理实际关键词。
