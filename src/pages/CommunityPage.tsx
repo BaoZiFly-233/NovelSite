@@ -1,7 +1,7 @@
 import { Bookmark, ListPlus, Search, ThumbsUp, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useOpened } from '@/hooks/use-opened'
-import { useLocation, useNavigate, useNavigation, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useNavigation, useNavigationType, useSearchParams } from 'react-router'
 
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeading } from '@/components/common/PageHeading'
@@ -39,14 +39,20 @@ function communityUrl({ q, sort, page = 1, list }: Partial<ListFilters> & { list
 function BookListSearch({ q, sort, pendingQuery }: { q: string; sort?: string; pendingQuery: boolean }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const navigationType = useNavigationType()
   const field = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
-  // 同一路由翻页或前进后退时，保留输入焦点，恢复该条历史记录中的搜索词。
+  const submitted = useRef<string | null>(null)
   useEffect(() => {
+    const value = submitted.current
+    submitted.current = null
+    // 本次搜索返回时保留提交后的新输入，前进后退仍恢复历史记录中的搜索词。
+    if (navigationType === 'PUSH' && value?.trim() === q && field.current?.value !== value) return
     if (field.current) field.current.value = q
-  }, [location.key, q])
+  }, [location.key, navigationType, q])
 
   function clearSearch() {
+    submitted.current = null
     if (field.current) {
       field.current.value = ''
       field.current.focus()
@@ -63,7 +69,9 @@ function BookListSearch({ q, sort, pendingQuery }: { q: string; sort?: string; p
       onSubmit={event => {
         event.preventDefault()
         if (composing.current) return
-        navigate(communityUrl({ q: field.current?.value.trim(), sort }))
+        const value = field.current?.value ?? ''
+        submitted.current = value
+        navigate(communityUrl({ q: value.trim(), sort }))
       }}>
       <Input ref={field} type="search" name="q" defaultValue={q}
         aria-label="搜索书单标题或简介" placeholder="搜索书单标题或简介"

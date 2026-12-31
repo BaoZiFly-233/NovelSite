@@ -73,14 +73,14 @@ try {
   const link = name => page.getByRole('link', { name, exact: true })
   const cards = page.locator('main [id^="list-"]')
   const ids = () => cards.evaluateAll(nodes => nodes.map(node => node.id.slice(5)))
-  const check = async (q, sort, number = 1) => {
+  const check = async (q, sort, number = 1, expectedInput = q) => {
     const params = { ...(q && { q }), sort, ...(number > 1 && { page: String(number) }) }
     await page.waitForURL(url => url.pathname === '/community' && !url.hash &&
       Object.entries(params).every(([key, value]) => url.searchParams.get(key) === value) &&
       url.searchParams.size === Object.keys(params).length)
     const { data } = await lists(params)
-    await page.waitForFunction(q => document.querySelector('main input[name="q"]')?.value === q, q)
-    assert.equal(await input.inputValue(), q)
+    await page.waitForFunction(value => document.querySelector('main input[name="q"]')?.value === value, expectedInput)
+    assert.equal(await input.inputValue(), expectedInput)
     assert.equal(await link({ new: '最新', saves: '收藏最多', hot: '热门' }[sort]).getAttribute('aria-current'), 'page')
     assert.deepEqual(await ids(), data.map(list => list.id))
   }
@@ -176,6 +176,33 @@ try {
   await check(special, 'saves')
   await input.press('Escape')
   await check('', 'saves')
+
+  // 首次搜索返回时只更新结果，继续输入的词仍可直接回车提交。
+  const release = Promise.withResolvers()
+  await page.route(isSearch, async route => {
+    const response = await route.fetch({ maxRedirects: 0 })
+    await release.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  try {
+    await Promise.all([
+      page.waitForRequest(req => isSearch(new URL(req.url()))),
+      submit(special),
+    ])
+    await loading.waitFor({ state: 'attached' })
+    await input.fill(query)
+  } finally {
+    release.resolve()
+  }
+  await loading.waitFor({ state: 'detached' })
+  await check(special, 'saves', 1, query)
+  assert.ok(await input.evaluate(field => field === document.activeElement))
+  await page.keyboard.press('Enter')
+  await check(query, 'saves')
+  await page.goBack()
+  await check(special, 'saves')
+  await page.goForward()
+  await check(query, 'saves')
 
   // 已在当前页的锚点只定位卡片。指向结果外的书单时，才按 ID 单独加载。
   const legacy = '/community?' + new URLSearchParams({ q: special, sort: 'new' }) + '#list-'
