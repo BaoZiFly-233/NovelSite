@@ -11,6 +11,7 @@ export function noticeTypesFor(filter: string): readonly NoticeType[] | undefine
   if (notificationTypes.includes(filter as NoticeType)) return [filter as NoticeType]
 }
 export const retentionDays = [0, 7, 30, 90, 180] as const
+export const noticeSearchLimit = 100
 export interface NoticePage<Item> {
   items: Item[]
   total: number
@@ -25,4 +26,10 @@ export interface NoticeSelection {
   unread: boolean
   except: string[]
 }
-export type NoticeBatch = { action: 'read' | 'unread' | 'delete' } & ({ ids: string[] } | { selection: NoticeSelection })
+type NoticeTargets<S = NoticeSelection> = { ids: string[]; selection?: never } | { selection: S; ids?: never }
+export type NoticeSearchTargets = NoticeTargets<NoticeSelection & ({ unread: false } | { unreadVersion: number })>
+// 旧版服务端只识别顶层 ids / selection，不能让它把搜索范围误解为全部。
+export type NoticeBatch = { action: 'read' | 'unread' | 'delete' } & (
+  | (NoticeTargets & { search?: never })
+  | { search: NoticeSearchTargets & { q: string }; ids?: never; selection?: never }
+)

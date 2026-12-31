@@ -129,6 +129,10 @@ pnpm test:browser
 
 书架用例在同一会话打开两个标签页，一边填写分组，另一边保存阅读状态和静音。第一边必须保留未提交分组并同步其他字段，保存后另一页和刷新后的书架均须显示三项结果。`scripts/editorial-smoke.mjs` 与 `scripts/inbox-smoke.mjs` 由浏览器主脚本调用，分别验证双审发布、客服回复及跨页通知选择。
 
+### 通知内检索专项
+
+在本机 `fixtures` 预览上运行 `pnpm test:browser:notifications`。核对输入法、空结果、重试和乱序、搜索词不进 URL、全选排除、确认期间的新通知、跨标签页范围变化、SSE 未读计数和换号。`pnpm server:test` 另验证字面匹配、账号隔离、无效批次拒绝及未读版本冲突。
+
 ### 阅读书签专项
 
 构建后启动 `pnpm preview:isolated` 的内置测试库，在另一终端执行 `pnpm test:browser:bookmarks`。测试使用独立注册的读者和浏览器上下文，只接受本机回环地址和 `fixtures` 标记。自定义地址与浏览器沿用下方笔记专项的环境变量。

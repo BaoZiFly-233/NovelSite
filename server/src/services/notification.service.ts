@@ -1,6 +1,6 @@
 import { afterCommit, all, get, run, transaction } from '../db/client.ts'
-import { noticeGroups, noticeTypesFor, notificationTypes, type NoticePage, type NoticeType } from '../../../shared/contracts/notifications.ts'
-import { HttpError } from '../lib/http.ts'
+import { noticeGroups, noticeSearchLimit, noticeTypesFor, notificationTypes, type NoticePage, type NoticeType } from '../../../shared/contracts/notifications.ts'
+import { bodyObject, HttpError } from '../lib/http.ts'
 import { emit } from '../lib/sse.ts'
 import { nowIso, uid } from '../lib/utils.ts'
 import type { AuthUser } from '../types.ts'
@@ -298,15 +298,29 @@ function noticeFilter(type: unknown, conditions: string[], params: unknown[]) {
   params.push(...types)
 }
 
-export function listNotifications(
-  userId: string,
-  opts: { type?: string; unread?: boolean; page: number; pageSize: number; offset: number; through?: number },
-): { items: NotificationDto[]; total: number } {
+// 列表、计数和跨页操作共用同一范围。批量操作不能因无效搜索词退化为操作全部。
+function noticeScope(userId: string, opts: { type: unknown; unread?: boolean; through?: number; q?: unknown }) {
   const where = ['user_id = ?']
   const params: unknown[] = [userId]
-  if (opts.type) noticeFilter(opts.type, where, params)
+  noticeFilter(opts.type, where, params)
   if (opts.unread) where.push('is_read = 0')
   if (opts.through !== undefined) { where.push('(SELECT sequence FROM notice_order WHERE notice_id=notifications.id)<=?'); params.push(opts.through) }
+  if (opts.q !== undefined) {
+    const q = typeof opts.q === 'string' ? opts.q.trim() : ''
+    if (!q || q.length > noticeSearchLimit || q.includes('\0')) {
+      throw new HttpError(400, `请填写 1 至 ${noticeSearchLimit} 字的通知搜索词`, 'INVALID_NOTICE_QUERY')
+    }
+    where.push('(instr(lower(title), lower(?)) > 0 OR instr(lower(content), lower(?)) > 0)')
+    params.push(q, q)
+  }
+  return { where, params }
+}
+
+export function listNotifications(
+  userId: string,
+  opts: { type?: string; unread?: boolean; page: number; pageSize: number; offset: number; through?: number; q?: string },
+): { items: NotificationDto[]; total: number } {
+  const { where, params } = noticeScope(userId, { ...opts, type: opts.type ?? 'all' })
   const clause = where.join(' AND ')
   const total = Number(get<{ n: number }>(`SELECT COUNT(*) AS n FROM notifications WHERE ${clause}`, ...params)?.n ?? 0)
   const rows = all<NotificationRow>(
@@ -341,38 +355,43 @@ export function noticePage(userId: string, opts: Parameters<typeof listNotificat
 }
 
 export function batchNotifications(userId: string, input: Record<string,unknown>) {
-  const { ids,action,selection } = input
+  const { action, search } = input
   let expectedVersion: number | undefined
   const invalid = new HttpError(400,'请重新选择需要操作的通知','INVALID_SELECTION')
-  if (!['read','unread','delete'].includes(String(action)) || typeof action !== 'string') throw invalid
-  const conditions = ['user_id=?']
-  const params: unknown[] = [userId]
+  if (typeof action !== 'string' || !['read','unread','delete'].includes(action)) throw invalid
+  // 检索批次与旧批次互斥，搜索词缺失或位置错误时不能放宽范围。
+  if (input.q !== undefined || (search !== undefined && (input.ids !== undefined || input.selection !== undefined))) throw invalid
+  const { ids, selection, q } = search === undefined ? input : bodyObject(search)
+  if (search !== undefined && q === undefined) throw invalid
+  let scope: ReturnType<typeof noticeScope>
   const list = (values: unknown) => {
     if (!Array.isArray(values) || values.length > 1000 || values.some(id => typeof id !== 'string' || !id || id.length>128)) throw invalid
     return JSON.stringify(values)
   }
   if (ids !== undefined && selection === undefined) {
     if (!Array.isArray(ids) || !ids.length) throw invalid
-    conditions.push('id IN (SELECT value FROM json_each(?))')
-    params.push(list(ids))
+    scope = noticeScope(userId, { type: 'all', q })
+    scope.where.push('id IN (SELECT value FROM json_each(?))')
+    scope.params.push(list(ids))
   } else if (ids === undefined && selection && typeof selection === 'object') {
-    const { through,type,unread,except } = selection as Record<string,unknown>
+    const { through, type, unread, except, unreadVersion: version, q: misplaced } = bodyObject(selection)
+    if (misplaced !== undefined) throw invalid
     if (typeof through !== 'number' || !Number.isSafeInteger(through) || through < 1 || typeof unread !== 'boolean') throw invalid
-    noticeFilter(type, conditions, params)
+    scope = noticeScope(userId, { type, unread, through, q })
     if (unread) {
-      const version = (selection as Record<string,unknown>).unreadVersion
+      if (search !== undefined && version === undefined) throw invalid
       if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0)) throw invalid
       expectedVersion = version
-      conditions.push('is_read=0')
     }
-    conditions.push('(SELECT sequence FROM notice_order WHERE notice_id=notifications.id)<=? AND id NOT IN (SELECT value FROM json_each(?))')
-    params.push(through,list(except))
+    scope.where.push('id NOT IN (SELECT value FROM json_each(?))')
+    scope.params.push(list(except))
   } else throw invalid
+  const { where, params } = scope
   return transaction(() => {
     if (expectedVersion !== undefined && expectedVersion !== unreadVersion(userId)) {
       throw new HttpError(409, '未读范围已变化，请核对后重新选择', 'NOTICE_SELECTION_CHANGED')
     }
-    const clause = conditions.join(' AND ')
+    const clause = where.join(' AND ')
     const result = action === 'delete' ? run('DELETE FROM notifications WHERE ' + clause,...params)
       : run('UPDATE notifications SET is_read=?,read_at=? WHERE ' + clause + ' AND is_read!=?',Number(action==='read'),action==='read' ? nowIso() : null,...params,Number(action==='read'))
     return { changed:Number(result.changes), unread:unreadCount(userId) }

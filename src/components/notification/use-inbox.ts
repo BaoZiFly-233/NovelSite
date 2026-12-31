@@ -1,36 +1,50 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmation } from '@/components/ui/use-confirmation'
 import { ApiError, apiRequest, getApiToken } from '@/lib/api'
 import { notifyInboxChange, useNotificationService } from '@/services/notification.service'
 import type { Notification } from '@/types'
-import { noticeTypesFor, type NoticeBatch, type NoticeFilter, type NoticePage } from '../../../shared/contracts/notifications'
+import { noticeTypesFor, type NoticeBatch, type NoticeFilter, type NoticePage, type NoticeSearchTargets } from '../../../shared/contracts/notifications'
 
 const pageSize = 20
+
+// SQLite 的 lower() 只折叠 ASCII 字母，实时提醒与服务端检索保持一致。
+function lower(text: string) {
+  return text.replace(/[A-Z]/g, letter => letter.toLowerCase())
+}
 
 export function useInbox() {
   const { ask, confirmation } = useConfirmation()
   const [filter, setFilter] = useState<NoticeFilter>('all')
   const [unread, setUnread] = useState(false)
+  const [input, setInput] = useState('')
+  const [composing, setComposing] = useState(false)
+  const [debouncing, setDebouncing] = useState(false)
+  const q = input.trim()
+  const searching = !!q || composing
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [data, setData] = useState<NoticePage<Notification>>()
+  const [counts, setCounts] = useState<Record<string, number>>({})
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState(new Set<string>())
   const [all, setAll] = useState(false)
-  const [snapshot, setSnapshot] = useState<{ through: number; unreadVersion: number }>()
+  const [snapshot, setSnapshot] = useState<{ through: number; unreadVersion: number; total: number }>()
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState<{ key: string; error?: string }>()
   const [incoming, setIncoming] = useState(false)
   const version = useNotificationService(state => state.inboxVersion)
   const totalUnread = useNotificationService(state => state.unread)
-  const count = all ? Math.max(0, (data?.total ?? 0) - selected.size) : selected.size
+  const count = all ? Math.max(0, (snapshot?.total ?? 0) - selected.size) : selected.size
   const checked = (id: string) => all !== selected.has(id)
   const pageChecked = !!data?.items.length && data.items.every(item => checked(item.id))
   const key = [page, filter, unread, revision, version].join(':')
-  const loading = loaded?.key !== key
+  const loading = composing || debouncing || loaded?.key !== key
   const error = loading ? undefined : loaded?.error
+  const disabled = busy || loading || !!error
   const reload = () => setRevision(value => value + 1)
+  const confirmationVersion = useRef(0)
+  useLayoutEffect(() => () => { confirmationVersion.current++ }, [key, selected, all, snapshot])
 
   function clear() {
     setSelected(new Set())
@@ -40,24 +54,41 @@ export function useInbox() {
   }
   function reset() {
     clear()
+    setData(undefined)
     setPage(1)
     setIncoming(false)
     reload()
   }
+  function search(value: string, inComposition = composing) {
+    if (busy) return
+    setInput(value)
+    if (q === value.trim() && composing === inComposition) return
+    setComposing(inComposition)
+    setDebouncing(!!value.trim())
+    reset()
+  }
+  useEffect(() => {
+    if (composing || !debouncing) return
+    const timer = window.setTimeout(() => setDebouncing(false), 250)
+    return () => window.clearTimeout(timer)
+  }, [q, composing, debouncing])
+
   const refresh = useEffectEvent(() => {
-    if (!selecting && page === 1 && window.scrollY < 100 && !busy) reload()
+    if (!selecting && page === 1 && (!data || window.scrollY < 100) && !busy) reload()
     else setIncoming(true)
   })
+  const arrivals = useRef(0)
   const receive = useEffectEvent((notice: Notification) => {
+    if (!notice.read) arrivals.current++
     const matches = filter === 'all' || noticeTypesFor(filter)?.includes(notice.type)
-    if (matches && (!unread || !notice.read)) refresh()
-    if (!notice.read) setData(previous => {
-      if (!previous || previous.items.some(item => item.id === notice.id)) return previous
-      const counts = { ...previous.counts }
+    if (!composing && !debouncing && matches && (!unread || !notice.read)
+      && (!q || lower(notice.title).includes(lower(q)) || lower(notice.content).includes(lower(q)))) refresh()
+    if (!notice.read && !data?.items.some(item => item.id === notice.id)) setCounts(previous => {
+      const next = { ...previous }
       for (const type of ['all', notice.type, 'interaction', 'service']) {
-        if (type === 'all' || noticeTypesFor(type)?.includes(notice.type)) counts[type] = (counts[type] ?? 0) + 1
+        if (type === 'all' || noticeTypesFor(type)?.includes(notice.type)) next[type] = (next[type] ?? 0) + 1
       }
-      return { ...previous, counts }
+      return next
     })
   })
   useEffect(() => useNotificationService.subscribe((state, previous) => {
@@ -65,11 +96,17 @@ export function useInbox() {
   }), [])
 
   const scope = useEffectEvent(() => snapshot?.through ?? (incoming ? data?.through : undefined))
-  const accept = useEffectEvent((result: NoticePage<Notification>) => {
-    if (all && unread && snapshot && snapshot.unreadVersion !== result.unreadVersion) {
-      reset()
-      toast('未读范围已变化，请重新选择')
+  const isCurrent = useEffectEvent((requestKey: string) => requestKey === key && !composing && !debouncing)
+  const accept = useEffectEvent((result?: NoticePage<Notification>) => {
+    if (!result) {
+      setLoaded({ key, error: '通知加载失败' })
       return
+    }
+    // 即使上限不变，被排除的通知也可能在另一标签页被删除或移出未读范围。
+    if (snapshot && (snapshot.through !== result.through || snapshot.total !== result.total
+      || (unread && snapshot.unreadVersion !== result.unreadVersion))) {
+      clear()
+      toast(unread ? '未读范围已变化，请重新选择' : '通知范围已变化，请重新选择')
     }
     if (page > 1 && !result.items.length) {
       setPage(Math.max(1, Math.ceil(result.total / pageSize)))
@@ -77,20 +114,40 @@ export function useInbox() {
     }
     setData(result)
     setLoaded({ key })
-    useNotificationService.setState({ unread: result.counts.all ?? 0 })
+    return result.counts
   })
   useEffect(() => {
+    if (composing || debouncing) return
     const controller = new AbortController()
     const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize), type: filter, unread: unread ? '1' : '0' })
     const through = scope()
     if (through !== undefined) query.set('through', String(through))
-    void apiRequest<NoticePage<Notification>>('notifications/inbox?' + query, 'GET', undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) accept(result)
-    }).catch(reason => {
-      if (!controller.signal.aborted) setLoaded({ key, error: reason.message || '通知加载失败' })
-    })
+    const path = q ? 'notifications/inbox/search?' : 'notifications/inbox?'
+    const { signal } = controller
+    async function load() {
+      let before = arrivals.current
+      const result = await apiRequest<NoticePage<Notification>>(path + query, q ? 'POST' : 'GET', q ? { q } : undefined, signal).catch(() => undefined)
+      if (signal.aborted || !isCurrent(key)) return
+      let counts = accept(result)
+      if (!counts) return
+      // 无法判断响应是否已包含在途消息。保留实时计数，只补查全局和分类未读数。
+      while (before !== arrivals.current) {
+        before = arrivals.current
+        try {
+          const fresh = await apiRequest<{ byType: Record<string, number> }>('notifications/counts', 'GET', undefined, signal)
+          if (signal.aborted || !isCurrent(key)) return
+          counts = fresh.byType
+        } catch {
+          // 补查失败不影响已加载的列表，下一次列表请求会重新校准计数。
+          return
+        }
+      }
+      setCounts(counts)
+      useNotificationService.setState({ unread: counts.all ?? 0 })
+    }
+    void load()
     return () => controller.abort()
-  }, [page, filter, unread, key])
+  }, [page, filter, unread, q, composing, debouncing, key])
 
   function toggle(ids: string[], select: boolean) {
     const next = new Set(selected)
@@ -102,7 +159,7 @@ export function useInbox() {
     setSelected(next)
   }
   async function change(batch: NoticeBatch | 'clear-read') {
-    if (busy) return
+    if (disabled || (batch === 'clear-read' && searching)) return
     const token = getApiToken()
     setBusy(true)
     try {
@@ -120,28 +177,42 @@ export function useInbox() {
       toast.error(failure instanceof Error ? failure.message : '操作未确认，请刷新核对')
     } finally { setBusy(false) }
   }
+  function confirmChange(details: Parameters<typeof ask>[0], result: NoticeBatch | 'clear-read') {
+    const token = getApiToken()
+    const before = confirmationVersion.current
+    ask(details, () => {
+      if (token !== getApiToken()) return
+      if (before !== confirmationVersion.current) return toast('通知范围已变化，请重新选择')
+      void change(result)
+    })
+  }
+  function inScope(action: NoticeBatch['action'], targets: NoticeSearchTargets): NoticeBatch {
+    return q ? { action, search: { q, ...targets } } : { action, ...targets }
+  }
   function batch(action: NoticeBatch['action'], every = false) {
-    if (!data) return
-    const result: NoticeBatch = every || all ? {
-      action, selection: { type: filter, unread, through: snapshot?.through ?? data.through,
+    if (disabled || !data?.total || (every ? selecting : !count)) return
+    const result = inScope(action, every || all ? {
+      selection: { type: filter, unread, through: snapshot?.through ?? data.through,
         unreadVersion: snapshot?.unreadVersion ?? data.unreadVersion, except: every ? [] : [...selected] },
-    } : { action, ids: [...selected] }
-    if (action === 'delete') ask({ title: '删除通知？', description: '将永久删除所选的 ' + count + ' 条通知。', action: '确认删除', destructive: true }, () => void change(result))
+    } : { ids: [...selected] })
+    if (action === 'delete') confirmChange({ title: '删除通知？', description: '将永久删除' + (q ? '搜索结果中' : '') + '所选的 ' + count + ' 条通知。', action: '确认删除', destructive: true }, result)
     else void change(result)
   }
   return {
-    filter, unread, page, data, totalUnread, selecting, count, checked, pageChecked, all, toggle, confirmation, incoming,
-    busy, loading, error, disabled: busy || loading || !!error, batch, reset, setPage,
+    input, search, searching, composing, filter, unread, page, data, counts, totalUnread, selecting, count, checked, pageChecked, all, toggle, confirmation, incoming,
+    busy, loading, error, disabled, batch, reset, retry: reload, setPage,
     pages: Math.max(1, Math.ceil((data?.total ?? 0) / pageSize)),
     choose: (value: NoticeFilter) => { setFilter(value); reset() },
     showUnread: (value: boolean) => { setUnread(value); reset() },
-    read: (id: string) => void change({ action: 'read', ids: [id] }),
-    clearRead: () => ask({ title: '清除全部已读通知？', description: '所有分类的已读通知都将删除，未读通知会保留。', action: '清除已读', destructive: true }, () => void change('clear-read')),
+    read: (id: string) => void change(inScope('read', { ids: [id] })),
+    clearRead: () => {
+      if (!disabled && !searching && !selecting) confirmChange({ title: '清除全部已读通知？', description: '所有分类的已读通知都将删除，未读通知会保留。', action: '清除已读', destructive: true }, 'clear-read')
+    },
     select: () => {
       if (selecting) clear()
       else if (data) {
         setSelecting(true)
-        setSnapshot({ through: data.through, unreadVersion: data.unreadVersion })
+        setSnapshot({ through: data.through, unreadVersion: data.unreadVersion, total: data.total })
       }
     },
     selectAll: () => { setSelected(new Set()); setAll(true) },

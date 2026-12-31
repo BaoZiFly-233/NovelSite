@@ -1,7 +1,7 @@
 import { get } from '../db/client.ts'
 import { notificationTypes, retentionDays } from '../../../shared/contracts/notifications.ts'
-import { HttpError, paginated, type Router } from '../lib/http.ts'
-import { body, page, param, query, user } from '../lib/params.ts'
+import { HttpError, paginated, type Context, type Router } from '../lib/http.ts'
+import { body, page, param, query, searchQuery, user } from '../lib/params.ts'
 import { subscribe } from '../lib/sse.ts'
 import { consumeStreamTicketWithSession, issueStreamTicket } from '../lib/stream-tickets.ts'
 import { extractBearer } from '../lib/auth.ts'
@@ -20,6 +20,16 @@ import {
   unreadCount,
   updatePrefs,
 } from '../services/notification.service.ts'
+
+function inbox(ctx: Context, q?: string) {
+  return noticePage(user(ctx).id, {
+    ...page(ctx, 20),
+    type: query(ctx, 'type'),
+    unread: query(ctx, 'unread') === '1',
+    through: ctx.query.has('through') ? Number(query(ctx, 'through')) : undefined,
+    q,
+  })
+}
 
 export function registerNotificationRoutes(router: Router): void {
   router.get('/api/v1/notifications', (ctx) => {
@@ -40,8 +50,10 @@ export function registerNotificationRoutes(router: Router): void {
     return { unread: counts.all, byType: counts }
   }, { summary: '未读通知分类计数', auth: true, tags: ['notifications'] })
 
-  router.get('/api/v1/notifications/inbox',ctx => noticePage(user(ctx).id,{ ...page(ctx,20), type:query(ctx,'type'),unread:query(ctx,'unread')==='1',
-    through:ctx.query.has('through') ? Number(query(ctx,'through')) : undefined }),{ auth:true,summary:'分页通知与全量未读数',tags:['notifications'] })
+  router.get('/api/v1/notifications/inbox', ctx => inbox(ctx),
+    { auth: true, summary: '分页通知与全量未读数', tags: ['notifications'] })
+  router.post('/api/v1/notifications/inbox/search', ctx => inbox(ctx, searchQuery(ctx, 'INVALID_NOTICE_QUERY').trim() || undefined),
+    { auth: true, summary: '搜索本人通知标题与正文（JSON 正文传入 q）', tags: ['notifications'] })
   router.post('/api/v1/notifications/batch',ctx => batchNotifications(user(ctx).id,body(ctx)),{ auth:true,summary:'批量已读、未读或删除',tags:['notifications'] })
 
   router.post('/api/v1/notifications/stream-ticket', (ctx) => {

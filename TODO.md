@@ -22,7 +22,7 @@
   - 两个窗口分别修改同一稿件，较晚保存的窗口可对照双方版本。取消不写入，超长章节显示简化比较提示。
 - [ ] **书架未读与修订筛选**。把[书架](src/pages/ShelfPage.tsx)已有的未读、修订提示加入组合筛选。先明确没有逐章阅读记录时的统计含义。
   - 叠加分组、标签和阅读状态后仍保留置顶顺序。未取得统计的作品不会被误标为「已追平」。
-- [ ] **通知内检索**。在[收件箱](src/components/notification/use-inbox.ts)按标题和内容查找，列表与[批量操作](server/src/services/notification.service.ts)共用筛选范围。
+- [x] **通知内检索**。在[收件箱](src/components/notification/use-inbox.ts)按标题和内容查找，列表与[批量操作](server/src/services/notification.service.ts)共用筛选范围。
   - 跨页全选后排除一条，再收到一条新通知。批量已读或删除时，排除项、新消息、其他账号和未命中记录均不受影响。
 
 每一项独立提交，按[测试矩阵](docs/testing.md)复核。涉及历史和个人内容的测试仅使用隔离数据。
