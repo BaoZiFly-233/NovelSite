@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError, apiRequest, getApiToken } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -6,30 +6,27 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import type { Outline, OutlineChapter } from '../../shared/contracts/outline'
-import { paragraphDiff } from '@/lib/paragraph-diff'
 import { useConfirmation } from '@/components/ui/use-confirmation'
 import { SubmitButton } from './SubmissionTools'
 import { IllustrationEditor } from './IllustrationEditor'
-import { IllustrationChanges } from '@/components/book/IllustratedText'
+import { ManuscriptComparison, type Manuscript } from '@/components/book/ManuscriptComparison'
 import { moveArt } from '../../shared/contracts/illustrations'
-import type { Illustration } from '../../shared/contracts/reader'
 
-interface Manuscript { id: string; title: string; content: string; updatedAt: string; illustrations?: Illustration[] }
+interface SavedChapter extends Manuscript { id: string; updatedAt: string }
 interface Revision { id: string; title: string; updatedAt: string; size: number }
 
 export function ChapterHistory({ bookId, review }: { bookId: string; review: boolean }) {
   const { ask, confirmation } = useConfirmation()
   const [chapters, setChapters] = useState<OutlineChapter[]>([])
   const [chapterId, setChapterId] = useState('')
-  const [current, setCurrent] = useState<Manuscript | null>(null)
+  const [current, setCurrent] = useState<SavedChapter | null>(null)
   const [versions, setVersions] = useState<Revision[]>([])
-  const [selected, setSelected] = useState<Manuscript | null>(null)
-  const [edit, setEdit] = useState<Pick<Manuscript, 'title' | 'content' | 'illustrations'> | null>(null)
+  const [selected, setSelected] = useState<SavedChapter | null>(null)
+  const [edit, setEdit] = useState<Manuscript | null>(null)
   const [uploading, setUploading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [session] = useState(getApiToken)
-  const diff = useMemo(() => current && selected ? paragraphDiff(selected.content, current.content) : [], [current, selected])
 
   const refresh = useCallback(async (targetId: string) => {
     if (!targetId || session !== getApiToken()) return
@@ -37,7 +34,7 @@ export function ChapterHistory({ bookId, review }: { bookId: string; review: boo
     setError('')
     try {
       const [manuscript, history] = await Promise.all([
-        apiRequest<Manuscript>(`creator/chapters/${targetId}`),
+        apiRequest<SavedChapter>(`creator/chapters/${targetId}`),
         apiRequest<Revision[]>(`creator/chapters/${targetId}/versions`),
       ])
       if (session === getApiToken()) { setCurrent(manuscript); setVersions(history); setSelected(null); setEdit(null) }
@@ -63,7 +60,7 @@ export function ChapterHistory({ bookId, review }: { bookId: string; review: boo
     setBusy(true)
     setError('')
     try {
-      const snapshot = await apiRequest<Manuscript>(`creator/chapters/${chapterId}/versions/${version.id}`)
+      const snapshot = await apiRequest<SavedChapter>(`creator/chapters/${chapterId}/versions/${version.id}`)
       if (session === getApiToken()) setSelected({ ...snapshot, id: version.id })
     } catch (err) { setError(err instanceof Error ? err.message : '读取修订版本失败') }
     finally { setBusy(false) }
@@ -84,7 +81,7 @@ export function ChapterHistory({ bookId, review }: { bookId: string; review: boo
     setBusy(true)
     setError('')
     try {
-      const restored = await apiRequest<Manuscript>(`creator/chapters/${chapterId}/versions/${selected.id}/restore`, 'POST', { baseVersion: current.updatedAt })
+      const restored = await apiRequest<SavedChapter>(`creator/chapters/${chapterId}/versions/${selected.id}/restore`, 'POST', { baseVersion: current.updatedAt })
       if (session !== getApiToken()) return
       setCurrent(restored)
       setSelected(null)
@@ -149,14 +146,9 @@ export function ChapterHistory({ bookId, review }: { bookId: string; review: boo
       <Button size="xs" variant={selected?.updatedAt === version.updatedAt ? 'secondary' : 'ghost'} disabled={busy} onClick={() => void compare(version)}>对比</Button>
     </div>)}</div> : current && <p className="mt-2 text-sm text-muted-foreground">暂无历史修订；后续编辑时会自动留档。</p>}
     {selected && current && <div className="mt-3 rounded-md border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">修订对比：{selected.title} → {current.title}</p>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">修订对比</p>
         <Button size="xs" disabled={busy || !!edit} onClick={() => void restore()}>{review ? '载入为修订草稿' : '恢复此版本'}</Button></div>
-      <IllustrationChanges previous={selected.illustrations} next={current.illustrations} />
-      <div className="mt-2 max-h-80 space-y-1 overflow-auto">
-        {diff.map((change, index) => <p key={`${index}-${change.kind}`} className={`rounded px-2 py-1 text-sm whitespace-pre-wrap ${change.kind === 'added' ? 'bg-green-500/10 text-green-800 dark:text-green-300' : change.kind === 'removed' ? 'bg-red-500/10 text-red-800 line-through dark:text-red-300' : 'text-muted-foreground'}`}>
-          <span className="mr-2 font-mono">{change.kind === 'added' ? '+' : change.kind === 'removed' ? '−' : ' '}</span>{change.text}
-        </p>)}
-      </div>
+      <ManuscriptComparison key={selected.id} before={selected} after={current} labels={['历史修订', '当前章节']} fullText="both" />
     </div>}
   </section>
 }

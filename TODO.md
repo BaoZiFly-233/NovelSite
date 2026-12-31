@@ -18,7 +18,7 @@
 
 ## P2 · 降低整理和创作成本
 
-- [ ] **草稿冲突对照**。在[写作页](src/pages/ChapterEditor.tsx)和[恢复工具](src/pages/DraftTools.tsx)复用[章节历史](src/pages/ChapterHistory.tsx)的段落与插图比较。选择版本前先看标题、正文和插图变化。
+- [x] **草稿冲突对照**。在[写作页](src/pages/ChapterEditor.tsx)和[恢复工具](src/pages/DraftTools.tsx)复用[章节历史](src/pages/ChapterHistory.tsx)的段落与插图比较。选择版本前先看标题、正文和插图变化。
   - 两个窗口分别修改同一稿件，较晚保存的窗口可对照双方版本。取消不写入，超长章节显示简化比较提示。
 - [ ] **书架未读与修订筛选**。把[书架](src/pages/ShelfPage.tsx)已有的未读、修订提示加入组合筛选。先明确没有逐章阅读记录时的统计含义。
   - 叠加分组、标签和阅读状态后仍保留置顶顺序。未取得统计的作品不会被误标为「已追平」。
