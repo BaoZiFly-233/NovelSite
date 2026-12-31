@@ -30,6 +30,7 @@
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:browser:notes": "node scripts/shelf-notes-smoke.mjs",
     "test:browser:bookmarks": "node scripts/bookmarks-smoke.mjs",
+    "test:browser:creator": "node scripts/creator-filter-smoke.mjs",
     "test:browser:v2": "node scripts/v2-browser-smoke.mjs",
     "hf": "node scripts/hf-cli.mjs"
   },

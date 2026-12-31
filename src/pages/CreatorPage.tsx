@@ -1,9 +1,9 @@
-import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine } from 'lucide-react'
+import { BarChart3, BookPlus, Eye, FileText, Megaphone, PenLine, Search, X } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeading } from '@/components/common/PageHeading'
 import { MaterialButton } from '@/components/ui/material-button'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PanelSelect } from '@/components/ui/panel-select'
+import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import type { CategorySetting } from '../../shared/contracts/curation'
@@ -179,40 +180,7 @@ function Workspace({ userId }: { userId: string }) {
               }
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
-              {myBooks.map((b) => (
-                <div key={b.id} data-book-card="" className="flex gap-3.5 rounded-lg border border-border/70 bg-card p-4">
-                  <BookCover book={b} size="sm" zoom />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Link to={`/book/${b.id}`} className="truncate text-base font-bold hover:text-primary">
-                        {b.title}
-                      </Link>
-                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{b.category}</span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{b.synopsis}</p>
-                    <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
-                      <span>{b.format === 'comic' ? `漫画 · ${b.chapters} 话 · ${b.pageCount ?? 0} 页` : `${b.chapters} 章`}</span>
-                      <span>{formatCount(b.views)} 阅读</span>
-                      <span>更新于 <TimeAgo date={b.updatedAt} /></span>
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <GuideEditor book={b} />
-                      <Button
-                        size="xs"
-                        onClick={() => openTab('write', b.id)}
-                      >
-                        <PenLine className="size-3" />
-                        {b.format === 'comic' ? '上传漫画' : '写章节'}
-                      </Button>
-                      <Button asChild size="xs" variant="outline">
-                        <Link to={`/book/${b.id}`}>查看书页</Link>
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <CreatorWorks books={myBooks} onWrite={id => openTab('write', id)} />
           )}
         </TabsContent>
 
@@ -239,6 +207,99 @@ function Workspace({ userId }: { userId: string }) {
     </div>
   )
 }
+
+const workFormats = [['', '全部'], ['novel', '小说'], ['comic', '漫画']] as const
+const statusLabels = { serial: '连载中', done: '已完结' }
+const workStatuses = [
+  { value: '', label: '全部状态' },
+  ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+]
+
+function CreatorWorks({ books, onWrite }: { books: Book[]; onWrite: (id: string) => void }) {
+  const searchField = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const [format, setFormat] = useState('')
+  const [status, setStatus] = useState('')
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const filtering = Boolean(terms.length || format || status)
+  const matches = filtering ? books.filter(book => {
+    if (status && book.status !== status) return false
+    // 与书库和写作入口一致，插画小说及旧版未标形式的作品都归入小说。
+    if (format && (book.format === 'comic' ? 'comic' : 'novel') !== format) return false
+    if (!terms.length) return true
+    const text = [book.title, book.category, ...book.tags].join(' ').toLowerCase()
+    return terms.every(term => text.includes(term))
+  }) : books
+
+  function clearSearch() {
+    setQuery('')
+    searchField.current?.focus()
+  }
+
+  function resetFilters() {
+    setFormat('')
+    setStatus('')
+    clearSearch()
+  }
+
+  return <section aria-label="我的作品列表" className="space-y-3">
+    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+      <div role="search" aria-label="作品检索" className="relative w-full min-w-0 sm:max-w-sm sm:flex-[1_1_16rem]">
+        <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input ref={searchField} type="search" aria-label="搜索我的作品" autoComplete="off" spellCheck={false}
+          placeholder="书名、分类或标签，用空格分隔" value={query} onChange={event => setQuery(event.target.value)}
+          className="h-10 rounded-full [&>input]:h-full [&>input]:px-10 [&>input]:text-sm" />
+        {query && <Button variant="ghost" size="icon-sm" aria-label="清空搜索" onClick={clearSearch}
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-full"><X /></Button>}
+      </div>
+      <SegmentedControl role="group" aria-label="作品形式" className="expressive-group">
+        {workFormats.map(([value, label]) => <SegmentedControlItem key={value}
+          data-checked={format === value ? '' : undefined} aria-pressed={format === value}
+          onClick={() => setFormat(value)}>{label}</SegmentedControlItem>)}
+      </SegmentedControl>
+      <PanelSelect compact label="连载状态" value={status} onChange={setStatus} items={workStatuses} />
+      <div className="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto">
+        <p role="status" className="text-sm text-muted-foreground tabular-nums">
+          {filtering ? '找到' : '共'} {matches.length} 部作品
+        </p>
+        <Button size="sm" variant="ghost" disabled={!query && !format && !status} onClick={resetFilters}>重置筛选</Button>
+      </div>
+    </div>
+    {!matches.length ? <EmptyState icon="search" title="没有匹配的作品" description="换个关键词，或重置筛选查看全部作品。" /> :
+      <div className="grid gap-3 md:grid-cols-2">
+        {matches.map(book => <CreatorWorkCard key={book.id} book={book} onWrite={onWrite} />)}
+      </div>}
+  </section>
+}
+
+const CreatorWorkCard = memo(function CreatorWorkCard({ book, onWrite }: { book: Book; onWrite: (id: string) => void }) {
+  return <div data-book-card="" className="flex min-w-0 gap-3.5 rounded-lg border border-border/70 bg-card p-4">
+    <BookCover book={book} size="sm" zoom />
+    <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-2">
+        <Link to={`/book/${book.id}`} className="truncate text-base font-bold hover:text-primary">{book.title}</Link>
+        <span className="max-w-1/2 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{book.category}</span>
+      </div>
+      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{book.synopsis}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <span>{book.format === 'comic' ? `漫画 · ${book.chapters} 话 · ${book.pageCount ?? 0} 页` : `${book.chapters} 章`}</span>
+        <span>{statusLabels[book.status]}</span>
+        <span>{formatCount(book.views)} 阅读</span>
+        <span>更新于 <TimeAgo date={book.updatedAt} /></span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <GuideEditor book={book} />
+        <Button size="xs" onClick={() => onWrite(book.id)}>
+          <PenLine className="size-3" />
+          {book.format === 'comic' ? '上传漫画' : '写章节'}
+        </Button>
+        <Button asChild size="xs" variant="outline">
+          <Link to={`/book/${book.id}`}>查看书页</Link>
+        </Button>
+      </div>
+    </div>
+  </div>
+})
 
 function StatsBoard({ books }: { books: Book[] }) {
   const totals = books.reduce(

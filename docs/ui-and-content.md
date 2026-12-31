@@ -12,7 +12,7 @@
 | 同好与主题书目 | `/community`、`/circle` | 公开社区、书单与交流 |
 | 公告、公约与支持 | `/announcements`、`/standards`、`/support` | 站务信息、反馈及支持工单 |
 | 书架与个人 | `/shelf`、`/history`、`/notifications`、`/settings`、`/u/:id` | 收藏分组、阅读历史、消息、主题与公开作者资料 |
-| 创作 | `/creator`、`/creator/write/:bookId` | 图文写作、目录、版本、存稿、投稿、审核意见和排期 |
+| 创作 | `/creator`、`/creator/write/:bookId` | 按书名、分类、标签、形式和连载状态筛选我的作品。支持图文写作、目录、版本、存稿、投稿、审核意见和排期 |
 | 稿件审核 | `/editor` | 领取、转交、对比、初审与复审 |
 | 客服 | `/support?scope=inbox` | 领取、分配、站内回复与邮件投递记录 |
 | 站务管理 | `/admin` | 审核、公告、站点展示和管理功能，仅授权角色 |
