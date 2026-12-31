@@ -77,13 +77,12 @@ export function useInbox() {
     if (!selecting && page === 1 && (!data || window.scrollY < 100) && !busy) reload()
     else setIncoming(true)
   })
-  const arrivals = useRef(0)
-  const receive = useEffectEvent((notice: Notification) => {
-    if (!notice.read) arrivals.current++
+  const unconfirmed = useRef(0)
+  const receive = useEffectEvent((notice: Notification, counted: boolean) => {
     const matches = filter === 'all' || noticeTypesFor(filter)?.includes(notice.type)
     if (!composing && !debouncing && matches && (!unread || !notice.read)
       && (!q || lower(notice.title).includes(lower(q)) || lower(notice.content).includes(lower(q)))) refresh()
-    if (!notice.read && !data?.items.some(item => item.id === notice.id)) setCounts(previous => {
+    if (!notice.read && !counted && !data?.items.some(item => item.id === notice.id)) setCounts(previous => {
       const next = { ...previous }
       for (const type of ['all', notice.type, 'interaction', 'service']) {
         if (type === 'all' || noticeTypesFor(type)?.includes(notice.type)) next[type] = (next[type] ?? 0) + 1
@@ -91,10 +90,6 @@ export function useInbox() {
       return next
     })
   })
-  useEffect(() => useNotificationService.subscribe((state, previous) => {
-    if (state.arrival && state.arrival !== previous.arrival) receive(state.arrival)
-  }), [])
-
   const scope = useEffectEvent(() => snapshot?.through ?? (incoming ? data?.through : undefined))
   const isCurrent = useEffectEvent((requestKey: string) => requestKey === key && !composing && !debouncing)
   const accept = useEffectEvent((result?: NoticePage<Notification>) => {
@@ -117,36 +112,68 @@ export function useInbox() {
     return result.counts
   })
   useEffect(() => {
-    if (composing || debouncing) return
     const controller = new AbortController()
-    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize), type: filter, unread: unread ? '1' : '0' })
-    const through = scope()
-    if (through !== undefined) query.set('through', String(through))
-    const path = q ? 'notifications/inbox/search?' : 'notifications/inbox?'
     const { signal } = controller
-    async function load() {
-      let before = arrivals.current
-      const result = await apiRequest<NoticePage<Notification>>(path + query, q ? 'POST' : 'GET', q ? { q } : undefined, signal).catch(() => undefined)
-      if (signal.aborted || !isCurrent(key)) return
-      let counts = accept(result)
-      if (!counts) return
-      // 无法判断响应是否已包含在途消息。保留实时计数，只补查全局和分类未读数。
-      while (before !== arrivals.current) {
-        before = arrivals.current
-        try {
-          const fresh = await apiRequest<{ byType: Record<string, number> }>('notifications/counts', 'GET', undefined, signal)
-          if (signal.aborted || !isCurrent(key)) return
-          counts = fresh.byType
-        } catch {
-          // 补查失败不影响已加载的列表，下一次列表请求会重新校准计数。
-          return
-        }
+    const token = getApiToken()
+    const current = () => !signal.aborted && token === getApiToken() && isCurrent(key)
+    let pending = true
+    let crossed = false
+    let timer = 0
+    const unsubscribe = useNotificationService.subscribe((state, previous) => {
+      const notice = state.arrival
+      if (!notice || notice === previous.arrival) return
+      const delayed = !notice.read && !!q && unconfirmed.current > 0
+      if (delayed) unconfirmed.current--
+      const counted = delayed && !pending && current()
+      if (counted) {
+        // 服务已为这条 SSE 加一。核对前保留检索返回的计数，避免重复跳动。
+        useNotificationService.setState({ unread: previous.unread })
       }
+      receive(notice, counted)
+      if (notice.read) return
+      if (pending) crossed = true
+      else if (timer || counted) scheduleCounts()
+    })
+    function applyCounts(counts?: Record<string, number>) {
+      pending = false
+      if (!current()) return
+      if (crossed) return scheduleCounts()
+      const known = useNotificationService.getState().unread
+      if (!counts) return // 补查失败不影响列表，下次列表请求会重新校准。
+      // 检索结果的全量未读数可能领先于 SSE。只为尚未收到的增量安排核对。
+      const next = counts.all ?? 0
+      unconfirmed.current = q ? Math.min(next, unconfirmed.current + Math.max(0, next - known)) : 0
       setCounts(counts)
-      useNotificationService.setState({ unread: counts.all ?? 0 })
+      useNotificationService.setState({ unread: next })
     }
-    void load()
-    return () => controller.abort()
+    function scheduleCounts() {
+      // 连续到达时等消息暂停再查；请求期间有新消息也只合并为一次后续补查。
+      window.clearTimeout(timer)
+      timer = window.setTimeout(async () => {
+        if (!current()) return
+        timer = 0
+        pending = true
+        crossed = false
+        const fresh = await apiRequest<{ byType: Record<string, number> }>('notifications/counts', 'GET', undefined, signal).catch(() => undefined)
+        applyCounts(fresh?.byType)
+      }, 300)
+    }
+    async function load() {
+      const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize), type: filter, unread: unread ? '1' : '0' })
+      const through = scope()
+      if (through !== undefined) query.set('through', String(through))
+      const path = q ? 'notifications/inbox/search?' : 'notifications/inbox?'
+      const result = await apiRequest<NoticePage<Notification>>(path + query, q ? 'POST' : 'GET', q ? { q } : undefined, signal).catch(() => undefined)
+      if (!current()) return
+      const counts = accept(result)
+      if (counts) applyCounts(counts)
+    }
+    if (!composing && !debouncing) void load()
+    return () => {
+      unsubscribe()
+      window.clearTimeout(timer)
+      controller.abort()
+    }
   }, [page, filter, unread, q, composing, debouncing, key])
 
   function toggle(ids: string[], select: boolean) {

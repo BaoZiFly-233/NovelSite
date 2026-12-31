@@ -58,13 +58,30 @@ try {
   const isCounts = url => url.pathname === path + 'counts'
   const errors = []
   let searches = 0
+  let countRequests = 0
   let batches = 0
+  // 只在反向时序用例中暂扣真实通知事件，连接和其余事件照常处理。
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('notification', event => {
+          if (!window.heldNotices) return
+          event.stopImmediatePropagation()
+          window.heldNotices.push(() => this.dispatchEvent(new MessageEvent('notification', { data: event.data })))
+        })
+      }
+    }
+  })
   page.on('pageerror', error => errors.push(error.name))
   page.on('console', msg => { if (msg.text().toLowerCase().includes(term)) errors.push('搜索词进入日志') })
   page.on('request', req => {
     const url = new URL(req.url())
     if (isSearch(url)) searches++
-    if (isCounts(url) && (req.method() !== 'GET' || url.search)) errors.push('未读计数请求不应携带检索范围')
+    if (isCounts(url)) {
+      countRequests++
+      if (req.method() !== 'GET' || url.search) errors.push('未读计数请求不应携带检索范围')
+    }
     if (url.pathname === path + 'batch') batches++
     if (url.pathname.startsWith(path + 'inbox') || url.pathname === path + 'batch') {
       const allowed = ['page', 'pageSize', 'type', 'unread', 'through']
@@ -284,6 +301,42 @@ try {
   await expectCounts(3)
   await switched.releaseCounts()
   await expectCounts(3)
+
+  // 搜索先计入两条不匹配的通知，随后才送达 SSE。合并补查，保留当前结果和选择。
+  await page.evaluate(() => { window.heldNotices = [] })
+  await first.send('延迟送达 A', '未命中查询')
+  await first.send('延迟送达 B', '未命中查询')
+  await page.waitForFunction(() => window.heldNotices.length === 2)
+  const ahead = await search('最早的通知', 1)
+  assert.equal(ahead.data.counts.all, remaining.counts.all + 5)
+  await expectCounts(5)
+  await button('选择').click()
+  await row(oldest).getByRole('checkbox').check()
+  const beforeCounts = countRequests
+  const beforeSearches = searches
+  const releaseDelayed = await holdResponse(isCounts, () => page.evaluate(() => {
+    const held = window.heldNotices
+    delete window.heldNotices
+    for (const deliver of held) deliver()
+  }))
+  await expectCounts(5)
+  const [recount] = await Promise.all([
+    page.waitForResponse(res => isCounts(new URL(res.url()))),
+    releaseDelayed(),
+  ])
+  assert.equal(recount.status(), 200)
+  assert.equal((await recount.json()).data.byType.all, remaining.counts.all + 5)
+  await expectCounts(5)
+  await first.send('正常送达', '未命中查询')
+  await expectCounts(6)
+  await page.waitForTimeout(450)
+  assert.equal(countRequests, beforeCounts + 1)
+  assert.equal(searches, beforeSearches)
+  await text('已选 1 条')
+  assert.ok(await row(oldest).getByRole('checkbox').isChecked())
+  await button('取消选择').click()
+  assert.equal(await list.locator('.notice-arrival').count(), 0)
+  await search(term, 2)
   const beforePeer = await first.inbox()
 
   // 另一标签页修改收件箱后，打开中的删除确认不能沿用旧范围。
