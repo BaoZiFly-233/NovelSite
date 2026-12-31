@@ -38,13 +38,17 @@ function diffLines(before: string[], after: string[]): Change[] {
   return changes
 }
 
+function wholeGraphemes(text: string, start: number, end: number) {
+  // 两端都向节选内部收缩，保留字素完整性且不超过展示预算。
+  const segments = new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(text.slice(0, end + 2))
+  const first = start ? segments.containing(start) : undefined
+  const from = first && first.index < start ? first.index + first.segment.length : start
+  return text.slice(from, segments.containing(end)?.index ?? end)
+}
+
 export function conflictPreview(text: string) {
   const limit = 600
-  if (text.length <= limit) return text
-  // 多看一个完整码点，退到截断处所在字素的起点，避免拆开表情和组合字符。
-  const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' })
-  const end = graphemes.segment(text.slice(0, limit + 2)).containing(limit)?.index ?? limit
-  return text.slice(0, end) + '…'
+  return text.length <= limit ? text : wholeGraphemes(text, 0, limit) + '…'
 }
 
 function excerpts(before: string, after: string) {
@@ -53,8 +57,7 @@ function excerpts(before: string, after: string) {
   const start = Math.max(0, offset - 120)
   const end = offset + 360
   function excerpt(text: string) {
-    // 截断点可能正好落在代理对之间。
-    const body = text.slice(start, end).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '')
+    const body = wholeGraphemes(text, start, end)
     return (start ? '…' : '') + body + (end < text.length ? '…' : '')
   }
   return { kind: 'summary' as const, before: excerpt(before), after: excerpt(after) }

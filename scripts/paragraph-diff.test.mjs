@@ -57,6 +57,17 @@ test('超长单段只截取有限片段且不切开表情字符', () => {
   }
 })
 
+test('长稿差异节选两端都不拆开组合表情', () => {
+  const first = '甲'.repeat(117)
+  const last = '乙'.repeat(357)
+  const prefix = '序'.repeat(100_000) + '👩‍💻' + first
+  const suffix = last + '👩‍💻' + '尾声'
+  const result = compareParagraphs(prefix + '海' + suffix, prefix + '潮' + suffix)
+  assert.equal(result.kind, 'summary')
+  assert.equal(result.before, '…' + first + '海' + last + '…')
+  assert.equal(result.after, '…' + first + '潮' + last + '…')
+})
+
 test('冲突预览在 600 个码元处保留完整表情，不拆开代理对或组合字符', () => {
   const exact = '潮'.repeat(598) + '🌊'
   assert.equal(conflictPreview(exact), exact)
