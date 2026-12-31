@@ -29,6 +29,7 @@ import { BookRankItem } from '@/components/book/BookCard'
 import { ReviewCard } from '@/components/book/ReviewCard'
 import { BookCover } from '@/components/common/BookCover'
 import { ChapterDirectory } from '@/components/book/ChapterDirectory'
+import { ChapterPagination } from '@/components/book/ChapterPagination'
 import { LevelBadge } from '@/components/common/LevelBadge'
 import { PromoCard } from '@/components/common/Promo'
 import { UserAvatar } from '@/components/common/UserAvatar'
@@ -101,7 +102,6 @@ export default function BookDetailPage() {
     return meta ? { data: initialChapters, meta } : undefined
   }, [snapshot, id, initialChapters])
   const chapterResult = useChapterPage(id ?? '', pageRequest, reverse, chapterQuery.trim(), tab === 'chapters', initialPage)
-  const chapterPage = chapterResult.value?.meta.page ?? 1
   const chapters = chapterResult.value?.data ?? EMPTY_CHAPTERS
   const related = useMemo(() => book ? relatedBooks(book, books, 6) : [], [book, books])
   const shareMounted = useOpened(shareOpen)
@@ -274,7 +274,7 @@ export default function BookDetailPage() {
                   <Input type="search" aria-label={comic ? '搜索话名' : '搜索章节'} placeholder={comic ? '搜索话名或卷名' : '搜索章节或卷名'} className="[&>input]:pl-9" value={chapterQuery} onChange={event => { setChapterQuery(event.target.value); setChapterPage(1); setShowAll(false) }} />
                 </div>
                 {resume && <Button size="sm" variant="ghost" className="text-primary" onClick={() => {
-                  if (resumeLink.current && !chapterQuery) return focusChapter(resumeLink.current)
+                  if (resumeLink.current && !chapterQuery && !chapterResult.loading) return focusChapter(resumeLink.current)
                   locateResume.current = true
                   setChapterQuery('')
                   setReverse(false)
@@ -293,7 +293,7 @@ export default function BookDetailPage() {
                     partial={!!chapterQuery.trim() || shown.length !== chapterResult.value.meta.total}
                     currentRef={element => {
                       resumeLink.current = element
-                      if (!element || !locateResume.current) return
+                      if (!element || !locateResume.current || chapterResult.loading || pageRequest !== resume?.id) return
                       locateResume.current = false
                       focusChapter(element)
                     }} />
@@ -306,11 +306,8 @@ export default function BookDetailPage() {
               )}
             </TabsContent>
 
-            {(chapterResult.value?.meta.totalPages ?? 0) > 1 && tab === 'chapters' && <div className="mt-4 flex items-center justify-between gap-2 text-sm">
-              <Button variant="outline" size="sm" disabled={chapterResult.loading || chapterPage <= 1} onClick={() => setChapterPage(chapterPage - 1)}>上一页目录</Button>
-              <span>{chapterPage} / {chapterResult.value?.meta.totalPages}</span>
-              <Button variant="outline" size="sm" disabled={chapterResult.loading || !chapterResult.value?.meta.hasMore} onClick={() => setChapterPage(chapterPage + 1)}>下一页目录</Button>
-            </div>}
+            {tab === 'chapters' && chapterResult.value && <ChapterPagination
+              meta={chapterResult.value.meta} loading={chapterResult.loading} onPage={setChapterPage} />}
 
             {/* 书评 */}
             <TabsContent value="reviews" className="mt-4 space-y-4">

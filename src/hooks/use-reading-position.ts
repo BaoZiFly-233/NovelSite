@@ -4,7 +4,8 @@ import { apiRequest, getApiToken, publicRequest } from '@/lib/api'
 import { useBookService } from '@/services/book.service'
 import { useReaderService } from '@/services/reader.service'
 import { useUserService } from '@/services/user.service'
-import type { Chapter, ReadProgress } from '@/types'
+import type { BookmarkPosition, Chapter, ReadProgress } from '@/types'
+import { bookmarkTop, textBookmark } from '@/lib/bookmark-position'
 
 export interface ReadingProgressSource {
   get: () => number
@@ -55,7 +56,8 @@ function validIndex(index: number | null | undefined, count: number) {
   return index != null && Number.isInteger(index) && index >= 0 && index < count ? index : -1
 }
 
-export function useReadingPosition(chapter: Chapter | undefined, target: string | null, comicMode?: 'strip' | 'single', enabled = true) {
+export function useReadingPosition(chapter: Chapter | undefined, target: string | null, comicMode?: 'strip' | 'single', enabled = true,
+  jump?: { key: string; position: BookmarkPosition | null }) {
   const userId = useUserService((state) => state.currentUserId)
   const ready = useBookService((state) => state.status === 'ready')
   const percentRef = useRef(0)
@@ -88,6 +90,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     ? Math.max(0, Math.min(comicPage.index, pageCount - 1))
     : Math.max(0, requestedPage, savedPage)
   const seek = useRef<(index: number) => void>(() => {})
+  const capture = useRef<(markedParagraphs?: ReadonlySet<number>) => BookmarkPosition | undefined>(() => undefined)
 
   useEffect(() => {
     publishPercent(0)
@@ -206,13 +209,24 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       return result
     }
     const progress = useReaderService.getState().progress[bookId]
-    const targetKey = `${userId}:${id}:${target}`
+    const targetKey = `${userId}:${id}:${target}:${jump?.key ?? ''}`
+    const openingBookmark = !!jump && lastTarget.current !== targetKey
     const resume = target !== 'start' || lastTarget.current === targetKey
     const saved = resume && matchesChapter(progress, chapter) ? progress : undefined
-    const destination = comicMode && lastTarget.current === targetKey ? -1 : linkedIndex(target, paragraphs.length)
+    const destination = (comicMode || jump) && lastTarget.current === targetKey ? -1 : linkedIndex(target, paragraphs.length)
     const linked = paragraphs[destination]
     const anchorIndexValid = validIndex(saved?.paraIndex, paragraphs.length)
     let currentPage = destination >= 0 ? destination : Math.max(0, anchorIndexValid)
+    capture.current = markedParagraphs => {
+      const version = chapter.version
+      if (version === undefined) return
+      if (comicMode) return { kind: 'comic', index: currentPage, offset: 0, version }
+      if (window.scrollY < 4) return { kind: 'start', index: 0, offset: 0, version }
+      const found = locateParagraph(window.scrollY + 64, false)
+      if (found && (!markedParagraphs || markedParagraphs.has(found.index))) {
+        return textBookmark(paragraphs[found.index]!, found.index, version)
+      }
+    }
     const visit = `${userId}:${id}`
     if (lastVisit.current !== visit) {
       lastVisit.current = visit
@@ -237,7 +251,9 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     const alignAnchor = () => {
       if (!anchor) return
       const rect = anchor.getBoundingClientRect()
-      const delta = linked ? rect.top + (rect.height - window.innerHeight) / 2
+      const delta = linked && openingBookmark && jump.position?.kind === 'text'
+        ? bookmarkTop(linked, jump.position.offset) - 65
+        : linked ? rect.top + (rect.height - window.innerHeight) / 2
         : rect.top + rect.height * (saved?.paraOffset ?? 0) - 64
       if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, behavior: 'instant' })
     }
@@ -354,6 +370,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     return () => {
       anchor?.removeAttribute('data-read-anchor')
       seek.current = () => {}
+      capture.current = () => undefined
       observer?.disconnect()
       window.clearTimeout(barTimer)
       window.removeEventListener('pointerdown', releaseBar)
@@ -367,6 +384,6 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       document.removeEventListener('visibilitychange', hide)
       flush()
     }
-  }, [chapter, target, ready, userId, comicMode, enabled])
-  return { progress, barVisible, page, seek }
+  }, [chapter, target, ready, userId, comicMode, enabled, jump])
+  return { progress, barVisible, page, seek, capture, positionReady: ready && enabled }
 }

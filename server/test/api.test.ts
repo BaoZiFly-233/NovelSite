@@ -459,6 +459,30 @@ test('书库分页、字数边界、目录分页和全目录搜索', async () =>
   assert.ok(reverse.body.data[0].index > 100)
 })
 
+test('目录锚点按可见章节定位，回收前文后跨过第 100 章边界', async () => {
+  const chapters = '/api/v1/books/b1/chapters?pageSize=100&anchor='
+  const before = await api(chapters + 'b1-c100')
+  assert.equal(before.body.meta.page, 1)
+  assert.equal(before.body.data.at(-1).id, 'b1-c100')
+  const db = new DatabaseSync(dbFile)
+  const changeStatus = db.prepare("UPDATE chapters SET status=? WHERE id='b1-c10'")
+  try {
+    changeStatus.run('deleted')
+    const shifted = await api(chapters + 'b1-c101')
+    assert.equal(shifted.body.meta.page, 1)
+    assert.equal(shifted.body.data.at(-1).id, 'b1-c101')
+    const following = await api(chapters + 'b1-c102')
+    assert.equal(following.body.meta.page, 2)
+    assert.equal(following.body.data[0].id, 'b1-c102')
+    const reversed = await api(chapters + 'b1-c101&order=desc')
+    assert.equal(reversed.body.meta.page, Math.floor((shifted.body.meta.total - 100) / 100) + 1)
+    assert.ok(reversed.body.data.some((chapter: { id: string }) => chapter.id === 'b1-c101'))
+  } finally {
+    changeStatus.run('published')
+    db.close()
+  }
+})
+
 test('登录 / 个人资料 / 等级 / 签到', async () => {
   const me = await api('/api/v1/auth/me', { token })
   assert.equal(me.body.data.id, 'u_me')
@@ -713,6 +737,8 @@ test('书架 / 书签 / 笔记 / 进度 / 阅读时长', async () => {
   })
   assert.equal(bookmark.status, 200)
   const bookmarks = await api('/api/v1/me/bookmarks', { token })
+  assert.equal(bookmarks.body.meta.page, 1)
+  assert.match(bookmarks.headers.get('cache-control') ?? '', /no-store/)
   assert.ok(bookmarks.body.data.some((b: any) => b.chapterId === 'b1-c2'))
   await api(`/api/v1/me/bookmarks/${bookmark.body.data.id}`, { method: 'DELETE', token })
 
@@ -783,6 +809,10 @@ test('私有笔记支持分页检索和版本检查，保留旧列表、书架�
   assert.equal(legacy.notes.length, legacy.noteCount)
   assert.equal(compact.noteCount, legacy.noteCount)
   assert.deepEqual(compact.notes, [])
+  const counts = (await api('/api/v1/me/library?notes=count&bookmarks=count', { token })).body.data
+  assert.deepEqual(counts.bookmarks, [])
+  assert.equal(counts.bookmarkCount, legacy.bookmarkCount)
+  assert.equal(counts.noteCount, legacy.noteCount)
 
   const list = await api(path + '?bookId=b1&chapterId=b1-c2', { token })
   assert.match(list.headers.get('cache-control')!, /private, no-store/)
@@ -1231,6 +1261,17 @@ test('漫画：画页归属、顺序、幂等发布、按页续读和删除统�
   const { chapter, book } = (await api(chapterPath)).body.data
   assert.equal(book.format, 'comic')
   assert.equal(chapter.wordCount, 0)
+  const savePage = (index: number) => api('/api/v1/me/bookmarks', { method: 'POST', token,
+    body: { bookId, chapterId, position: { kind: 'comic', index, offset: 0, version: chapter.version } } })
+  const firstPage = (await savePage(0)).body.data
+  const secondPage = (await savePage(1)).body.data
+  assert.equal(secondPage.excerpt, '第 2 页')
+  assert.equal((await savePage(2)).status, 400)
+  const marks = () => api(`/api/v1/me/bookmarks?bookId=${bookId}&chapterId=${chapterId}&pageSize=1`, { token })
+  assert.equal((await marks()).body.meta.hasMore, true)
+  await api(`/api/v1/me/bookmarks/${firstPage.id}`, { token, method: 'DELETE' })
+  assert.equal((await marks()).body.data[0].id, secondPage.id)
+  assert.equal((await marks()).body.meta.total, 1)
   assert.equal((await picture()).status, 200)
   assert.deepEqual(chapter.illustrations.map((image: { url: string; width: number; anchor: number }) => [image.url, image.width, image.anchor]), [[pages[0], 80, 0], [pages[1], 70, 1]])
   const progress = `/api/v1/me/progress/${bookId}`

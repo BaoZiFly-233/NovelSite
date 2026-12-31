@@ -48,7 +48,8 @@ import { cn } from '@/lib/utils'
 import { useBook, useChapter } from '@/services/book.service'
 import { useContentSnapshot } from '@/lib/content-context'
 import { useReadingPercent, useReadingPosition, type ReadingProgressSource } from '@/hooks/use-reading-position'
-import { loadBookBookmarks, loadBookProgress, loadChapterNotes, useReaderService } from '@/services/reader.service'
+import { useBookmarkToggle, useChapterBookmarks } from '@/hooks/use-chapter-bookmarks'
+import { loadBookProgress, loadChapterNotes, useReaderService } from '@/services/reader.service'
 import { useParaStats } from '@/services/social.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { Note } from '@/types'
@@ -134,7 +135,6 @@ export default function ReaderPage() {
   useEffect(() => {
     if (!viewerId || !bookId) return
     let cancelled = false
-    void loadBookBookmarks(bookId)
     void loadBookProgress(bookId).then(() => {
       if (!cancelled) setRestored({ viewerId, bookId })
     })
@@ -161,7 +161,6 @@ export default function ReaderPage() {
   const setSetting = useReaderService((s) => s.setSetting)
   const customFonts = useReaderService((s) => s.customFonts)
   const notes = useReaderService((s) => s.notes)
-  const bookmarks = useReaderService((s) => s.bookmarks)
   const stats = useParaStats(chapter?.id ?? '')
 
   const [selected, setSelected] = useState<{ chapterId?: string; target: string | null; index: number | null }>()
@@ -176,8 +175,14 @@ export default function ReaderPage() {
     setTool(name)
   }, [setActivePara])
   const paged = comic ? settings.comicMode === 'single' : settings.readingMode === 'page'
-  const positionTarget = target ?? noteTarget ?? (searchParams.get('entry') === 'start' ? 'start' : null)
-  const { progress: readingProgress, barVisible, page, seek } = useReadingPosition(chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady)
+  const { pending: locating, jump, items } = useChapterBookmarks(chapter, viewerId, comic)
+  const positionTarget = jump
+    ? jump.position && jump.position.kind !== 'start' ? String(jump.position.index) : 'start'
+    : target ?? noteTarget ?? (searchParams.get('entry') === 'start' ? 'start' : null)
+  const { progress: readingProgress, barVisible, page, seek, capture, positionReady } = useReadingPosition(
+    chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady && !locating, jump,
+  )
+  const { bookmarked, toggle: toggleBookmark } = useBookmarkToggle(chapter, viewerId, positionReady ? items : undefined, capture, page, jump?.id)
   const pageCount = chapter?.illustrations?.length ?? 0
   const comicTurn = useRef<ComicTurn>(null)
   const [waitingFor, setWaitingFor] = useState<number | null>(null)
@@ -233,7 +238,6 @@ export default function ReaderPage() {
   }, [tts.currentIndex, tts.paused, settings.ttsFollow, motion])
   const paper = useReaderPaper()
   const isDark = isNightPaper(paper)
-  const bookmarked = !!book && !!chapter && bookmarks.some((b) => b.bookId === book.id && b.chapterId === chapter.id)
 
   const chapterNotes = useMemo(
     () => (chapter ? notes.filter((n) => n.chapterId === chapter.id) : []),
@@ -274,17 +278,6 @@ export default function ReaderPage() {
     window.scrollBy({ top: direction * step, behavior: motion === 'full' && settings.smoothPage !== false ? 'smooth' : 'instant' })
   }
 
-  const toggleBookmark = () => {
-    if (!book || !chapter) return
-    void useReaderService.getState().toggleBookmark({
-      bookId: book.id,
-      chapterId: chapter.id,
-      chapterIndex: chapter.index,
-      chapterTitle: chapter.title,
-      excerpt: comic ? `第 ${page + 1} 页` : chapter.paragraphs[0]?.slice(0, 60) ?? '',
-    })
-  }
-
   const toggleNight = useUIStore(state => state.toggleTheme)
 
   // 快捷键
@@ -309,7 +302,7 @@ export default function ReaderPage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prev?.id, next?.id, book?.id, chapter?.id, isDark, setActivePara, paged, comic, page, pageCount, motion, settings.smoothPage, openTool, activePara, isDesktop])
+  }, [prev?.id, next?.id, book?.id, chapter?.id, isDark, setActivePara, paged, comic, page, pageCount, motion, settings.smoothPage, openTool, toggleBookmark, activePara, isDesktop])
 
   if (!book) {
     return (
@@ -384,7 +377,7 @@ export default function ReaderPage() {
         <Button variant="ghost" size="icon" {...preloadOnIntent(loadToc)} onClick={() => openTool('toc')} aria-label="目录 (T)" title="目录">
           <List className="size-4" />
         </Button>
-        <div className="min-w-0 flex-1 px-1">
+        <div className="reader-title min-w-0 flex-1 px-1">
           <p className="truncate text-sm font-medium">{book.title}</p>
           <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {chapter.volume && <span className="max-w-[35%] truncate" title={chapter.volume}>{chapter.volume}</span>}
@@ -402,6 +395,7 @@ export default function ReaderPage() {
           onClick={toggleBookmark}
           className={cn(bookmarked && 'text-primary')}
           aria-label="书签 (B)"
+          title={bookmarked ? '移除当前位置的书签' : '在当前位置添加书签'}
           aria-pressed={bookmarked}
         >
           <Bookmark className={cn('size-4', bookmarked && 'fill-primary')} />
@@ -607,7 +601,6 @@ export default function ReaderPage() {
         bookTitle={book.title}
         bookId={book.id}
         total={navigation?.total ?? 0}
-        currentIndex={chapter.index}
         currentId={chapter.id}
       /></Suspense>}
       {settingsMounted && <Suspense fallback={null}><ReaderSettingsPanel comic={comic} open={tool === 'settings'} onOpenChange={open => setTool(open ? 'settings' : null)} tts={comic ? undefined : tts} /></Suspense>}

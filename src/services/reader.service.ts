@@ -8,8 +8,7 @@ import { apiPage, apiRequest, getApiToken } from '@/lib/api'
 import { toast } from 'sonner'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
-import { optimisticMutate } from '@/lib/optimistic-mutate'
-import type { Bookmark, Danmaku, Note, ReaderFont, ReaderSettings, ReadProgress } from '@/types'
+import type { Bookmark, BookmarkPosition, Danmaku, Note, ReaderFont, ReaderSettings, ReadProgress } from '@/types'
 import { paperPreferences } from '@/lib/reader-paper'
 
 /**
@@ -50,7 +49,8 @@ export interface ChapterRating {
 interface ReaderState {
   settings: ReaderSettings
   progress: Record<string, ReadProgress>
-  bookmarks: Bookmark[]
+  bookmarkCount: number
+  bookmarkRevision: number
   notes: Note[]
   noteCount: number
   noteRevision: number
@@ -65,8 +65,8 @@ interface ReaderState {
 
   setSetting: <K extends keyof ReaderSettings>(key: K, value: ReaderSettings[K]) => void
   resetSettings: () => void
-  toggleBookmark: (b: Omit<Bookmark, 'id' | 'createdAt'>) => Promise<void>
-  removeBookmark: (id: string) => void
+  addBookmark: (bookId: string, chapterId: string, position: BookmarkPosition) => Promise<void>
+  removeBookmark: (id: string) => Promise<void>
   addNote: (n: Omit<Note, 'id' | 'createdAt'>) => Promise<boolean>
   removeNote: (id: string) => Promise<boolean>
   addDanmaku: (chapterId: string, paraIndex: number, text: string) => Promise<boolean>
@@ -108,7 +108,8 @@ export const useReaderService = create<ReaderState>()(
     (set, get) => ({
       settings: DEFAULT_SETTINGS,
       progress: {},
-      bookmarks: [],
+      bookmarkCount: 0,
+      bookmarkRevision: 0,
       notes: [],
       noteCount: 0,
       noteRevision: 0,
@@ -120,26 +121,16 @@ export const useReaderService = create<ReaderState>()(
       setSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
       resetSettings: () => set({ settings: DEFAULT_SETTINGS }),
 
-      async toggleBookmark(input) {
-        if (!useUserService.getState().currentUserId) return useUIStore.getState().setAuthOpen(true)
-        await optimisticMutate({
-          key: `bookmark:${input.chapterId}`,
-          apply: () => {
-            const previous = get().bookmarks.find((item) => item.chapterId === input.chapterId)
-            const rest = get().bookmarks.filter((item) => item.chapterId !== input.chapterId)
-            set({ bookmarks: previous ? rest : [{ ...input, id: `pending:${input.chapterId}`, createdAt: new Date().toISOString() }, ...rest] })
-            return () => set({ bookmarks: [...get().bookmarks.filter((item) => item.chapterId !== input.chapterId), ...(previous ? [previous] : [])] })
-          },
-          request: () => apiRequest<Bookmark & { deleted?: boolean }>('me/bookmarks', 'POST', input),
-          commit: (result) => {
-            const rest = get().bookmarks.filter((item) => item.chapterId !== input.chapterId)
-            set({ bookmarks: result.deleted ? rest : [{ ...input, ...result }, ...rest] })
-            toast(result.deleted ? '已移除书签' : '已添加书签')
-          },
-        })
+      async addBookmark(bookId, chapterId, position) {
+        const result = await send<Bookmark & { created: boolean }>('me/bookmarks', { bookId, chapterId, position })
+        if (!result) return
+        set(state => ({ bookmarkCount: state.bookmarkCount + (result.created ? 1 : 0), bookmarkRevision: state.bookmarkRevision + 1 }))
+        toast.success('已添加书签', { id: 'bookmark-action', position: 'bottom-center' })
       },
       async removeBookmark(id) {
-        if (await send('me/bookmarks/' + encodeURIComponent(id))) set({ bookmarks: get().bookmarks.filter((item) => item.id !== id) })
+        if (!await send('me/bookmarks/' + encodeURIComponent(id))) return
+        set(state => ({ bookmarkCount: Math.max(0, state.bookmarkCount - 1), bookmarkRevision: state.bookmarkRevision + 1 }))
+        toast.success('已移除书签', { id: 'bookmark-action', position: 'bottom-center' })
       },
       async addNote(input) {
         const note = await send<Note>('me/notes', input)
@@ -205,7 +196,6 @@ export function recentReading(log: Record<string, number>, days = 7): { date: st
 
 let contextToken = ''
 const loadedProgress = new Map<string, Promise<void>>()
-const loadedBookmarks = new Set<string>()
 const noteScope = new Map<string, 'book' | 'chapter'>()
 
 function syncContextToken(): void {
@@ -213,7 +203,6 @@ function syncContextToken(): void {
   if (token !== contextToken) {
     contextToken = token
     loadedProgress.clear()
-    loadedBookmarks.clear()
     noteScope.clear()
   }
 }
@@ -221,7 +210,6 @@ function syncContextToken(): void {
 export function resetReaderContext(): void {
   contextToken = ''
   loadedProgress.clear()
-  loadedBookmarks.clear()
   noteScope.clear()
 }
 
@@ -268,23 +256,6 @@ async function readBookProgress(bookId: string, token: string) {
       },
     },
   }))
-}
-
-export async function loadBookBookmarks(bookId: string): Promise<void> {
-  const token = getApiToken()
-  if (!token || !bookId) return
-  syncContextToken()
-  if (loadedBookmarks.has(bookId)) return
-  loadedBookmarks.add(bookId)
-  try {
-    const bookmarks = await apiRequest<Bookmark[]>(`me/bookmarks?bookId=${encodeURIComponent(bookId)}`)
-    if (token !== getApiToken()) return
-    useReaderService.setState(state => ({
-      bookmarks: [...state.bookmarks.filter(bookmark => bookmark.bookId !== bookId), ...bookmarks],
-    }))
-  } catch {
-    if (token === getApiToken()) loadedBookmarks.delete(bookId)
-  }
 }
 
 /** 小书复用整书缓存，从书架回到划线时重新核对其他窗口的更改。大书只补齐当前章节。 */

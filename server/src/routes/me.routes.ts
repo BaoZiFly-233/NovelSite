@@ -73,8 +73,10 @@ export function registerMeRoutes(router: Router): void {
   router.get('/api/v1/me/bootstrap', (ctx) => bootstrap(user(ctx).id), {
     summary: '登录初始化（书架与少量通知状态）', auth: true, tags: ['me'],
   })
-  router.get('/api/v1/me/library', (ctx) => library(user(ctx).id, { countNotesOnly: query(ctx, 'notes') === 'count' }), {
-    summary: '收藏与阅读位置（notes=count 仅返回笔记总数）', auth: true, tags: ['me'],
+  router.get('/api/v1/me/library', (ctx) => library(user(ctx).id, {
+    countNotesOnly: query(ctx, 'notes') === 'count', countBookmarksOnly: query(ctx, 'bookmarks') === 'count',
+  }), {
+    summary: '收藏与阅读位置（笔记、书签可分别仅返回总数）', auth: true, tags: ['me'],
   })
   router.get('/api/v1/me/library/books', (ctx) => libraryBooks(user(ctx).id), {
     summary: '书架展示所需的作品摘要', auth: true, tags: ['me'],
@@ -135,8 +137,8 @@ export function registerMeRoutes(router: Router): void {
 
   /* ── 书签 ── */
   router.get('/api/v1/me/bookmarks', (ctx) => {
-    const result = listBookmarks(user(ctx).id, query(ctx, 'bookId'), page(ctx, 200))
-    return result.items
+    const result = listBookmarks(user(ctx).id, query(ctx, 'bookId'), page(ctx, 100), query(ctx, 'chapterId'))
+    paginated(ctx.res, result.items, result.page, result.total)
   }, { summary: '我的书签', auth: true, tags: ['me'] })
 
   router.post('/api/v1/me/bookmarks', (ctx) => {
@@ -144,11 +146,10 @@ export function registerMeRoutes(router: Router): void {
     return addBookmark(user(ctx), {
       bookId: required(input.bookId, '缺少 bookId'),
       chapterId: required(input.chapterId, '缺少 chapterId'),
-      chapterIndex: input.chapterIndex === undefined ? undefined : Number(input.chapterIndex),
-      chapterTitle: input.chapterTitle ? String(input.chapterTitle) : undefined,
+      position: input.position,
       excerpt: String(input.excerpt ?? ''),
     })
-  }, { summary: '添加书签（同一章节再次添加即取消）', auth: true, tags: ['me'] })
+  }, { summary: '保存指定位置的书签，省略位置时切换旧版章节书签', auth: true, tags: ['me'] })
 
   router.delete('/api/v1/me/bookmarks/:id', (ctx) => removeBookmark(user(ctx).id, param(ctx, 'id')), {
     summary: '删除书签',

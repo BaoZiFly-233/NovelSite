@@ -238,15 +238,7 @@ export interface ReadProgress {
   at: string
 }
 
-export interface Bookmark {
-  id: string
-  bookId: string
-  chapterId: string
-  chapterIndex: number
-  chapterTitle: string
-  excerpt: string
-  createdAt: string
-}
+export type { Bookmark, BookmarkPosition } from '../../shared/contracts/reader'
 
 export interface Note {
   id: string

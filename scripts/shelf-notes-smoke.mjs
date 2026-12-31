@@ -186,7 +186,7 @@ async function checkWindows(context, add) {
   await notes.click()
   await row(first).getByRole('button', { name: '补写想法' }).click()
   await draft.fill('书架刷新后继续补写')
-  await shelf.route('**/api/v1/me/library?notes=count', route => route.fulfill({
+  await shelf.route('**/api/v1/me/library?notes=count&bookmarks=count', route => route.fulfill({
     status: 503, json: { error: { code: 'UNAVAILABLE', message: '暂时无法刷新' } },
   }), { times: 1 })
   await other.getByRole('button', { name: '加入书架', exact: true }).click()
@@ -209,7 +209,7 @@ async function checkWindows(context, add) {
   await shelf.route(base + '/api/v1/me/notes/' + first.id, async route => {
     const response = await route.fetch()
     const [summary] = await Promise.all([
-      shelf.waitForResponse(base + '/api/v1/me/library?notes=count'),
+      shelf.waitForResponse(base + '/api/v1/me/library?notes=count&bookmarks=count'),
       other.getByRole('button', { name: '已在书架', exact: true }).click(),
     ])
     assert.equal((await summary.json()).data.noteCount, 1)
