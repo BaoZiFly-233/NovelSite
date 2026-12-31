@@ -9,7 +9,7 @@
 | 排行榜与搜索 | `/ranking`、`/search` | 类型榜单、作品及书目搜索 |
 | 作品详情 | `/book/:id` | 图书信息、封面、目录、最近章节、导引、书评与互动 |
 | 小说/漫画阅读 | `/read/:bookId/:chapterId` | 正文/漫画、导航、纸张、字号、评论、进度和离线缓存 |
-| 同好与主题书目 | `/community`、`/circle` | 公开社区、书单与交流 |
+| 同好与主题书目 | `/community`、`/circle` | 按标题或简介查找公开书单，按热度、时间或收藏排序，从详情返回原结果页 |
 | 公告、公约与支持 | `/announcements`、`/standards`、`/support` | 站务信息、反馈及支持工单 |
 | 书架与个人 | `/shelf`、`/history`、`/notifications`、`/settings`、`/u/:id` | 收藏分组、阅读历史、消息、主题与公开作者资料 |
 | 创作 | `/creator`、`/creator/write/:bookId` | 图文写作、目录、版本、存稿、投稿、审核意见和排期 |
