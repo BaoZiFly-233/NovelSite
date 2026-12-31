@@ -1,23 +1,14 @@
 import { ChartNoAxesColumn } from 'lucide-react'
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
-import { apiRequest } from '@/lib/api'
+import { apiRequest, getApiToken } from '@/lib/api'
 import { cn, formatMinutes } from '@/lib/utils'
-import { useReaderService } from '@/services/reader.service'
+import { mergeReadingLog, useReaderService } from '@/services/reader.service'
 import type { ReadingStats } from '../../../shared/contracts/profile'
 
 type ReadingDays = ReadingStats['days']
-
-// 两个接口都补齐站点自然日，且同日分钟数只累加。按日期合并，避免迟到的响应回退日期或时长。
-function mergeWeek(previous: ReadingDays, incoming: ReadingDays): ReadingDays {
-  const log: Record<string, number> = {}
-  for (const { date, minutes } of [...previous, ...incoming]) {
-    log[date] = Math.max(log[date] ?? 0, minutes)
-  }
-  return Object.keys(log).sort().slice(-7).map(date => ({ date, minutes: log[date] }))
-}
 
 function dayLabel(date: string) {
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
@@ -68,20 +59,22 @@ function PendingStats({ range }: { range: 7 | 30 }) {
   return <p data-loading-placeholder="" role="status" className="py-9 text-center text-sm text-muted-foreground">正在加载近{range}天阅读时长…</p>
 }
 
-function MonthStats({ retry, updateWeek }: { retry: () => void; updateWeek: (days: ReadingDays) => void }) {
+function MonthStats({ retry }: { retry: () => void }) {
   const [days, setDays] = useState<ReadingDays | null>()
   useEffect(() => {
+    const token = getApiToken()
     const controller = new AbortController()
     void apiRequest<ReadingStats>('me/reading-stats?days=30', 'GET', undefined, controller.signal)
       .then(result => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || !token || token !== getApiToken()) return
         if (!Array.isArray(result.days) || result.days.length !== 30) return setDays(null)
+        const log = Object.fromEntries(result.days.map(({ date, minutes }) => [date, minutes]))
+        useReaderService.setState(state => ({ readingLog: mergeReadingLog(state.readingLog, log) }))
         setDays(result.days)
-        updateWeek(result.days.slice(-7))
       })
-      .catch(() => { if (!controller.signal.aborted) setDays(null) })
+      .catch(() => { if (!controller.signal.aborted && token === getApiToken()) setDays(null) })
     return () => controller.abort()
-  }, [updateWeek])
+  }, [])
   if (days === undefined) return <PendingStats range={30} />
   if (!days) return <div className="flex flex-wrap items-center justify-center gap-2 py-8">
     <p role="alert" className="text-sm text-muted-foreground">近30天阅读时长加载失败</p>
@@ -92,13 +85,11 @@ function MonthStats({ retry, updateWeek }: { retry: () => void; updateWeek: (day
 
 export function ShelfReadingStats({ ready }: { ready: boolean }) {
   const log = useReaderService(state => state.readingLog)
-  const [week, updateWeek] = useReducer(mergeWeek, [])
+  const entries = Object.entries(log)
+  const week = ready || entries.length === 7 ? entries.map(([date, minutes]) => ({ date, minutes })) : []
   const [range, setRange] = useState<7 | 30>(7)
   const [attempt, setAttempt] = useState(0)
   const monthButton = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (ready) updateWeek(Object.entries(log).map(([date, minutes]) => ({ date, minutes })))
-  }, [ready, log])
   return <section aria-label="我的阅读时长" className="shelf-week min-w-0 px-4 py-3 sm:px-5">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
       <h2 className="flex items-center gap-1.5 text-base font-bold"><ChartNoAxesColumn className="size-5 text-primary" aria-hidden="true" />阅读时长</h2>
@@ -113,7 +104,7 @@ export function ShelfReadingStats({ ready }: { ready: boolean }) {
       </SegmentedControl>
     </div>
     <div className="min-h-[108px]">
-      {range === 30 ? <MonthStats key={attempt} updateWeek={updateWeek} retry={() => {
+      {range === 30 ? <MonthStats key={attempt} retry={() => {
         monthButton.current?.focus()
         setAttempt(value => value + 1)
       }} /> : week.length ? <ReadingChart days={week} /> : <PendingStats range={7} />}

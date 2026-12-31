@@ -66,6 +66,13 @@ try {
     assert.equal(await slider.getAttribute('max'), String(days - 1))
     assert.equal(page.url(), base + '/shelf')
   }
+  const revisitShelf = async () => {
+    await page.locator('.shelf-page header').getByRole('link', { name: '去书库', exact: true }).click()
+    await page.waitForURL(base + '/browse')
+    await card.waitFor({ state: 'detached' })
+    await page.goBack()
+    await page.waitForURL(base + '/shelf')
+  }
   const initial = await page.goto('/shelf')
   assert.match(initial.headers()['cache-control'], /no-store/)
   assert.doesNotMatch(await initial.text(), /每日阅读时长|readingLog/)
@@ -130,6 +137,10 @@ try {
   await checkRange(7, '17 分钟')
   await checkDay('2027-01-01', 0)
   await card.getByText('今日 0 分钟', { exact: true }).waitFor()
+  // 站内往返会重新挂载统计卡片，不能再从旧摘要恢复到 12/31。
+  await revisitShelf()
+  await checkRange(7, '17 分钟')
+  await checkDay('2027-01-01', 0)
   await slider.press('Home')
   await checkDay('2026-12-26', 0)
   await slider.press('End')
@@ -153,6 +164,22 @@ try {
   await checkDay('2027-01-01', 5)
   await slider.press('End')
   await checkDay('2027-01-02', 3)
+
+  // 旧摘要可以补上 12/30 的两分钟，但不能降低 12/31 的分钟数，也不能挤掉一月的新日期。
+  await mockSummary(yearDays.slice(0, -1).map(({ date, minutes }) => ({
+    date, minutes: ({ '2026-12-30': 2, '2026-12-31': 9 })[date] ?? minutes,
+  })))
+  await secondTab.getByRole('button', { name: '加入书架', exact: true }).click()
+  await checkRange(7, '27 分钟')
+  await checkDay('2027-01-02', 3)
+  await revisitShelf()
+  await checkRange(7, '27 分钟')
+  await checkDay('2027-01-02', 3)
+  await slider.press('ArrowLeft')
+  await slider.press('ArrowLeft')
+  await checkDay('2026-12-31', 17)
+  await slider.press('ArrowLeft')
+  await checkDay('2026-12-30', 2)
   assert.deepEqual(queries.slice(beforeYear), ['GET?days=30'])
 
   // 模拟跨闰日的站点日期，摘要键刻意倒序。首日 61 分钟仅落在 30 天范围内。
@@ -182,17 +209,31 @@ try {
   assert.match(await card.ariaSnapshot(), /button "近30天" \[pressed\]/)
   assert.ok(await page.evaluate(() => !/readingLog|2024-02-01/.test(localStorage.getItem('zhiyuan-reader') ?? '')))
 
+  // 收到摘要与月统计两个并发请求时，移除最后一个一次性路由会提前放行前一个请求。
+  const held = new Map()
+  await page.route(url => stats(url) || library(url), route => {
+    const url = new URL(route.request().url())
+    const match = [...held.keys()].find(matches => matches(url))
+    if (!match) return route.continue()
+    const pending = held.get(match)
+    held.delete(match)
+    pending.resolve(route)
+  })
+  async function holdRequest(matches, trigger) {
+    const pending = Promise.withResolvers()
+    held.set(matches, pending)
+    await Promise.all([page.waitForRequest(req => matches(new URL(req.url()))), trigger()])
+    return pending.promise
+  }
+
   async function holdMonth() {
     await week.click()
     await checkRange(7, '33 分钟')
-    const pending = Promise.withResolvers()
-    await page.route(stats, route => pending.resolve(route), { times: 1 })
-    await Promise.all([page.waitForRequest(req => stats(new URL(req.url()))), month.click()])
-    const route = await pending.promise
+    const route = await holdRequest(stats, () => month.click())
     await card.getByText('正在加载近30天阅读时长…').waitFor()
     assert.equal(await slider.count(), 0)
-    return async () => {
-      await route.fulfill({ json: newYear })
+    return async (json = newYear) => {
+      await route.fulfill({ json })
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     }
   }
@@ -207,6 +248,10 @@ try {
   const other = await browser.newContext({ baseURL: base })
   const account = await register(other.request)
   await other.close()
+  // 在旧会话中拿到真实摘要，换号后再与旧月响应一起放行。
+  const oldSummary = await holdRequest(library, () => secondTab.getByRole('button', { name: '已在书架', exact: true }).click())
+  const oldResponse = await oldSummary.fetch({ maxRedirects: 0 })
+  assert.equal((await oldResponse.json()).data.readingLog[day], 77)
   await secondTab.goto('/shelf')
   const releaseOld = await holdMonth()
   await secondTab.locator('[aria-label="账号菜单"]').first().click()
@@ -217,15 +262,25 @@ try {
   await page.locator('#login-password').fill(account.password)
   await page.locator('#login-password').press('Enter')
   await checkRange(7, '0 分钟')
-  await month.click()
+  const [fresh] = await Promise.all([page.waitForResponse(res => stats(new URL(res.url()))), month.click()])
+  const currentDay = (await fresh.json()).data.days.at(-1).date
   await checkRange(30, '0 分钟')
-  await releaseOld()
+  const [late] = await Promise.all([
+    page.waitForResponse(res => library(new URL(res.url()))),
+    oldSummary.fulfill({ response: oldResponse }),
+  ])
+  await late.finished()
+  await releaseOld({ data })
   await checkRange(30, '0 分钟')
   await week.press('Space')
   await checkRange(7, '0 分钟')
+  await checkDay(currentDay, 0)
+  await revisitShelf()
+  await checkRange(7, '0 分钟')
+  await checkDay(currentDay, 0)
   assert.ok(queries.every(query => query === 'GET?days=30'))
   assert.deepEqual(errors, [])
-  console.log('书架阅读时长按需加载、跨年与闰日、摘要刷新、键盘、窄屏、重试、迟到响应与跨标签换号通过')
+  console.log('书架阅读时长按需加载、跨年与闰日、站内往返、摘要回填、键盘、窄屏、重试、迟到响应与跨标签换号通过')
 } finally {
   await browser.close()
 }

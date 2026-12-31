@@ -7,7 +7,7 @@ import { optimisticMutate } from '@/lib/optimistic-mutate'
 import type { Book, Bookmark, CategoryId, HistoryItem, NotificationPrefs, ReadProgress, ShelfItem } from '@/types'
 import type { ChapterSummary, Illustration } from '../../shared/contracts/reader'
 import type { ShelfPreferences } from '../../shared/contracts/library'
-import { pendingNoteWrites, resetReaderContext, useReaderService } from './reader.service'
+import { mergeReadingLog, pendingNoteWrites, resetReaderContext, useReaderService } from './reader.service'
 import { useNotificationService } from './notification.service'
 import { useUIStore } from './ui.service'
 import { useUserService } from './user.service'
@@ -232,7 +232,7 @@ export function loadLibraryDetails(force = false): Promise<void> {
     }
     // 旧版摘要仅含 notes。后台请求不能覆盖笔记页返回的最新计数。
     useReaderService.setState(state => ({
-      readingLog, progress: merged,
+      readingLog: mergeReadingLog(state.readingLog, readingLog), progress: merged,
       bookmarkCount: state.bookmarkCount === previousBookmarks ? bookmarkCount ?? bookmarks.length : state.bookmarkCount,
       noteCount: state.noteCount === previousCount ? noteCount ?? notes?.length ?? previousCount : state.noteCount,
     }))

@@ -75,6 +75,22 @@ interface ReaderState {
   addCustomFont: (font: ReaderFont) => void
 }
 
+// 同日分钟数只累加。用最新的站点日期推算七天窗口，避免浏览器时区或间隔多天的上报带回旧日期。
+export function mergeReadingLog(previous: Record<string, number>, incoming: Record<string, number>) {
+  const dates = [...Object.keys(previous), ...Object.keys(incoming)].sort()
+  const latest = dates.at(-1)
+  const log: Record<string, number> = {}
+  if (!latest) return log
+  const end = Date.parse(latest)
+  for (let offset = 6; offset >= 0; offset--) {
+    const date = new Date(end - offset * 86_400_000).toISOString().slice(0, 10)
+    // 首次阅读上报可能只返回一天，不能把尚未读取的更早日期当成零分钟。
+    if (date < dates[0]) continue
+    log[date] = Math.max(previous[date] ?? 0, incoming[date] ?? 0)
+  }
+  return log
+}
+
 const sending = new Map<string, Promise<unknown>>()
 
 /** 只等待当前会话的笔记增删，避免把已生效、尚未确认的写入重复计数。 */
@@ -158,9 +174,11 @@ export const useReaderService = create<ReaderState>()(
         return true
       },
       async logReading(minutes) {
-        if (!useUserService.getState().currentUserId) return
+        const token = getApiToken()
+        if (!token || !useUserService.getState().currentUserId) return
         const result = await send<{ day: string; total: number }>('me/reading-log', { minutes })
-        if (result) set({ readingLog: { ...get().readingLog, [result.day]: result.total } })
+        if (!result || token !== getApiToken()) return
+        set(state => ({ readingLog: mergeReadingLog(state.readingLog, { [result.day]: result.total }) }))
       },
       async rateChapter(chapterId, value) {
         const result = await send<ChapterRating>(`chapters/${encodeURIComponent(chapterId)}/rate`, { value })
