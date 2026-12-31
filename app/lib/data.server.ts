@@ -118,6 +118,8 @@ export async function loadCommunity(request: Request): Promise<ContentSnapshot> 
     return { booklists: [list], books, users: contentUsers(books, [], [], [list]) }
   }
   const params = new URLSearchParams({ pageSize: '20', sort: source.get('sort') ?? 'hot', page: source.get('page') ?? '1' })
+  const query = source.get('q')?.trim()
+  if (query) params.set('q', query)
   const lists = await apiGetPaged<ApiBookList>(`/api/v1/booklists?${params}`)
   const books = uniqueBooks(lists.data.flatMap((list) => list.books ?? []))
   return { booklists: lists.data, listPage: lists.meta, books, users: contentUsers(books, [], [], lists.data) }
