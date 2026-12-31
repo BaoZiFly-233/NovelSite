@@ -36,6 +36,7 @@
     "test:browser:shelf": "node scripts/shelf-filter-smoke.mjs",
     "test:browser:stats": "node scripts/reading-stats-smoke.mjs",
     "test:browser:bookmarks": "node scripts/bookmarks-smoke.mjs",
+    "test:browser:creator": "node scripts/creator-filter-smoke.mjs",
     "test:browser:v2": "node scripts/v2-browser-smoke.mjs",
     "hf": "node scripts/hf-cli.mjs"
   },
