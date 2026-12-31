@@ -17,6 +17,15 @@ export function body(ctx: Context): Record<string, unknown> {
   return bodyObject(ctx.body)
 }
 
+export function searchQuery(ctx: Context, errorCode: 'INVALID_NOTE_QUERY' | 'INVALID_HISTORY_QUERY' | 'INVALID_NOTICE_QUERY') {
+  if (ctx.req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+    throw new HttpError(415, '请用 JSON 提交搜索词', 'INVALID_CONTENT_TYPE')
+  }
+  const q = body(ctx).q
+  if (typeof q !== 'string') throw new HttpError(400, '搜索词应为文本', errorCode)
+  return q
+}
+
 export function param(ctx: Context, key: string): string {
   const value = ctx.params[key]
   if (!value) throw new HttpError(400, `缺少参数 ${key}`, 'MISSING_PARAM')

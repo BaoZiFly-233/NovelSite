@@ -1,27 +1,27 @@
-import { BookMarked, BookOpen, History, Library, NotebookPen, Pin, Trash2, ChartNoAxesColumn, ArrowUpRight } from 'lucide-react'
+import { BookMarked, BookOpen, History, Library, NotebookPen, Pin, Trash2, ArrowUpRight } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { GuestShelfIntro } from '@/components/common/GuestShelfIntro'
 import { useRouteNavigate } from '@/lib/route-motion'
 import { TimeAgo } from '@/components/common/TimeAgo'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { RouteLink as Link } from '@/lib/RouteLink'
 
 import { BookCover } from '@/components/common/BookCover'
 import { ShelfPreferencesDialog } from '@/components/book/ShelfPreferencesDialog'
+import { ShelfReadingStats } from '@/components/book/ShelfReadingStats'
 import { Input } from '@/components/ui/input'
 import { readingStates } from '../../shared/contracts/library'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Meter, MeterIndicator, MeterTrack } from '@/components/ui/meter'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn, formatMinutes } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { loadLibrary, loadLibraryDetails, useBookService, type LibraryBook as Summary } from '@/services/book.service'
 import { apiRequest, publicRequest } from '@/lib/api'
-import { recentReading, useReaderService } from '@/services/reader.service'
+import { useReaderService } from '@/services/reader.service'
 import { useUIStore } from '@/services/ui.service'
 import { useCurrentUser } from '@/services/user.service'
 import type { HistoryItem, ReadProgress, ShelfItem } from '@/types'
-import { useMounted } from '@/hooks/use-mounted'
 import './shelf.css'
 
 const emptyBooks: Summary[] = []
@@ -109,7 +109,10 @@ export function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }
     <div data-book-card="" className="flex items-center gap-3 border-b border-border/50 p-3 transition-colors last:border-b-0 hover:bg-muted/40">
       <BookCover book={book} size="xs" zoom />
       <Link to={target ? `/read/${book.id}/${target}` : `/book/${book.id}`} className="min-w-0 flex-1">
-        <p className="truncate text-sm font-bold">{book.title}</p>
+        <div className="flex items-baseline gap-2">
+          <p className="truncate text-sm font-bold">{book.title}</p>
+          <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{book.author}</span>
+        </div>
         <p className="truncate text-xs text-muted-foreground">{item.chapterTitle}</p>
       </Link>
       <span className="shrink-0 text-[11px] text-muted-foreground"><TimeAgo date={item.at} /></span>
@@ -118,22 +121,37 @@ export function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }
 }
 
 function Collection({ entries }: { entries: { item: ShelfItem; book: Summary }[] }) {
+  const searchField = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
   const [state, setState] = useState('')
   const [group, setGroup] = useState('')
   const [tag, setTag] = useState('')
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [revisedOnly, setRevisedOnly] = useState(false)
   const groups = useMemo(() => [...new Set(entries.flatMap(({ item }) => item.groupName ? [item.groupName] : []))].sort(), [entries])
   const tags = useMemo(() => [...new Set(entries.flatMap(({book}) => book.tags ?? []))].sort(), [entries])
   const selected = groups.includes(group) ? group : ''
   const selectedTag = tags.includes(tag) ? tag : ''
   const keyword = search.trim().toLowerCase()
+  const filterByChapters = unreadOnly || revisedOnly
   const results = entries.filter(({ item, book }) => (!selected || selected === item.groupName) &&
     (!state || item.readingState === state) && (!selectedTag || book.tags?.includes(selectedTag)) &&
+    (!unreadOnly || (item.unread != null && item.unread > 0)) &&
+    (!revisedOnly || (item.revised != null && item.revised > 0)) &&
     (!keyword || [book.title, book.author, book.category, item.groupName, ...book.tags ?? []].some(value => value?.toLowerCase().includes(keyword))))
-  const control = 'h-10 min-w-0 max-w-full flex-1 rounded-full border bg-card px-3 text-sm sm:max-w-44'
+  function resetFilters() {
+    setSearch('')
+    setGroup('')
+    setState('')
+    setTag('')
+    setUnreadOnly(false)
+    setRevisedOnly(false)
+    searchField.current?.focus()
+  }
+  const control = 'h-10 min-w-0 max-w-full flex-1 rounded-full border bg-card px-2 text-sm sm:max-w-44 sm:px-3'
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center gap-2" role="search" aria-label="搜索我的收藏">
-      <div className="w-full sm:w-64"><Input type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索收藏" placeholder="书名、作者或标签" /></div>
+      <div className="w-full sm:w-64"><Input ref={searchField} type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label="搜索收藏" placeholder="书名、作者或标签" /></div>
       <select aria-label="收藏分组" className={control} value={selected} onChange={event => setGroup(event.target.value)}>
         <option value="">所有分组</option>{groups.map(name => <option key={name}>{name}</option>)}
       </select>
@@ -143,9 +161,16 @@ function Collection({ entries }: { entries: { item: ShelfItem; book: Summary }[]
       <select aria-label="作品标签" className={control} value={selectedTag} onChange={event => setTag(event.target.value)}>
         <option value="">所有标签</option>{tags.map(name => <option key={name}>{name}</option>)}
       </select>
-      {(keyword || selected || selectedTag || state) && <Button variant="ghost" onClick={() => { setSearch(''); setGroup(''); setState(''); setTag('') }}>重置</Button>}
+      <div className="flex w-full items-center gap-2 lg:w-56">
+        <Button className="rounded-full" variant={unreadOnly ? 'default' : 'outline'} aria-pressed={unreadOnly} onClick={() => setUnreadOnly(value => !value)}>有未读</Button>
+        <Button className="rounded-full" variant={revisedOnly ? 'default' : 'outline'} aria-pressed={revisedOnly} onClick={() => setRevisedOnly(value => !value)}>有修订</Button>
+        {(search || selected || selectedTag || state || filterByChapters) && <Button variant="ghost" onClick={resetFilters}>重置</Button>}
+      </div>
     </div>
-    {!results.length && <p className="py-10 text-center text-muted-foreground" role="status">没有匹配的收藏，试试调整筛选条件。</p>}
+    {(!results.length || filterByChapters) && <p className={cn('text-muted-foreground', results.length ? 'text-sm' : 'py-10 text-center')} role="status">
+      {results.length ? `找到 ${results.length} 本收藏。` : '没有匹配的收藏，试试调整筛选条件。'}
+      {filterByChapters && '未读和修订只统计有逐章阅读记录的作品。'}
+    </p>}
     <div data-cover-area="shelf" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {results.map(({ item, book }) => <ShelfCard key={book.id} item={item} book={book} groups={groups} />)}
     </div>
@@ -218,7 +243,6 @@ function LibraryPage() {
   const history = useBookService((s) => s.history)
   const bookmarkCount = useReaderService((s) => s.bookmarkCount)
   const noteCount = useReaderService((s) => s.noteCount)
-  const readingLog = useReaderService((s) => s.readingLog)
   const me = useCurrentUser()
   const [tab, setTab] = useState('shelf')
   const libraryIds = [...new Set([...shelf, ...history].map((item) => item.bookId))].sort().join(',')
@@ -253,11 +277,6 @@ function LibraryPage() {
         .sort((a, b) => Number(!!b.item.pinned) - Number(!!a.item.pinned)),
     [shelf, byId],
   )
-  const mounted = useMounted()
-  const week = recentReading(mounted ? readingLog : {}, 7)
-  const total = week.reduce((n, d) => n + d.minutes, 0)
-  const max = Math.max(60, ...week.map((d) => d.minutes))
-  const today = week[week.length - 1]?.minutes ?? 0
 
   if (!me) return <GuestShelf />
   const failed = status === 'error' || detailsStatus === 'error' || failedIds === libraryIds
@@ -292,24 +311,7 @@ function LibraryPage() {
             <h2 className="text-xl font-bold">今天读点什么？</h2>
             <Button asChild className="rounded-full"><Link to="/community"><BookMarked />逛逛主题书单</Link></Button>
           </div>}
-        <div className="shelf-week p-5 sm:px-6">
-          <h2 className="flex items-center gap-2 text-base font-bold"><ChartNoAxesColumn className="size-5 text-primary" aria-hidden="true" />近七天阅读</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            共 {formatMinutes(total)} · 今日 {formatMinutes(today)}
-          </p>
-          <div className="mt-3 flex h-20 items-end gap-2">
-            {week.map((d) => (
-              <div key={d.date} className="flex flex-1 flex-col items-center gap-1">
-                <div
-                  className={cn('w-full max-w-7 rounded-full transition-[height] duration-300', d.minutes ? 'bg-primary/75 hover:bg-primary' : 'bg-primary/15')}
-                  style={{ height: Math.max(4, Math.round((d.minutes / max) * 58)) }}
-                  title={`${d.label}：${d.minutes} 分钟`}
-                />
-                <span className="text-[10px] text-muted-foreground">{d.label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ShelfReadingStats ready={detailsStatus === 'ready'} />
       </section>}
 
       <Tabs value={tab} onValueChange={setTab}>

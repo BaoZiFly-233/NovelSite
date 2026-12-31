@@ -27,7 +27,7 @@ import '@language-lit/material3-expressive/styles.css'
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const session = await loadSession(request)
-  return { nonce: resolveRequestNonce(request, session), ...session }
+  return { nonce: resolveRequestNonce(request, session), siteYear: new Date().getFullYear(), ...session }
 }
 
 export function shouldRevalidate() { return false }
