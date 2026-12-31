@@ -1,7 +1,7 @@
 import { applyForAuthor, latestApplication } from '../services/author-application.service.ts'
 import { myTieba, submitTieba, updateVisibility } from '../services/tieba.service.ts'
 import { HttpError, paginated, type Router } from '../lib/http.ts'
-import { body, page, param, query, queryBool, required, user } from '../lib/params.ts'
+import { body, page, param, query, queryBool, required, searchQuery, user } from '../lib/params.ts'
 import { levelSummary, checkIn, voteQuota } from '../services/level.service.ts'
 import {
   addBookmark,
@@ -114,6 +114,12 @@ export function registerMeRoutes(router: Router): void {
     paginated(ctx.res, result.items, p, result.total)
   }, { summary: '阅读历史', auth: true, tags: ['me'] })
 
+  router.post('/api/v1/me/history/search', (ctx) => {
+    const q = searchQuery(ctx, 'INVALID_HISTORY_QUERY')
+    const result = listHistory(user(ctx).id, ctx.user, page(ctx, 30), q)
+    paginated(ctx.res, result.items, result.page, result.total)
+  }, { summary: '搜索我的阅读历史（正文传入 q，留空返回全部）', auth: true, tags: ['me'] })
+
   router.delete('/api/v1/me/history', (ctx) => clearHistory(user(ctx).id), {
     summary: '清空阅读历史',
     auth: true,
@@ -164,11 +170,7 @@ export function registerMeRoutes(router: Router): void {
   }, { summary: '我的划线笔记（可按作品和章节分页）', auth: true, tags: ['me'] })
 
   router.post('/api/v1/me/notes/search', (ctx) => {
-    if (ctx.req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-      throw new HttpError(415, '请用 JSON 提交搜索词', 'INVALID_CONTENT_TYPE')
-    }
-    const q = body(ctx).q
-    if (typeof q !== 'string') throw new HttpError(400, '搜索词应为文本', 'INVALID_NOTE_QUERY')
+    const q = searchQuery(ctx, 'INVALID_NOTE_QUERY')
     const result = listNotes(user(ctx).id, { q, page: page(ctx) })
     paginated(ctx.res, result.items, result.page, result.total)
   }, { summary: '搜索我的笔记（正文传入 q，留空返回全部）', auth: true, tags: ['me'] })

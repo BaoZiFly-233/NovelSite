@@ -38,6 +38,7 @@ interface Library {
 
 interface BookState {
   localRevision: number
+  historyRevision: number
   libraryBooks: { owner: string; ids: string; books: LibraryBook[] } | null
   shelf: ShelfItem[]
   history: HistoryItem[]
@@ -54,8 +55,21 @@ interface BookState {
   clearHistory: () => Promise<void>
 }
 
-const initial = { localRevision: 0, libraryBooks: null, shelf: [], history: [], detailsStatus: 'idle' as const, busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
+const initial = { localRevision: 0, historyRevision: 0, libraryBooks: null, shelf: [], history: [], detailsStatus: 'idle' as const, busy: {}, drafts: {}, bookPatches: {}, status: 'loading' as const }
 let shelfVersion = 0
+
+function withoutReadingMarks(item: ShelfItem): ShelfItem {
+  return { ...item, unread: undefined, revised: undefined, revisedChapterId: null }
+}
+
+// 进入章节与清空历史按发起顺序执行，避免旧的阅读请求在清空后才写到服务端。
+let historyWrites = Promise.resolve()
+export function queueHistoryWrite(action: () => Promise<void>) {
+  if (typeof navigator !== 'undefined' && navigator.locks) return navigator.locks.request('novelsite:reading-history', action)
+  const next = historyWrites.then(action)
+  historyWrites = next.catch(() => {})
+  return next
+}
 
 export const useBookService = create<BookState>((set, get) => ({
   ...initial,
@@ -96,16 +110,24 @@ export const useBookService = create<BookState>((set, get) => ({
     if (get().busy[bookId] || get().status !== 'ready') return
     const path = 'me/shelf/' + encodeURIComponent(bookId)
     const pinning = action === 'pin' || action === 'unpin'
+    let revision: number
+    const snapshot = (item: ShelfItem) => revision === get().historyRevision ? item : withoutReadingMarks(item)
     await optimisticMutate({
       key: path,
       apply: () => {
         shelfVersion++
-        const previous = get().shelf.find((item) => item.bookId === bookId)
+        revision = get().historyRevision
+        const index = get().shelf.findIndex(item => item.bookId === bookId)
+        const previous = get().shelf[index]
         const rest = get().shelf.filter((item) => item.bookId !== bookId)
         const shelf = pinning ? get().shelf.map((item) => item.bookId === bookId ? { ...item, pinned: action === 'pin' } : item)
           : action === 'add' ? [{ bookId, addedAt: new Date().toISOString() }, ...rest] : rest
         set({ shelf, busy: { ...get().busy, [bookId]: true } })
-        return () => set({ shelf: [...get().shelf.filter((item) => item.bookId !== bookId), ...(previous ? [previous] : [])], busy: { ...get().busy, [bookId]: false } })
+        return () => {
+          const restored = get().shelf.filter(item => item.bookId !== bookId)
+          if (previous) restored.splice(index, 0, snapshot(previous))
+          set({ shelf: restored, busy: { ...get().busy, [bookId]: false } })
+        }
       },
       request: () => apiRequest<{ inShelf?: boolean; item?: ShelfItem; followers?: number; pinned?: boolean }>(pinning ? `${path}?pinned=${action === 'pin'}` : path, pinning ? 'PATCH' : action === 'add' ? 'POST' : 'DELETE'),
       commit: (result) => {
@@ -113,7 +135,7 @@ export const useBookService = create<BookState>((set, get) => ({
         if (pinning) set({ shelf: get().shelf.map((item) => item.bookId === bookId ? { ...item, pinned: result.pinned } : item) })
         else {
           const rest = get().shelf.filter((item) => item.bookId !== bookId)
-          set({ shelf: result.inShelf ? [result.item ?? { bookId, addedAt: new Date().toISOString() }, ...rest] : rest })
+          set({ shelf: result.inShelf ? [result.item ? snapshot(result.item) : { bookId, addedAt: new Date().toISOString() }, ...rest] : rest })
           get().patchBook(bookId, { followers: result.followers })
           toast.success(result.inShelf ? '已加入书架' : '已从书架移除')
         }
@@ -123,14 +145,26 @@ export const useBookService = create<BookState>((set, get) => ({
   },
   async clearHistory() {
     const token = getApiToken()
+    if (!token) return
     try {
-      await apiRequest('me/history', 'DELETE')
-      if (token !== getApiToken()) return
-      shelfVersion++
-      set({ history: [], shelf: get().shelf.map(item => ({ ...item, unread: undefined, revised: undefined, revisedChapterId: null })), localRevision: get().localRevision + 1 })
-    } catch { toast.error('未能清空阅读历史') }
+      await queueHistoryWrite(async () => {
+        if (token !== getApiToken()) return
+        await apiRequest('me/history', 'DELETE')
+        if (token === getApiToken()) applyHistoryClear()
+      })
+    } catch { if (token === getApiToken()) toast.error('未能清空阅读历史') }
   },
 }))
+
+/** 本地删除确认和同账号的跨标签通知共用一次失效处理。 */
+export function applyHistoryClear() {
+  useBookService.setState(state => ({
+    history: [],
+    shelf: state.shelf.map(withoutReadingMarks),
+    historyRevision: state.historyRevision + 1,
+    localRevision: state.localRevision + 1,
+  }))
+}
 
 export function readDraft(key: string): Draft | undefined {
   try {
@@ -174,6 +208,7 @@ export function loadLibraryDetails(force = false): Promise<void> {
   if (!force && detailsInflight && detailsToken === token) return detailsInflight
   detailsToken = token
   const version = shelfVersion
+  const { historyRevision } = useBookService.getState()
   if (useBookService.getState().detailsStatus !== 'ready') useBookService.setState({ detailsStatus: 'loading' })
   const { noteCount: previousCount, noteRevision, bookmarkRevision, bookmarkCount: previousBookmarks } = useReaderService.getState()
   const promise = apiRequest<Library>('me/library?notes=count&bookmarks=count').then(async ({ shelf, history, progress, bookmarks, bookmarkCount, noteCount, notes, readingLog }) => {
@@ -181,7 +216,8 @@ export function loadLibraryDetails(force = false): Promise<void> {
     if (pending.length) await Promise.allSettled(pending)
     if (token !== getApiToken() || promise !== detailsInflight) return
     // 首次加载时还不知道总数，增删后也可能恰好回到旧值。只在请求跨过写入时重新核对。
-    if (pending.length || bookmarkRevision !== useReaderService.getState().bookmarkRevision || noteRevision !== useReaderService.getState().noteRevision) return loadLibraryDetails(true)
+    if (pending.length || historyRevision !== useBookService.getState().historyRevision ||
+      bookmarkRevision !== useReaderService.getState().bookmarkRevision || noteRevision !== useReaderService.getState().noteRevision) return loadLibraryDetails(true)
     const merged: Record<string, ReadProgress> = Object.fromEntries(progress.map((item) => [item.bookId, {
       chapterId: item.chapterId ?? undefined,
       chapterIndex: item.chapterIndex,

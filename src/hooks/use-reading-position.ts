@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { apiRequest, getApiToken, publicRequest } from '@/lib/api'
-import { useBookService } from '@/services/book.service'
+import { queueHistoryWrite, useBookService } from '@/services/book.service'
 import { useReaderService } from '@/services/reader.service'
 import { useUserService } from '@/services/user.service'
 import type { BookmarkPosition, Chapter, ReadProgress } from '@/types'
@@ -18,10 +18,14 @@ export function useReadingPercent(progress: ReadingProgressSource) {
 
 let writes = Promise.resolve()
 
-function enqueue(token: string, action: () => Promise<unknown>) {
-  writes = writes.then(async () => {
+function enqueue(token: string, action: () => Promise<unknown>, kind: 'progress' | 'visit' = 'progress') {
+  const previous = writes
+  const run = async () => {
+    await previous
     if (token === getApiToken()) await action()
-  }).catch(() => {
+  }
+  // 进入章节时立即排队，不能等上一条进度写完才申请与清空历史共用的锁。
+  writes = (kind === 'visit' ? queueHistoryWrite(run) : run()).catch(() => {
     if (token === getApiToken()) toast.error('阅读进度未同步', { id: 'progress-sync' })
   })
 }
@@ -232,12 +236,15 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       lastVisit.current = visit
       const path = `chapters/${encodeURIComponent(id)}/view`
       if (token) {
+        const { historyRevision } = useBookService.getState()
         enqueue(token, async () => {
+          if (historyRevision !== useBookService.getState().historyRevision) return
           await apiRequest(path, 'POST')
-          if (token !== getApiToken() || userId !== useUserService.getState().currentUserId) return
+          if (token !== getApiToken() || userId !== useUserService.getState().currentUserId ||
+            historyRevision !== useBookService.getState().historyRevision) return
           const item = { bookId, chapterId: id, chapterIndex: chapter.index, chapterTitle: chapter.title, at: new Date().toISOString() }
           useBookService.setState((state) => ({ history: [item, ...state.history.filter((entry) => entry.bookId !== bookId)].slice(0, 60), detailsStatus: 'idle' }))
-        })
+        }, 'visit')
       } else void publicRequest(path, 'POST').catch(() => {})
     }
     let timer = 0

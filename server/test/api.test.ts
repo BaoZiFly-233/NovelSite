@@ -767,6 +767,69 @@ test('书架 / 书签 / 笔记 / 进度 / 阅读时长', async () => {
   assert.equal(stats.body.data.days.length, 7)
 })
 
+test('阅读历史以可见记录分页，按书名、作者和公开章节检索且只返回本人记录', async () => {
+  const owner = await login('cat4am', env.DEMO_PASSWORD)
+  const path = '/api/v1/me/history'
+  const search = (q: unknown, suffix = '', session = owner) =>
+    api(path + '/search' + suffix, { method: 'POST', token: session, body: { q } })
+  assert.equal((await search('回声', '', '')).status, 401)
+  assert.equal((await api(path + '/search', { method: 'POST', token: owner })).status, 415)
+  for (const q of [undefined, null, 1, [], {}, '长'.repeat(101)]) {
+    assert.equal((await search(q)).body.error.code, 'INVALID_HISTORY_QUERY')
+  }
+  assert.equal((await search(' ' + '字'.repeat(100) + ' ')).status, 200)
+
+  const db = new DatabaseSync(dbFile)
+  const at = '2026-01-01T00:00:00.000Z'
+  const book = db.prepare(`INSERT INTO books(id,title,author,author_id,category,updated_at,created_at)
+    VALUES(?,?,?,'u_a1','仙侠',?,?)`)
+  const chapter = db.prepare(`INSERT INTO chapters(id,book_id,chapter_index,title,published_at,updated_at) VALUES(?,?,1,?,?,?)`)
+  const history = db.prepare(`INSERT INTO history_items(user_id,book_id,chapter_id,chapter_index,chapter_title,read_at)
+    VALUES(?,?,?,1,'已改名前的快照',?)`)
+  const ids: string[] = []
+  try {
+    for (const total of [0, 29, 30, 31, 60]) {
+      while (ids.length < total) {
+        const id = 'hist-spec-' + String(ids.length + 1).padStart(2, '0')
+        book.run(id, '回声' + id, ids.length < 30 ? '北港作家' : '南岸作家', at, at)
+        chapter.run(id + '-c1', id, ids.length === 0 ? '灯塔%_SEA' : '潮汐' + id, at, at)
+        history.run('u_r1', id, id + '-c1', at)
+        ids.push(id)
+      }
+      const totalPages = Math.max(1, Math.ceil(total / 30))
+      for (let page = 1; page <= totalPages; page++) {
+        const suffix = '?page=' + page
+        const all = await api(path + suffix, { token: owner })
+        const match = await search(' 回声 ', suffix)
+        assert.equal(match.status, 200)
+        assert.match(match.headers.get('cache-control')!, /private, no-store/)
+        assert.deepEqual(match.body.meta, { page, pageSize: 30, total, totalPages, hasMore: page < totalPages })
+        assert.deepEqual(match.body.data.map((row: { book: { id: string } }) => row.book.id), ids.slice((page - 1) * 30, page * 30))
+        assert.deepEqual(all.body, match.body)
+      }
+    }
+    assert.equal((await search('回声', '', adminToken)).body.meta.total, 0)
+    assert.equal((await search('  ')).body.meta.total, 60)
+    assert.equal((await search('北港')).body.meta.hasMore, false)
+    assert.equal((await search('北港')).body.meta.total, 30)
+    assert.equal((await search('南岸', '?pageSize=1&page=2')).body.data[0].book.id, ids[31])
+    assert.equal((await search('%_sea')).body.meta.total, 1)
+    assert.equal((await search('已改名前的快照')).body.meta.total, 0)
+    db.prepare("UPDATE chapters SET status='deleted' WHERE book_id=?").run(ids[0])
+    db.prepare("UPDATE books SET visibility='private' WHERE id=?").run(ids[1])
+    assert.equal((await search('灯塔')).body.meta.total, 0)
+    const remaining = await search('北港')
+    assert.equal(remaining.body.meta.total, 29)
+    assert.equal(remaining.body.data[0].chapterId, null)
+    assert.equal(remaining.body.data[0].chapterTitle, '该章节暂不可读')
+    assert.equal((await api(path, { method: 'DELETE', token: owner })).body.data.deleted, 60)
+    assert.equal((await search('回声')).body.meta.total, 0)
+  } finally {
+    db.exec("DELETE FROM books WHERE id GLOB 'hist-spec-[0-9][0-9]'")
+    db.close()
+  }
+})
+
 test('私有笔记支持分页检索和版本检查，保留旧列表、书架和编辑契约', async () => {
   const path = '/api/v1/me/notes'
   const search = (q: unknown, suffix = '', owner = token) =>

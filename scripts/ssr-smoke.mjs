@@ -139,7 +139,7 @@ try {
   await check('/creator/write/unknown', ['创作中心', '登录 / 注册'], ['插入插画', '存入当前章节'])
   assert.match((await fetch(base + '/creator/write/unknown')).headers.get('cache-control') ?? '', /private.*no-store/)
   await check('/shelf', ['把喜欢的故事放进书架', '去书库', '游客阅读进度仅保存在本机'])
-  await check('/history', ['阅读历史', '登录后查看'], ['最近阅读 ·', '清空阅读历史'])
+  await check('/history', ['阅读历史', '登录后查看'], ['最近阅读 ·', '清空阅读历史', '搜索阅读历史', '我的阅读历史'])
   await check('/support?scope=inbox', ['帮助与反馈'], ['选择负责人', '客服收件箱', '处理队列'])
   await check('/standards', ['海风团作品公约', 'V1.3'])
   const login = await fetch(`http://127.0.0.1:${apiPort}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:5173', 'x-session-mode': 'cookie' }, body: JSON.stringify({ login: 'banzhan', password: 'demo1234' }) })

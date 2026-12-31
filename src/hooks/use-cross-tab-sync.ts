@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { getApiToken } from '@/lib/api'
-import { loadLibrary, loadLibraryDetails, useBookService } from '@/services/book.service'
+import { applyHistoryClear, loadLibrary, loadLibraryDetails, useBookService } from '@/services/book.service'
 import { applyNotificationSync, onNotificationSync, useNotificationService } from '@/services/notification.service'
 import { useReaderService } from '@/services/reader.service'
 import { paperPreferences } from '@/lib/reader-paper'
@@ -44,7 +44,8 @@ export function useCrossTabSync() {
       }, 150)
     }
     const offShelf = useBookService.subscribe((state, previous) => {
-      if (state.localRevision > previous.localRevision) publish('library')
+      if (state.historyRevision > previous.historyRevision) publish('history-cleared')
+      else if (state.localRevision > previous.localRevision) publish('library')
       if (pendingRefresh && state.busy !== previous.busy && !Object.values(state.busy).some(Boolean)) refreshLibrary()
     })
     const offReader = useReaderService.subscribe((state, previous) => {
@@ -84,8 +85,9 @@ export function useCrossTabSync() {
           if (data.value.type === 'receive') {
             if (patch) useNotificationService.setState(patch)
           } else useNotificationService.setState(state => ({ ...patch, inboxVersion: state.inboxVersion + 1 }))
-        }
-        else if ((data.type === 'library' || data.type === 'bookmarks') && getApiToken()) {
+        } else if (data.type === 'history-cleared' && getApiToken()) {
+          applyHistoryClear()
+        } else if ((data.type === 'library' || data.type === 'bookmarks') && getApiToken()) {
           if (data.type === 'bookmarks') useReaderService.setState(state => ({ bookmarkRevision: state.bookmarkRevision + 1 }))
           pendingRefresh = getApiToken()
           refreshLibrary()

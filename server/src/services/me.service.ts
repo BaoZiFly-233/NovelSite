@@ -1,7 +1,7 @@
 import type { Bookmark, BookmarkPosition } from '../../../shared/contracts/reader.ts'
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
-import { groupNameLimit, noteSearchLimit, noteThoughtLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
+import { groupNameLimit, historySearchLimit, noteSearchLimit, noteThoughtLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
 import { verifyPassword } from '../lib/auth.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, nowIso, uid, type PageInput } from '../lib/utils.ts'
@@ -116,12 +116,21 @@ const historyFrom = `FROM history_items h JOIN books b ON h.book_id=b.id
   LEFT JOIN chapters c ON c.id=h.chapter_id AND c.book_id=b.id AND c.status='published'
   WHERE h.user_id=? AND b.visibility='public'`
 
-export function listHistory(userId: string, viewer: AuthUser | null, page: PageInput) {
-  const from = historyFrom
-  const total = count(`SELECT COUNT(*) AS n ${from}`, userId)
+export function listHistory(userId: string, viewer: AuthUser | null, page: PageInput, q = '') {
+  const keyword = q.trim()
+  if (keyword.length > historySearchLimit) throw new HttpError(400, `搜索词最多 ${historySearchLimit} 字`, 'INVALID_HISTORY_QUERY')
+  const params = [userId]
+  let from = historyFrom
+  if (keyword) {
+    // 仅匹配当前可见的章节名，不能用历史快照搜到已撤回的章节。
+    const fields = ['b.title', 'b.author', 'c.title']
+    from += ' AND (' + fields.map(field => `instr(lower(${field}), lower(?)) > 0`).join(' OR ') + ')'
+    params.push(...fields.map(() => keyword))
+  }
+  const total = count(`SELECT COUNT(*) AS n ${from}`, ...params)
   const rows = all<BookRow & { chapter_id: string | null; chapter_index: number; chapter_title: string; read_at: string }>(
     `SELECT b.*,c.id AS chapter_id,h.chapter_index,COALESCE(c.title,'该章节暂不可读') AS chapter_title,h.read_at ${from} ORDER BY h.read_at DESC,h.book_id LIMIT ? OFFSET ?`,
-    userId, page.pageSize, page.offset)
+    ...params, page.pageSize, page.offset)
   const items = bookDtos(rows, viewer).map((book, index) => {
     const row = rows[index]
     return { book, chapterId: row.chapter_id, chapterIndex: row.chapter_index, chapterTitle: row.chapter_title, at: row.read_at }

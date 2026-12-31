@@ -15,7 +15,7 @@ import { usePublicBooks } from '@/hooks/use-public-books'
 import { useContentSnapshot } from '@/lib/content-context'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import { formatCount, formatLength } from '@/lib/utils'
-import { useBooks } from '@/services/book.service'
+import { useBooks, useBookService } from '@/services/book.service'
 import { useCurrentUser } from '@/services/user.service'
 import { apiRequest } from '@/lib/api'
 import type { PersonalDiscovery } from '../../shared/contracts/library'
@@ -127,22 +127,25 @@ function ReadingLists() {
   )
 }
 
-const personalCache = new WeakMap<User, PersonalDiscovery>()
+const personalCache = new WeakMap<User, { historyRevision: number; data: PersonalDiscovery }>()
 
-function PersonalShelf({ user }: { user: User }) {
-  const [data, setData] = useState<PersonalDiscovery | null | undefined>(() => personalCache.get(user))
+function PersonalShelf({ user, historyRevision }: { user: User; historyRevision: number }) {
+  const [data, setData] = useState<PersonalDiscovery | null | undefined>(() => {
+    const cached = personalCache.get(user)
+    return cached?.historyRevision === historyRevision ? cached.data : undefined
+  })
   useEffect(() => {
     const controller = new AbortController()
     void apiRequest<PersonalDiscovery>('me/discovery', 'GET', undefined, controller.signal)
       .then(value => {
         if (controller.signal.aborted) return
-        personalCache.set(user, value)
+        personalCache.set(user, { historyRevision, data: value })
         setData(value)
       }).catch(() => {
         if (!controller.signal.aborted) setData(previous => previous ?? null)
       })
     return () => controller.abort()
-  }, [user])
+  }, [user, historyRevision])
   const resume = data?.resume
   const picks = data?.picks ?? []
   const pending = data === undefined
@@ -178,6 +181,7 @@ function ReadingSkeleton() {
 
 export default function HomePage() {
   const me = useCurrentUser()
+  const historyRevision = useBookService(state => state.historyRevision)
   const snapshot = useContentSnapshot()
   const hero = snapshot?.hero ?? []
   const layout = snapshot?.display?.hero?.layout ?? 'classic'
@@ -200,7 +204,7 @@ export default function HomePage() {
           </a>
         </aside>}
       </section>
-      {me && <PersonalShelf key={me.id} user={me} />}
+      {me && <PersonalShelf key={`${me.id}:${historyRevision}`} user={me} historyRevision={historyRevision} />}
       <section id="library" className="breeze-paper scroll-mt-24 rounded-2xl p-4">
       <nav data-reveal-list="option" aria-label="分类书库" className="breeze-categories no-scrollbar">
         <Link to="/browse"><CategoryIcon name="BookOpen" className="size-4" />全部分类</Link>

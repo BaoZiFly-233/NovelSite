@@ -109,7 +109,10 @@ export function HistoryRow({ item, book }: { item: HistoryItem; book?: Summary }
     <div data-book-card="" className="flex items-center gap-3 border-b border-border/50 p-3 transition-colors last:border-b-0 hover:bg-muted/40">
       <BookCover book={book} size="xs" zoom />
       <Link to={target ? `/read/${book.id}/${target}` : `/book/${book.id}`} className="min-w-0 flex-1">
-        <p className="truncate text-sm font-bold">{book.title}</p>
+        <div className="flex items-baseline gap-2">
+          <p className="truncate text-sm font-bold">{book.title}</p>
+          <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{book.author}</span>
+        </div>
         <p className="truncate text-xs text-muted-foreground">{item.chapterTitle}</p>
       </Link>
       <span className="shrink-0 text-[11px] text-muted-foreground"><TimeAgo date={item.at} /></span>

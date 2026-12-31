@@ -75,6 +75,14 @@ Node HTTP request
 - `GET /api/v1/support/inbox` 支持队列、状态、搜索和分页；`PATCH /api/v1/support/:id/assignment` 比较原负责人及更新时间。站内回复写入成功后才投递邮件。`POST /api/v1/support/:id/mail/:message` 只重试明确失败的邮件，最多 3 次重试，复用原幂等键。超时、5xx、响应不完整或投递进程中断均须核对服务商记录，不自动重发。邮件服务接收不代表收件人已收件。当前不自动导入外部邮箱来信。
 - `PATCH /api/v1/me/shelf/:bookId` 保留 `?pinned=` 兼容入口，JSON 更新 `groupName`、`readingState`、`notify`。单书静音优先于作者关注通知。`notifications/inbox` 按账号分页；`notifications/batch` 支持手动选择或跨页筛选和排除，已读自动清理默认关闭，可选 7、30、90、180 天。
 
+### 阅读历史
+
+`GET /api/v1/me/history` 读取当前账号的历史，每本书保留最近一次阅读。检索使用 `POST /api/v1/me/history/search`，搜索词仅在 JSON 正文的 `q` 字段传递，避免写入地址栏和访问日志。去除首尾空白后最多 100 字，留空返回全部。非 JSON 请求返回 415，缺失、非文本或超长的搜索词返回 400。
+
+两个接口都要求登录，响应使用 `private, no-store`。只返回公开作品，按书名、作者或当前已发布的章节标题做字面子串匹配，英文字母忽略大小写。章节已撤回时仍可按书名和作者找到作品，章节显示「该章节暂不可读」，不能搜到旧标题。列表和总数共用筛选条件，按阅读时间降序、作品 ID 升序排列。`page` 和 `pageSize` 使用查询参数，默认每页 30 条，最多 100 条。页面依据 `meta.hasMore` 提供下一页。
+
+书架确认清空后，`DELETE /api/v1/me/history` 删除本人的阅读历史与章节已读标记，保留续读位置、书签和笔记。同账号标签页用 `history-cleared` 通知失效，不传搜索词和记录。支持 Web Locks 的浏览器会对同源标签页的阅读登记和清空操作排序。缺少 Web Locks 时只在当前窗口内排队。
+
 ### 同章多书签
 
 以下接口要求登录，只处理本人书签。查询和保存只接受仍然公开、已发布且归属匹配的章节。
