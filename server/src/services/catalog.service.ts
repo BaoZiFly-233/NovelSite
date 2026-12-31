@@ -164,6 +164,8 @@ export function bookDto(row: BookRow, viewer?: AuthUser | null): BookDto {
   return bookDtos([row], viewer)[0]!
 }
 
+const hotOrder = 'b.hot DESC, b.views DESC'
+
 function bookSearchClause(query: string, params: unknown[]): string {
   const words = [...new Set(query.replaceAll('\0', '').trim().split(/\s+/).filter(Boolean))]
   if (words.length > 16) throw new HttpError(400, '请将搜索词精简到 16 个以内', 'TOO_MANY_WORDS')
@@ -284,7 +286,7 @@ export function listBooks(query: BookQuery, viewer?: AuthUser | null) {
   }
   const clause = where.join(' AND ')
   const order: Record<BookSort, string> = {
-    hot: 'b.hot DESC, b.views DESC',
+    hot: hotOrder,
     new: 'b.created_at DESC',
     votes: 'b.votes DESC',
     rating: 'b.rating DESC, b.rating_count DESC',
@@ -672,7 +674,7 @@ export function searchAll(q: string, viewer?: AuthUser | null, limit = 10): Sear
   const params: unknown[] = []
   const clause = bookSearchClause(key, params)
   const books = bookDtos(all<BookRow>(
-    `SELECT b.* FROM books b WHERE b.visibility = 'public' AND ${clause} ORDER BY b.hot DESC LIMIT ?`,
+    `SELECT b.* FROM books b WHERE b.visibility = 'public' AND ${clause} ORDER BY ${hotOrder}, b.id LIMIT ?`,
     ...params,
     limit,
   ), viewer)

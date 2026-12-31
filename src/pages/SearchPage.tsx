@@ -1,4 +1,4 @@
-import { Hash, History, Search, X } from 'lucide-react'
+import { ChevronRight, Hash, History, Search, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { useSearchParams } from 'react-router'
 import { RouteLink as Link } from '@/lib/RouteLink'
@@ -22,6 +22,7 @@ export default function SearchPage() {
   const q = params.get('q') ?? ''
   const bookResults = useBooks()
   const snapshot = useContentSnapshot()
+  const hasMoreBooks = snapshot?.searchHasMoreBooks
   const userResults = Object.values(snapshot?.users ?? {})
   const listResults = snapshot?.booklists ?? []
   const history = useUIStore((s) => s.searchHistory)
@@ -105,12 +106,20 @@ export default function SearchPage() {
       ) : (
         <Tabs defaultValue="books" className="mt-6">
           <TabsList variant="line" className="h-9 w-full justify-start">
-            <TabsTrigger value="books">作品 {bookResults.length}</TabsTrigger>
+            <TabsTrigger value="books">作品 {bookResults.length}{hasMoreBooks && '+'}</TabsTrigger>
             <TabsTrigger value="users">用户 {userResults.length}</TabsTrigger>
             <TabsTrigger value="lists">书单 {listResults.length}</TabsTrigger>
           </TabsList>
 
           <TabsContent value="books" className="mt-5">
+            {hasMoreBooks && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-muted-foreground">按人气显示前 {bookResults.length} 本</p>
+                <Button asChild variant="outline" size="sm" className="rounded-full">
+                  <Link to={`/browse?${new URLSearchParams({ q, sort: 'hot' })}`}>在书库查看全部<ChevronRight aria-hidden /></Link>
+                </Button>
+              </div>
+            )}
             {bookResults.length ? (
               <div className="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-5 md:grid-cols-6">
                 {bookResults.map((b) => (

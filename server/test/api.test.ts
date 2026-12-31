@@ -376,6 +376,34 @@ test('搜索与联想', async () => {
   assert.ok(suggest.body.data.items.every((item: { type: string }) => item.type === 'book' || item.type === 'user'))
 })
 
+test('站内搜索与书库共用人气排序，同热度的第 25 本可在第二页找到', async () => {
+  const db = new DatabaseSync(dbFile)
+  const keyword = '索引样本  海风+&%_'
+  const q = encodeURIComponent(keyword)
+  const at = '2026-01-01T00:00:00.000Z'
+  const insert = db.prepare(`INSERT INTO books(id,title,author,author_id,category,hot,views,updated_at,created_at)
+    VALUES(?,?,'样本作者','u_a1','仙侠',10,?,?,?)`)
+  const ids = (books: { id: string }[]) => books.map(book => book.id)
+  try {
+    for (let i = 25; i > 0; i--) {
+      const id = 'search-spec-' + String(i).padStart(2, '0')
+      insert.run(id, keyword + id, i <= 2 ? 0 : 1, at, at)
+    }
+    const preview = await api(`/api/v1/search?q=${q}&limit=25`)
+    const browse = (page: number) => api(`/api/v1/books?q=${q}&sort=hot&pageSize=24&page=${page}`)
+    const first = await browse(1)
+    const second = await browse(2)
+    assert.equal(preview.status, 200)
+    assert.equal(first.body.meta.total, 25)
+    assert.equal(first.body.data.length, 24)
+    assert.deepEqual(ids(second.body.data), ['search-spec-02'])
+    assert.deepEqual(ids(preview.body.data.books), ids([...first.body.data, ...second.body.data]))
+  } finally {
+    db.exec("DELETE FROM books WHERE id GLOB 'search-spec-[0-9][0-9]'")
+    db.close()
+  }
+})
+
 test('收录资料独立审核、授权说明保密、退回后重申、待审保留公开版本', async () => {
   const author = await login('qingya', 'demo1234')
   const book = (await api('/api/v1/books', { method: 'POST', token: author, body: { title: '五月小城', category: '都市现实', synopsis: '一座小城的故事，在春天的海边，有人重新遇见了童年伙伴。' } })).body.data

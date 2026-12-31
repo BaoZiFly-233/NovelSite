@@ -14,6 +14,7 @@ export interface ContentSnapshot {
   listPage?: { page: number; totalPages: number; hasMore: boolean }
   collectedIn?: Array<{ id: string; title: string; saves: number; note: string }>
   browsePage?: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }
+  searchHasMoreBooks?: boolean
   chapterPages?: Record<string, { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean }>
   recentChaptersByBook?: Record<string, ChapterMeta[]>
   homeSections?: { featured: Book[]; fresh: Book[]; updated: Book[]; done: Book[]; rankings: Record<string, Book[]> }
