@@ -87,12 +87,18 @@ export async function loadBrowse(request: Request): Promise<ContentSnapshot> {
 export async function loadSearch(request: Request): Promise<ContentSnapshot> {
   const query = new URL(request.url).searchParams.get('q')?.trim()
   if (!query) return {}
+  const limit = 24
   const encoded = encodeURIComponent(query)
   const [results, booklists] = await Promise.all([
-    apiGet<{ books: Book[]; users: User[] }>(`/api/v1/search?q=${encoded}&limit=24`),
+    apiGet<{ books: Book[]; users: User[] }>(`/api/v1/search?q=${encoded}&limit=${limit + 1}`),
     apiGet<BookList[]>(`/api/v1/booklists?q=${encoded}&pageSize=20`),
   ])
-  return { books: results.books, users: Object.fromEntries(results.users.map(user => [user.id, user])), booklists }
+  return {
+    books: results.books.slice(0, limit),
+    searchHasMoreBooks: results.books.length > limit,
+    users: Object.fromEntries(results.users.slice(0, limit).map(user => [user.id, user])),
+    booklists,
+  }
 }
 
 export async function loadRanking(request: Request): Promise<ContentSnapshot> {

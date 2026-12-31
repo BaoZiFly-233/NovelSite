@@ -3,7 +3,7 @@ import type { OverlayScrollbars } from 'overlayscrollbars'
 import { useOpened } from '@/hooks/use-opened'
 import { loadAuth, loadSearch } from './panel-loaders'
 import { useReaderPaper } from '@/hooks/use-reader-paper'
-import { Outlet, useLocation, useNavigation } from 'react-router'
+import { Outlet, useLocation, useMatch, useNavigation } from 'react-router'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { RouteSkeleton } from '@/components/common/RouteSkeleton'
@@ -44,6 +44,7 @@ export function AppShell() {
   const isReader = location.pathname.startsWith('/read/')
   const backdrop = useUIStore(state => state.backdrop)
   const home = location.pathname === '/'
+  const browse = useMatch('/browse')
   const commandOpen = useUIStore(state => state.commandOpen)
   const setCommandOpen = useUIStore(state => state.setCommandOpen)
   const authOpen = useUIStore(state => state.authOpen)
@@ -115,6 +116,7 @@ export function AppShell() {
     )
   }
 
+  const content = home ? <Outlet /> : <div className="breeze-width breeze-page flex-1"><Outlet /></div>
   return (
     <div className="breeze flex min-h-svh flex-col overflow-x-clip">
       <div className="breeze-coast" aria-hidden style={hydrated ? { opacity: backdrop / 100 } : undefined}>
@@ -123,9 +125,9 @@ export function AppShell() {
       {pending}
       <Navbar />
       <main ref={pageRef} data-route-content="" className="flex min-w-0 flex-1 flex-col">
-        <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>
-          {home ? <Outlet /> : <div className="breeze-width breeze-page flex-1"><Outlet /></div>}
-        </Suspense>
+        {/* 书库的原生分页表单需要直接出现在 HTML 中，不能依赖脚本替换加载占位。 */}
+        {browse ? content :
+          <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>{content}</Suspense>}
       </main>
       <Footer />
       {searchMounted && <Suspense fallback={null}><SearchCommand /></Suspense>}

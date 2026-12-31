@@ -27,6 +27,8 @@
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc -b",
     "test:ssr": "node scripts/ssr-smoke.mjs",
+    "test:browser:search": "node scripts/search-browse-smoke.mjs",
+    "test:browser:browse": "node scripts/browse-jump-smoke.mjs",
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:browser:notes": "node scripts/shelf-notes-smoke.mjs",
     "test:browser:history": "node scripts/history-smoke.mjs",
