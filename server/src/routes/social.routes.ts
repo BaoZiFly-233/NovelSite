@@ -42,9 +42,9 @@ import {
 export function registerSocialRoutes(router: Router): void {
   router.get('/api/v1/circle', ctx => {
     const pagination = page(ctx, 12)
-    const result = circleDiscussions(query(ctx, 'topic'), pagination.offset, pagination.pageSize)
+    const result = circleDiscussions(query(ctx, 'topic'), pagination.offset, pagination.pageSize, query(ctx, 'q'))
     paginated(ctx.res, result.items, pagination, result.total)
-  }, { summary: '同好广场公开章评', tags: ['comments'] })
+  }, { summary: '同好广场公开章评，可按话题和关键词 q 检索书名、章节名、评论正文', tags: ['comments'] })
   router.get('/api/v1/comments/discussion', (ctx) => {
     const pagination = page(ctx, 10)
     const limit = Math.min(Math.floor(pagination.pageSize), 30)

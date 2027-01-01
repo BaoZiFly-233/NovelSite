@@ -75,6 +75,10 @@ Node HTTP request
 - `GET /api/v1/support/inbox` 支持队列、状态、搜索和分页；`PATCH /api/v1/support/:id/assignment` 比较原负责人及更新时间。站内回复写入成功后才投递邮件。`POST /api/v1/support/:id/mail/:message` 只重试明确失败的邮件，最多 3 次重试，复用原幂等键。超时、5xx、响应不完整或投递进程中断均须核对服务商记录，不自动重发。邮件服务接收不代表收件人已收件。当前不自动导入外部邮箱来信。
 - `PATCH /api/v1/me/shelf/:bookId` 保留 `?pinned=` 兼容入口，JSON 更新 `groupName`、`readingState`、`notify`。单书静音优先于作者关注通知。`notifications/inbox` 按账号分页；`notifications/batch` 支持手动选择或跨页筛选和排除，已读自动清理默认关闭，可选 7、30、90、180 天。
 
+### 同好广场检索
+
+`GET /api/v1/circle` 的可选 `q` 与 `topic` 取交集，按书名、章节名和评论正文做字面检索。`q` 去除首尾空白后最多 100 个 UTF-16 代码单元。仅查询主动分享、仍然可见且账号正常的主章评，排除回复、下架作品和未发布章节。先筛选再计算总数和分页，每页默认 12 条。
+
 ### 阅读历史
 
 `GET /api/v1/me/history` 读取当前账号的历史，每本书保留最近一次阅读。检索使用 `POST /api/v1/me/history/search`，搜索词仅在 JSON 正文的 `q` 字段传递，避免写入地址栏和访问日志。去除首尾空白后最多 100 字，留空返回全部。非 JSON 请求返回 415，缺失、非文本或超长的搜索词返回 400。

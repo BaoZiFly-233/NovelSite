@@ -13,7 +13,7 @@ import { logger } from '../lib/logger.ts'
 import { chapterContentError } from '../../../shared/contracts/content-rules.ts'
 import { attachMedia, parseMedia } from './comment-media.service.ts'
 import { emailRequired, hasVerifiedEmail } from './email.service.ts'
-import { circleTopics, replyPreviewSize, stickerSlot, type CommentMedia, type CircleDiscussion, type DiscussionPage } from '../../../shared/contracts/comment.ts'
+import { circleSearchLimit, circleTopics, replyPreviewSize, stickerSlot, type CommentMedia, type CircleDiscussion, type DiscussionPage } from '../../../shared/contracts/comment.ts'
 
 /* ───────────────────────── 通用作者信息 ───────────────────────── */
 
@@ -328,13 +328,20 @@ function commentBody(targetType: string, text: unknown, attachments: unknown) {
   return { content, media }
 }
 
-export function circleDiscussions(topic: string | undefined, offset: number, limit: number) {
-  const clause = `FROM circle_comments share JOIN comments c ON share.comment_id = c.id
+export function circleDiscussions(topic: string | undefined, offset: number, limit: number, q = '') {
+  const keyword = q.trim()
+  if (keyword.length > circleSearchLimit) throw new HttpError(400, `搜索词最多 ${circleSearchLimit} 字`, 'INVALID_CIRCLE_QUERY')
+  let clause = `FROM circle_comments share JOIN comments c ON share.comment_id = c.id
     JOIN chapters chapter ON chapter.id = c.chapter_id JOIN books book ON book.id = chapter.book_id
     JOIN users author ON author.id = c.author_id
     WHERE book.visibility = 'public' AND chapter.status = 'published' AND c.status = 'visible'
     AND author.status = 'active' AND c.target_type = 'chapter' AND c.reply_to_id IS NULL ${topic ? 'AND share.topic = ?' : ''}`
   const values = topic ? [topic] : []
+  if (keyword) {
+    const fields = ['book.title', 'chapter.title', 'c.content']
+    clause += ' AND (' + fields.map(field => `instr(lower(${field}), lower(?)) > 0`).join(' OR ') + ')'
+    values.push(...fields.map(() => keyword))
+  }
   const items = all<CircleDiscussion>(`SELECT c.id, share.topic, c.created_at AS createdAt, author.name,
     book.id AS bookId, book.title, book.author_id AS ownerId, chapter.id AS chapterId, chapter.title AS chapterTitle, c.content
     ${clause} ORDER BY share.created_at DESC, share.comment_id LIMIT ? OFFSET ?`, ...values, limit, offset)
