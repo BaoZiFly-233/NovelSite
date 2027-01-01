@@ -40,6 +40,7 @@
     "test:browser:creator": "node scripts/creator-filter-smoke.mjs",
     "test:browser:v2": "node scripts/v2-browser-smoke.mjs",
     "test:browser:drafts": "node scripts/draft-comparison-smoke.mjs",
+    "test:browser:revision-finder": "node scripts/revision-finder-smoke.mjs",
     "test:paragraph-diff": "node --test scripts/paragraph-diff.test.mjs",
     "hf": "node scripts/hf-cli.mjs"
   },

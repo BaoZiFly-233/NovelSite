@@ -175,6 +175,8 @@ pnpm test:browser
 
 `pnpm test:paragraph-diff` 独立检查段落编号、空白差异、长稿降级和字素截断。构建后在本机 `fixtures` 预览上执行 `pnpm test:browser:drafts`。以样例作者的两个窗口触发真实保存冲突，核对只读对照、取消、两种决议、历史稿恢复和换号。脚本模拟一次草稿插画回读和已发布章节修订读取，核对长稿末段并确保查看过程不写入。
 
+在本机 `fixtures` 预览上运行 `pnpm test:browser:revision-finder`，验证多关键词定位、同名章节、清空、未保存修改确认、错章保护与空目录。
+
 ## 6. 性能与 bundle
 
 ```sh
