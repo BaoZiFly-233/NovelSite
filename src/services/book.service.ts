@@ -279,9 +279,10 @@ export function useChapter(bookId: string | undefined, chapterId: string | undef
   return chapter?.bookId === bookId ? chapter : undefined
 }
 
-export type RankType = 'hot' | 'rise' | 'new' | 'done'
+type LocalRankType = 'hot' | 'rise' | 'new' | 'done'
+export type RankType = LocalRankType | 'votes' | 'likes' | 'views'
 
-export function rankBooks(books: Book[], type: RankType, category?: CategoryId | '全部'): Book[] {
+export function rankBooks(books: Book[], type: LocalRankType, category?: CategoryId | '全部'): Book[] {
   const list = category && category !== '全部' ? books.filter((book) => book.category === category) : [...books]
   switch (type) {
     case 'hot': return list.sort((first, second) => second.hot - first.hot)
