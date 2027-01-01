@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { ReaderDrawer } from './ReaderDrawer'
+import { ChapterFind } from './ChapterFind'
+import type { ChapterHit } from '@/lib/chapter-find'
 import { useChapterPage } from '@/hooks/use-chapter-page'
 import { revealChapter } from '@/lib/chapter-volume'
 
@@ -21,18 +23,23 @@ interface TocSheetProps {
   total: number
   currentId: string
   comic?: boolean
+  paragraphs?: readonly string[]
+  onHit: (hit?: ChapterHit) => void
 }
 
-export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, currentId, comic }: TocSheetProps) {
+export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, currentId, comic, paragraphs, onHit }: TocSheetProps) {
   const [q, setQ] = useState('')
   const viewer = useCurrentUser()
-  const [showBookmarks, setShowBookmarks] = useState(false)
-  const bookmarks = showBookmarks && !!viewer
+  const [view, setView] = useState<'chapters' | 'bookmarks' | 'find'>('chapters')
+  const [search, setSearch] = useState({ query: '', page: 0 })
+  const bookmarks = view === 'bookmarks' && !!viewer
+  const finding = view === 'find' && !!paragraphs?.length
+  const directory = !bookmarks && !finding
   const [reverse, setReverse] = useState(false)
   const currentRef = useRef<HTMLAnchorElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const [page, setPage] = useState<number | string>(currentId)
-  const result = useChapterPage(bookId, page, reverse, q.trim(), open && !bookmarks)
+  const result = useChapterPage(bookId, page, reverse, q.trim(), open && directory)
   const list = result.value?.data ?? []
   const chapterCount = !q.trim() && !result.loading ? result.value?.meta.total ?? total : total
 
@@ -45,7 +52,7 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
   }
 
   useEffect(() => {
-    if (!open || bookmarks || result.loading || !result.value) return
+    if (!open || !directory || result.loading || !result.value) return
     if (typeof page === 'number') {
       listRef.current?.closest('[data-slot="scroll-area-viewport"]')?.scrollTo({ top: 0, behavior: 'instant' })
       return
@@ -67,19 +74,22 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
       cancelled = true
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [open, bookmarks, page, result.loading, result.value])
+  }, [open, directory, page, result.loading, result.value])
 
   return (
     <ReaderDrawer panel="toc" open={open} onOpenChange={onOpenChange}>
         <DrawerHeader className="border-b p-4 text-left">
           <DrawerTitle className="line-clamp-2 text-pretty">{bookTitle}</DrawerTitle>
-          {viewer && <div className="my-2 flex gap-1 rounded-xl bg-muted p-1" role="group" aria-label="目录视图">
-            <Button variant={bookmarks ? 'ghost' : 'outline'} className="flex-1" size="sm" aria-pressed={!bookmarks}
-              onClick={() => setShowBookmarks(false)}><List />目录</Button>
-            <Button variant={bookmarks ? 'outline' : 'ghost'} className="flex-1" size="sm" aria-pressed={bookmarks}
-              onClick={() => setShowBookmarks(true)}><Bookmark />本书书签</Button>
+          {(viewer || !!paragraphs?.length) && <div className="my-2 flex gap-1 rounded-xl bg-muted p-1 [&_svg]:max-sm:hidden" role="group" aria-label="目录视图">
+            <Button variant={directory ? 'outline' : 'ghost'} className="flex-1 px-1 text-xs" size="sm" aria-pressed={directory}
+              onClick={() => setView('chapters')}><List />目录</Button>
+            {!!paragraphs?.length && <Button variant={finding ? 'outline' : 'ghost'} className="flex-1 px-1 text-xs" size="sm" aria-pressed={finding}
+              onClick={() => setView('find')}><Search />本章查找</Button>}
+            {viewer && <Button variant={bookmarks ? 'outline' : 'ghost'} className="flex-1 px-1 text-xs" size="sm" aria-pressed={bookmarks}
+              onClick={() => setView('bookmarks')}><Bookmark />本书书签</Button>}
           </div>}
-          {bookmarks ? <DrawerDescription className="sr-only">选择书签回到保存的位置</DrawerDescription> : <>
+          {finding ? <DrawerDescription className="sr-only">选择匹配项定位到原文</DrawerDescription>
+          : bookmarks ? <DrawerDescription className="sr-only">选择书签回到保存的位置</DrawerDescription> : <>
             <DrawerDescription className="flex items-center justify-between">
               <span>{q.trim() && !result.loading && result.value ? `找到 ${result.value.meta.total}` : `共 ${chapterCount}`} {comic ? '话' : '章'}</span>
               <Button size="xs" variant="ghost" className="text-primary" onClick={() => {
@@ -99,7 +109,9 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
             </div>
           </>}
         </DrawerHeader>
-        {bookmarks ? <ScrollArea key="bookmarks" className="min-h-0 flex-1 p-2" overscrollContain>
+        {finding && paragraphs ? <ChapterFind paragraphs={paragraphs} search={search} onSearch={setSearch}
+          onHit={hit => { onHit(hit); if (hit) onOpenChange(false) }} />
+        : bookmarks ? <ScrollArea key="bookmarks" className="min-h-0 flex-1 p-2" overscrollContain>
           <BookmarkList key={viewer?.id} bookId={bookId} onClose={() => onOpenChange(false)} />
         </ScrollArea> : <ScrollArea key="chapters" className="min-h-0 flex-1">
           <div ref={listRef} className="p-2" aria-busy={result.loading} data-refreshing={result.loading && !!list.length || undefined}>
@@ -109,7 +121,7 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
             {list.length === 0 && <p data-loading-placeholder={result.loading || undefined} className="py-10 text-center text-xs text-muted-foreground">{result.error ?? (result.value ? '没有找到章节' : '正在加载目录…')}</p>}
           </div>
         </ScrollArea>}
-        {!bookmarks && result.value && <ChapterPagination compact meta={result.value.meta} loading={result.loading} onPage={setPage} />}
+        {directory && result.value && <ChapterPagination compact meta={result.value.meta} loading={result.loading} onPage={setPage} />}
     </ReaderDrawer>
   )
 }

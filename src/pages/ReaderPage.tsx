@@ -20,7 +20,8 @@ import { type CSSProperties, Fragment, lazy, memo, Suspense, useCallback, useEff
 import { assetUrl } from '@/lib/api'
 import { splitChapterTitle } from '@/lib/chapter-title'
 import { RouteLink as Link } from '@/lib/RouteLink'
-import { useParams, useSearchParams } from 'react-router'
+import { useLocation, useParams, useSearchParams } from 'react-router'
+import type { ChapterHit } from '@/lib/chapter-find'
 import { useMotionMode, useRouteNavigate } from '@/lib/route-motion'
 import { toast } from 'sonner'
 
@@ -64,9 +65,15 @@ const ReaderSettingsPanel = lazy(loadSettings)
 const DiscussionDrawer = lazy(loadDiscussion)
 const QuoteShareDialog = lazy(() => import('@/components/reader/QuoteShareDialog').then(module => ({ default: module.QuoteShareDialog })))
 
-/** 把划线笔记渲染成 <mark> */
-function renderMarks(text: string, notes: Note[], from = 0, to = text.length) {
-  if (!notes.length) return text.slice(from, to)
+/** 保持笔记范围不变，查找命中可跨越笔记与段评前的末尾文字。 */
+function renderMarks(text: string, notes: Note[], hit: ChapterHit | undefined, from: number, to = text.length) {
+  function fragment(start: number, end: number) {
+    if (!hit || hit.offset >= end || hit.end <= start || end <= start) return text.slice(start, end)
+    const left = Math.max(start, hit.offset)
+    const right = Math.min(end, hit.end)
+    return <>{text.slice(start, left)}<mark data-chapter-hit="" className="rounded-sm bg-primary text-primary-foreground">{text.slice(left, right)}</mark>{text.slice(right, end)}</>
+  }
+  if (!notes.length) return fragment(from, to)
   const ranges = notes.flatMap(note => {
     const start = note.startOffset ?? text.indexOf(note.text)
     const end = note.endOffset ?? start + note.text.length
@@ -82,10 +89,10 @@ function renderMarks(text: string, notes: Note[], from = 0, to = text.length) {
   const parts: React.ReactNode[] = []
   let offset = from
   for (const range of merged) {
-    parts.push(text.slice(offset, range.start), <mark key={range.start} className="reader-mark">{text.slice(range.start, range.end)}</mark>)
+    parts.push(<Fragment key={range.start}>{fragment(offset, range.start)}<mark className="reader-mark">{fragment(range.start, range.end)}</mark></Fragment>)
     offset = range.end
   }
-  parts.push(text.slice(offset, to))
+  parts.push(<Fragment key="end">{fragment(offset, to)}</Fragment>)
   return parts
 }
 
@@ -179,9 +186,18 @@ export default function ReaderPage() {
   const positionTarget = jump
     ? jump.position && jump.position.kind !== 'start' ? String(jump.position.index) : 'start'
     : target ?? noteTarget ?? (searchParams.get('entry') === 'start' ? 'start' : null)
-  const { progress: readingProgress, barVisible, page, seek, capture, positionReady } = useReadingPosition(
+  const { progress: readingProgress, barVisible, page, seek, seekText, capture, positionReady } = useReadingPosition(
     chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady && !locating, jump,
   )
+  const locationKey = useLocation().key
+  const findScope = JSON.stringify([viewerId, bookId, chapterId, chapter?.version])
+  const [hit, setHit] = useState<(ChapterHit & { scope: string })>()
+  if (hit && hit.scope !== findScope + locationKey) setHit(undefined)
+  useEffect(() => {
+    if (!hit || !positionReady) return
+    const frame = requestAnimationFrame(() => seekText.current(hit.index, hit.offset))
+    return () => cancelAnimationFrame(frame)
+  }, [hit, positionReady, seekText])
   const { bookmarked, toggle: toggleBookmark } = useBookmarkToggle(chapter, viewerId, positionReady ? items : undefined, capture, page, jump?.id)
   const pageCount = chapter?.illustrations?.length ?? 0
   const comicTurn = useRef<ComicTurn>(null)
@@ -534,6 +550,7 @@ export default function ReaderPage() {
                 count={!quiet && settings.showParaCount ? stats[i]?.count ?? 0 : 0}
                 active={activePara === i}
                 notes={notesByParagraph.get(i) ?? emptyNotes}
+                hit={hit?.index === i ? hit : undefined}
                 spacing={settings.paraSpacing}
                 indent={settings.firstLineIndent}
                 speaking={tts.currentIndex === i}
@@ -595,7 +612,9 @@ export default function ReaderPage() {
 
       {tocMounted && <Suspense fallback={null}><TocSheet
         comic={comic}
-        key={`${book.id}:${chapter.id}`}
+        key={findScope}
+        paragraphs={book.format === 'comic' ? undefined : chapter.paragraphs}
+        onHit={match => setHit(match && { ...match, scope: findScope + locationKey })}
         open={tool === 'toc'}
         onOpenChange={open => setTool(open ? 'toc' : null)}
         bookTitle={book.title}
@@ -617,6 +636,7 @@ export default function ReaderPage() {
 }
 
 interface ParagraphProps {
+  hit?: ChapterHit
   index: number
   text: string
   count: number
@@ -643,7 +663,7 @@ function paragraphTail(text: string) {
   return start
 }
 
-const Paragraph = memo(function Paragraph({ index, text, count, active, notes, spacing, indent, speaking, onSelect }: ParagraphProps) {
+const Paragraph = memo(function Paragraph({ index, text, count, active, notes, hit, spacing, indent, speaking, onSelect }: ParagraphProps) {
   const start = text.startsWith('　　') && !text.startsWith('　　　') ? 2 : 0
   const tail = count > 0 ? Math.max(start, paragraphTail(text)) : text.length
   return (
@@ -658,10 +678,10 @@ const Paragraph = memo(function Paragraph({ index, text, count, active, notes, s
         style={{ textIndent: indent ? '2em' : 0, textAlign: 'justify' }}
       >
         {start > 0 && <span hidden>{text.slice(0, start)}</span>}
-        {tail > start && <span className="reader-para-text">{renderMarks(text, notes, start, tail)}</span>}
+        {tail > start && <span className="reader-para-text">{renderMarks(text, notes, hit, start, tail)}</span>}
         {count > 0 && onSelect && (
           <span className="whitespace-nowrap">
-            <span className="reader-para-text">{renderMarks(text, notes, tail)}</span>
+            <span className="reader-para-text">{renderMarks(text, notes, hit, tail)}</span>
             <button
               type="button"
               className="reader-para-count"
