@@ -131,6 +131,8 @@ pnpm test:browser
 
 在同一预览执行 `pnpm test:browser:browse`，验证书库无脚本首屏、带尾斜杠的原生提交、越界恢复、页码校验、多值标签、排序、前进后退、窄屏深色和单页隐藏。
 
+在本机 `fixtures` 预览上运行 `pnpm test:browser:ranking-metrics`，对照公开接口核验七榜顺序、三项新增数值、分类与榜单连续切换、直达链接和浏览器返回。
+
 设置检查记录齿轮按钮身份、弹窗挂载次数、各色板的进入次数和延迟上限。正文检查覆盖开关两种状态，滚到章节中部，再滚回同一段落，确认同一个节点不会重播。
 
 在本机 `fixtures` 预览上运行 `pnpm test:browser:chapter-find`，检查游客查找、中文输入法、结果翻页、滚动和整屏定位、换章清理及搜索词留在本机。字面匹配与 Unicode 边界另用 `pnpm test:chapter-find` 验证。
