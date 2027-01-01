@@ -52,6 +52,7 @@
     "test:browser:drafts": "node scripts/draft-comparison-smoke.mjs",
     "test:browser:revision-finder": "node scripts/revision-finder-smoke.mjs",
     "test:paragraph-diff": "node --test scripts/paragraph-diff.test.mjs",
+    "test:browser:writing-goal": "node scripts/writing-goal-smoke.mjs",
     "hf": "node scripts/hf-cli.mjs"
   },
   "dependencies": {
