@@ -141,6 +141,8 @@ pnpm test:browser
 
 在本机 `fixtures` 预览上运行 `pnpm test:browser:creator`。使用样例作者核对作品组合筛选、重置焦点、空状态、旧链接和退出清理。脚本模拟多种作品形式和状态，验证写作入口保留完整作品列表。
 
+在本机 `fixtures` 预览上运行 `pnpm test:browser:manuscript-filter`，用模拟存稿核对标题、状态组合、定时排序和键盘重置，检查直接发布和双审的定时输入均能保留。
+
 使用独立 HF 运行目录和已验证的公开快照检查漫画。在 ego-browser 当前任务空间内导入 `scripts/comic-motion-smoke.mjs`，调用 `checkComicTurns(page, chapter)`。参数 `chapter` 使用独立的本机回环别名 `http://hf-motion-<测试标识>.localhost:<预览端口>/read/<作品 ID>/<章节 ID>`，选至少三页的公开漫画。脚本暂缓目标图解码，逐帧比较画面坐标、覆盖宽度、高度、页码和滚动位置，再验证失败、重试、反向取消和减少动态效果。脚本切换至 390 × 844 的触摸视口，检查横滑、纵向滚动、单击放大、图库缩放和重新打开后的进度恢复。截图和逐帧几何检查互补，仍需在真实浏览器上检查合成画面。
 
 书架用例在同一会话打开两个标签页，一边填写分组，另一边保存阅读状态和静音。第一边必须保留未提交分组并同步其他字段，保存后另一页和刷新后的书架均须显示三项结果。`scripts/editorial-smoke.mjs` 与 `scripts/inbox-smoke.mjs` 由浏览器主脚本调用，分别验证双审发布、客服回复及跨页通知选择。

@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { apiRequest, getApiToken } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { useConfirmation } from '@/components/ui/use-confirmation'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PanelSelect } from '@/components/ui/panel-select'
 import { RouteLink as Link } from '@/lib/RouteLink'
 import type { Chapter } from '@/types'
 import { SubmitButton } from './SubmissionTools'
@@ -24,6 +25,14 @@ interface Manuscript {
   updatedAt: string
 }
 
+const statusLabels = { draft: '待发布', scheduled: '已定时', failed: '发布失败', published: '已发布' }
+const statuses = [{ value: '', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]
+const orders = [{ value: 'default', label: '默认顺序' }, { value: 'schedule', label: '定时从早到晚' }]
+
+function scheduleTime(item: Manuscript) {
+  return item.status === 'scheduled' && item.scheduledAt ? Date.parse(item.scheduledAt) : Number.MAX_SAFE_INTEGER
+}
+
 export function ManuscriptBox({ bookId, title, content, illustrations, disabled, onRestore, onPublished, review }: {
   review: boolean
   bookId: string; title: string; content: string; disabled: boolean
@@ -32,6 +41,16 @@ export function ManuscriptBox({ bookId, title, content, illustrations, disabled,
 }) {
   const { ask, confirmation } = useConfirmation()
   const [items, setItems] = useState<Manuscript[]>([])
+  const searchField = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('')
+  const [order, setOrder] = useState('default')
+  const ordered = useMemo(() => order === 'schedule'
+    ? [...items].sort((a, b) => scheduleTime(a) - scheduleTime(b)) : items, [items, order])
+  const matches = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return new Set(items.filter(item => (!status || item.status === status) && (!term || item.title.toLowerCase().includes(term))))
+  }, [items, query, status])
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [revision, setRevision] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -77,7 +96,7 @@ export function ManuscriptBox({ bookId, title, content, illustrations, disabled,
     })
   }
 
-  return <section className="rounded-lg border border-border/70 bg-card p-4">
+  return <section aria-label="多章存稿箱" className="rounded-lg border border-border/70 bg-card p-4">
     {confirmation}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-base font-bold">多章存稿箱</h3>
@@ -88,8 +107,27 @@ export function ManuscriptBox({ bookId, title, content, illustrations, disabled,
     {state === 'loading' ? <p role="status" className="mt-3 text-sm">加载存稿中…</p> : state === 'error' ?
       <Button variant="link" onClick={() => setRevision(value => value + 1)}>存稿加载失败，重试</Button> : !items.length ?
       <p className="mt-3 text-sm text-muted-foreground">暂无存稿，写好后可存入多个章节。</p> :
-      <div className="mt-3 space-y-4">{items.map(item => <div key={item.id} className="space-y-2 border-t pt-3">
-        <p className="text-sm font-medium">{item.title} <span className="font-normal text-muted-foreground">· {{ draft: '待发布', scheduled: '已定时', failed: '发布失败', published: '已发布' }[item.status]}</span></p>
+      <div className="mt-3 space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input ref={searchField} type="search" aria-label="搜索存稿标题" placeholder="搜索存稿标题" autoComplete="off"
+            spellCheck={false} value={query} onChange={event => setQuery(event.target.value)} />
+          <PanelSelect compact label="存稿状态" value={status} onChange={setStatus} items={statuses} />
+          <PanelSelect compact label="存稿排序" value={order} onChange={setOrder} items={orders} />
+          <div className="flex w-full flex-wrap items-center justify-between gap-1">
+            <p role="status" className="text-xs text-muted-foreground tabular-nums">
+              {matches.size ? `显示 ${matches.size} / ${items.length} 章` : '没有匹配的存稿'}
+            </p>
+            <Button size="xs" variant="ghost" disabled={!query && !status && order === 'default'} onClick={() => {
+              setQuery('')
+              setStatus('')
+              setOrder('default')
+              searchField.current?.focus()
+            }}>重置筛选</Button>
+          </div>
+        </div>
+      {/* 保留每篇存稿的投稿选项和重试编号，筛选只改变可见性。 */}
+      {ordered.map(item => <div key={item.id} hidden={!matches.has(item)} className="space-y-2 border-t pt-3">
+        <p className="text-sm font-medium wrap-anywhere">{item.title} <span className="font-normal text-muted-foreground">· {statusLabels[item.status]}</span></p>
         {item.scheduledAt && <p className="text-xs text-muted-foreground">{new Date(item.scheduledAt).toLocaleString()}</p>}
         {item.error && <p role="alert" className="text-xs text-destructive">{item.error}</p>}
         {item.status === 'published' ? <Link className="text-sm text-primary" to={`/read/${bookId}/${item.chapterId}`}>阅读已发布章节</Link> : <>
