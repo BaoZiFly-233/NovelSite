@@ -35,6 +35,8 @@
     "test:browser:circle-search": "node scripts/circle-search-smoke.mjs",
     "test:browser:notes": "node scripts/shelf-notes-smoke.mjs",
     "test:browser:history": "node scripts/history-smoke.mjs",
+    "test:browser:chapter-find": "node scripts/chapter-find-smoke.mjs",
+    "test:chapter-find": "node --test scripts/chapter-find.test.mjs",
     "test:browser:shelf": "node scripts/shelf-filter-smoke.mjs",
     "test:browser:stats": "node scripts/reading-stats-smoke.mjs",
     "test:browser:bookmarks": "node scripts/bookmarks-smoke.mjs",

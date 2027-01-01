@@ -94,6 +94,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     ? Math.max(0, Math.min(comicPage.index, pageCount - 1))
     : Math.max(0, requestedPage, savedPage)
   const seek = useRef<(index: number) => void>(() => {})
+  const seekText = useRef<(index: number, offset: number) => void>(() => {})
   const capture = useRef<(markedParagraphs?: ReadonlySet<number>) => BookmarkPosition | undefined>(() => undefined)
 
   // 已登录读者打开章节时即排队登记。恢复进度和定位书签不改变访问与清空的先后关系。
@@ -262,23 +263,32 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     let previous = 0
     // 首次恢复阅读位置时浏览器可能延迟触发 scroll，先同步 previous，避免误判为向下滚动而藏起顶栏。
     let suppressBar = true
-    const anchor = comicMode ? undefined : linked ?? paragraphs[anchorIndexValid]
+    let anchor = comicMode ? undefined : linked ?? paragraphs[anchorIndexValid]
+    let matchOffset: number | undefined
     anchor?.setAttribute('data-read-anchor', '')
     const alignAnchor = () => {
       if (!anchor) return
       const rect = anchor.getBoundingClientRect()
-      const delta = linked && openingBookmark && jump.position?.kind === 'text'
+      const delta = matchOffset !== undefined
+        ? bookmarkTop(anchor, matchOffset) - window.innerHeight * 0.35
+        : linked && openingBookmark && jump.position?.kind === 'text'
         ? bookmarkTop(linked, jump.position.offset) - 65
         : linked ? rect.top + (rect.height - window.innerHeight) / 2
         : rect.top + rect.height * (saved?.paraOffset ?? 0) - 64
       if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, behavior: 'instant' })
     }
     const releaseBar = () => { suppressBar = false }
-    const barTimer = window.setTimeout(releaseBar, 900)
-    window.addEventListener('pointerdown', releaseBar, { passive: true, once: true })
-    window.addEventListener('wheel', releaseBar, { passive: true, once: true })
-    window.addEventListener('touchmove', releaseBar, { passive: true, once: true })
-    window.addEventListener('keydown', releaseBar, { once: true })
+    let barTimer = 0
+    const beginAlignment = () => {
+      suppressBar = true
+      window.clearTimeout(barTimer)
+      barTimer = window.setTimeout(releaseBar, 900)
+      window.addEventListener('pointerdown', releaseBar, { passive: true, once: true })
+      window.addEventListener('wheel', releaseBar, { passive: true, once: true })
+      window.addEventListener('touchmove', releaseBar, { passive: true, once: true })
+      window.addEventListener('keydown', releaseBar, { once: true })
+    }
+    beginAlignment()
     const flush = () => {
       window.clearTimeout(timer)
       const value = pending
@@ -370,6 +380,16 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       else scroll()
     }
     seek.current = seekPage
+    seekText.current = (index, offset) => {
+      if (comicMode || !paragraphs[index]) return
+      anchor?.removeAttribute('data-read-anchor')
+      anchor = paragraphs[index]
+      anchor.setAttribute('data-read-anchor', '')
+      matchOffset = offset
+      beginAlignment()
+      alignAnchor()
+      scroll()
+    }
     const frame = window.requestAnimationFrame(() => {
       lastTarget.current = targetKey
       if (comicMode) seekPage(currentPage, true)
@@ -386,6 +406,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     return () => {
       anchor?.removeAttribute('data-read-anchor')
       seek.current = () => {}
+      seekText.current = () => {}
       capture.current = () => undefined
       observer?.disconnect()
       window.clearTimeout(barTimer)
@@ -401,5 +422,5 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       flush()
     }
   }, [chapter, target, ready, userId, comicMode, enabled, jump])
-  return { progress, barVisible, page, seek, capture, positionReady: ready && enabled }
+  return { progress, barVisible, page, seek, seekText, capture, positionReady: ready && enabled }
 }
