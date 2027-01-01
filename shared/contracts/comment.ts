@@ -1,4 +1,5 @@
 export const circleTopics = ['求书', '推书', '人物讨论', '作品讨论', '作者交流', '完结评价'] as const
+export const circleSearchLimit = 100
 
 export interface CircleDiscussion {
   id: string
