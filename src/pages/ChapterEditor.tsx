@@ -23,6 +23,7 @@ import { IllustrationEditor } from './IllustrationEditor'
 import { ManuscriptBox } from './ManuscriptBox'
 import { ChapterHistory } from './ChapterHistory'
 import { SubmitButton } from './SubmissionTools'
+import { WritingGoal } from './WritingGoal'
 
 function measureManuscript(content: string) {
   return {
@@ -73,6 +74,7 @@ export default function ChapterEditor({
   const [savedAt, setSavedAt] = useState<string | null>(draft?.updatedAt ?? null)
   const measuredContent = useRef(draft?.content ?? '')
   const [stats, setStats] = useState(() => measureManuscript(draft?.content ?? ''))
+  const [writingGoal, setWritingGoal] = useState<number | null>(null)
 
   function refreshStats(nextContent: string) {
     if (nextContent === measuredContent.current) return
@@ -239,6 +241,7 @@ export default function ChapterEditor({
       setContent('')
       setIllustrations([])
       refreshStats('')
+      setWritingGoal(null)
       setSavedAt(null)
       toast.success('章节已发布', { description: chapter.title })
     } catch (err) {
@@ -317,10 +320,13 @@ export default function ChapterEditor({
           {publicationPending && <p className="mt-2 text-sm text-muted-foreground" role="status">上次发布尚未确认，正文已暂时锁定。点击核对并重试，将沿用原请求避免重复发布。</p>}
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
-              {stats.words} 字 · {stats.paragraphs} 段
-              {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
-            </p>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <p>
+                {stats.words} 字 · {stats.paragraphs} 段
+                {savedAt && <span className="ml-2">草稿已保存 <TimeAgo date={savedAt} /></span>}
+              </p>
+              <WritingGoal words={stats.words} goal={writingGoal} onChange={setWritingGoal} />
+            </div>
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={() => save(sync === 'saved')} disabled={publishing}>
                 <Save className="size-3.5" />
