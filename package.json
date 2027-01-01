@@ -33,6 +33,7 @@
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:browser:community": "node scripts/community-search-smoke.mjs",
     "test:browser:notes": "node scripts/shelf-notes-smoke.mjs",
+    "test:browser:note-collection": "node scripts/note-collection-smoke.mjs",
     "test:browser:history": "node scripts/history-smoke.mjs",
     "test:browser:shelf": "node scripts/shelf-filter-smoke.mjs",
     "test:browser:stats": "node scripts/reading-stats-smoke.mjs",

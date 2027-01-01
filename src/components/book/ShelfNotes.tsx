@@ -1,4 +1,4 @@
-import { ArrowUpRight, Pencil, Search, Trash2, X } from 'lucide-react'
+import { ArrowUpRight, Copy, ListChecks, Pencil, Search, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -14,6 +14,7 @@ import { copyText } from '@/lib/utils'
 import { saveThought, searchNotes, type ShelfNote } from '@/services/notes.service'
 import { useReaderService } from '@/services/reader.service'
 import { noteSearchLimit, noteThoughtLimit } from '../../../shared/contracts/library'
+import { formatNoteCollection } from './note-collection'
 
 interface EditorProps {
   note: ShelfNote
@@ -97,16 +98,41 @@ function ThoughtEditor({ note, summary, onChange }: EditorProps) {
 
 interface SearchRequest { q: string; page: number; typing?: boolean }
 
+function CopyNotes({ notes }: { notes: ShelfNote[] }) {
+  const [busy, setBusy] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  async function copy() {
+    if (!notes.length || busy) return
+    setBusy(true)
+    try {
+      await navigator.clipboard.writeText(formatNoteCollection(notes))
+      if (button.current) toast.success(`已复制 ${notes.length} 条摘抄`)
+    } catch {
+      if (button.current) toast.error('复制失败，请检查浏览器剪贴板权限后重试')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <Button ref={button} size="sm" disabled={!notes.length} loading={busy} onClick={copy}>
+    <Copy />复制为纯文本
+  </Button>
+}
+
 export default function ShelfNotes() {
   const [input, setInput] = useState('')
   const [request, setRequest] = useState<SearchRequest>({ q: '', page: 1 })
-  const [result, setResult] = useState<{ request: SearchRequest; value?: ApiPage<ShelfNote> }>()
+  // 勾选只属于这一次查询结果。替换结果或保存想法时一并清空。
+  const [result, setResult] = useState<{ request: SearchRequest; value?: ApiPage<ShelfNote>; selected?: string[] }>()
   const [removing, setRemoving] = useState('')
   const searchField = useRef<HTMLInputElement>(null)
   const summary = useRef<HTMLParagraphElement>(null)
   const { ask, confirmation } = useConfirmation(summary)
   const loading = result?.request !== request
   const { data, meta } = result?.value ?? {}
+  const selected = loading || removing ? undefined : result?.selected
+  function select(ids?: string[]) {
+    if (result && !loading && !removing) setResult({ ...result, selected: ids })
+  }
   const reload = () => setRequest(({ q, page }) => ({ q, page }))
 
   useEffect(() => {
@@ -151,6 +177,7 @@ export default function ShelfNotes() {
 
   function remove(note: ShelfNote) {
     ask({ title: '删除这条笔记？', description: `《${note.bookTitle}》中这处划线和想法将一起删除，无法恢复。`, action: '确认删除', destructive: true }, async () => {
+      select()
       setRemoving(note.id)
       try {
         if (await useReaderService.getState().removeNote(note.id) && summary.current) {
@@ -181,8 +208,24 @@ export default function ShelfNotes() {
     {!loading && data?.length === 0 && (request.q
       ? <EmptyState icon="search" title="没有匹配的笔记" description="换个关键词，或清空搜索查看全部笔记。" />
       : <EmptyState icon="file" title="还没有笔记" description="在阅读页选中文字，点「划线」或「写想法」就能记下来。" />)}
+    {!loading && !removing && !!data?.length && <div className={selected
+      ? 'sticky top-20 z-10 flex flex-wrap items-center gap-2 rounded-2xl border bg-card p-2 shadow-sm'
+      : 'flex justify-end'}>
+      <Button variant="outline" size="sm" onClick={() => select(selected ? undefined : [])}>
+        {selected ? <><X />退出整理</> : <><ListChecks />整理摘抄</>}
+      </Button>
+      {selected && <>
+        <span role="status" className="mr-auto text-sm tabular-nums">本页已选 {selected.length} / {data.length} 条</span>
+        <CopyNotes notes={data.filter(note => selected.includes(note.id))} />
+      </>}
+    </div>}
     <div aria-busy={loading} inert={loading || !!removing} data-refreshing={loading && !!data?.length || undefined} className="space-y-3">
-      {data?.map(note => <article key={note.id} data-note-id={note.id} className="shelf-entry space-y-3 p-4 sm:px-5">
+      {data?.map((note, index) => <article key={note.id} data-note-id={note.id} className="shelf-entry space-y-3 p-4 sm:px-5">
+        {selected && <label className="flex min-h-9 w-fit cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4 scroll-mt-48 accent-primary" checked={selected.includes(note.id)}
+            onChange={event => select(event.target.checked ? [...selected, note.id] : selected.filter(id => id !== note.id))} />
+          选择第 {index + 1} 条<span className="sr-only">{note.bookTitle} · {note.chapterTitle}</span>
+        </label>}
         <RouteLink to={`/read/${encodeURIComponent(note.bookId)}/${encodeURIComponent(note.chapterId)}?para=${note.paraIndex}`}
           className="group block w-fit max-w-full rounded-lg hover:text-primary">
           <span className="text-sm font-semibold">{note.bookTitle} · {note.chapterTitle}</span>
