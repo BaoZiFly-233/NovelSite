@@ -1,7 +1,7 @@
 import type { Bookmark, BookmarkPosition } from '../../../shared/contracts/reader.ts'
 import { all, count, get, json, run, transaction } from '../db/client.ts'
 import { isProfileBanner } from '../../../shared/contracts/profile.ts'
-import { groupNameLimit, historySearchLimit, noteSearchLimit, noteThoughtLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
+import { bookmarkSearchLimit, groupNameLimit, historySearchLimit, noteSearchLimit, noteThoughtLimit, readingStates, type PersonalDiscovery, type ReadingSuggestion, type ShelfItem } from '../../../shared/contracts/library.ts'
 import { verifyPassword } from '../lib/auth.ts'
 import { HttpError } from '../lib/http.ts'
 import { dayKey, nowIso, uid, type PageInput } from '../lib/utils.ts'
@@ -328,11 +328,18 @@ function bookmarkDto(row: BookmarkRow): Bookmark {
   }
 }
 
-export function listBookmarks(userId: string, bookId?: string, page?: PageInput, chapterId?: string) {
+export function listBookmarks(userId: string, bookId?: string, page?: PageInput, chapterId?: string, q = '') {
+  const keyword = q.trim()
+  if (keyword.length > bookmarkSearchLimit) throw new HttpError(400, `搜索词最多 ${bookmarkSearchLimit} 字`, 'INVALID_BOOKMARK_QUERY')
   const params = [userId]
   let clause = 'WHERE bm.user_id = ?'
   if (bookId) { clause += ' AND bm.book_id = ?'; params.push(bookId) }
   if (chapterId) { clause += ' AND bm.chapter_id = ?'; params.push(chapterId) }
+  if (keyword) {
+    const fields = ['bk.title', 'c.title', 'bm.excerpt']
+    clause += ' AND (' + fields.map(field => `instr(lower(${field}), lower(?)) > 0`).join(' OR ') + ')'
+    params.push(...fields.map(() => keyword))
+  }
   const total = count(`SELECT COUNT(*) AS n ${bookmarkFrom} ${clause}`, ...params)
   const paging = page ?? { page: 1, pageSize: 200, offset: 0 }
   const items = all<BookmarkRow>(

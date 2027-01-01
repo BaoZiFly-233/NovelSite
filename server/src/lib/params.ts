@@ -17,7 +17,7 @@ export function body(ctx: Context): Record<string, unknown> {
   return bodyObject(ctx.body)
 }
 
-export function searchQuery(ctx: Context, errorCode: 'INVALID_NOTE_QUERY' | 'INVALID_HISTORY_QUERY' | 'INVALID_NOTICE_QUERY') {
+export function searchQuery(ctx: Context, errorCode: 'INVALID_NOTE_QUERY' | 'INVALID_HISTORY_QUERY' | 'INVALID_NOTICE_QUERY' | 'INVALID_BOOKMARK_QUERY') {
   if (ctx.req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     throw new HttpError(415, '请用 JSON 提交搜索词', 'INVALID_CONTENT_TYPE')
   }

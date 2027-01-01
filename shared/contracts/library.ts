@@ -4,6 +4,7 @@ export const groupNameLimit = 24
 export const noteThoughtLimit = 2000
 export const noteSearchLimit = 100
 export const historySearchLimit = 100
+export const bookmarkSearchLimit = 100
 export interface ShelfItem {
   bookId: string
   addedAt: string

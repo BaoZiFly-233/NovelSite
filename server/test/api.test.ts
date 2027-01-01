@@ -858,6 +858,58 @@ test('阅读历史以可见记录分页，按书名、作者和公开章节检�
   }
 })
 
+test('书签检索仅匹配本人可见的书名、当前章节名与摘录，先筛选再分页', async () => {
+  const owner = await login('cat4am', env.DEMO_PASSWORD)
+  const path = '/api/v1/me/bookmarks/search'
+  const search = (q: unknown, suffix = '', session = owner) =>
+    api(path + suffix, { method: 'POST', token: session, body: { q } })
+  assert.equal((await search('灯塔', '', '')).status, 401)
+  assert.equal((await api(path, { method: 'POST', token: owner })).status, 415)
+  for (const q of [null, 0, [], {}, '字'.repeat(101)]) {
+    assert.equal((await search(q)).body.error.code, 'INVALID_BOOKMARK_QUERY')
+  }
+  const db = new DatabaseSync(dbFile)
+  try {
+    db.exec(`INSERT INTO books(id,title,author,author_id,category,updated_at,created_at)
+      VALUES('mark-search','灯塔与白帆','书友','u_a1','科幻','','');
+      INSERT INTO chapters(id,book_id,chapter_index,title,published_at,updated_at)
+      VALUES('mark-c1','mark-search',1,'新的旅程','','v2'),('mark-c2','mark-search',2,'第二章','','v1')`)
+    const add = db.prepare(`INSERT INTO bookmarks(id,user_id,book_id,chapter_id,chapter_title,excerpt,created_at)
+      VALUES(?,'u_r1','mark-search',?,'过期标题',?,'2026-01-01')`)
+    const locate = db.prepare("INSERT INTO bookmark_anchors VALUES(?, 'text', ?, 0, 'v1')")
+    for (let i = 0; i < 32; i++) {
+      const id = 'bookmark-search-' + String(i).padStart(2, '0')
+      add.run(id, i === 31 ? 'mark-c2' : 'mark-c1', i === 0 ? 'Echo%_星' : '海面')
+      if (i) locate.run(id, i)
+    }
+    const scope = '?bookId=mark-search'
+    const first = await search('  灯塔与白帆  ', scope)
+    assert.equal(first.status, 200)
+    assert.match(first.headers.get('cache-control')!, /private, no-store/)
+    assert.deepEqual(first.body.meta, { page: 1, pageSize: 30, total: 32, totalPages: 2, hasMore: true })
+    assert.deepEqual(first.body, (await search(' ', scope)).body)
+    assert.equal(first.body.data[0].id, 'bookmark-search-31')
+    const last = await search('新的旅程', scope + '&page=2')
+    assert.equal(last.body.meta.total, 31)
+    assert.equal(last.body.meta.hasMore, false)
+    assert.deepEqual(last.body.data.map((row: { id: string }) => row.id), ['bookmark-search-00'])
+    assert.equal(last.body.data[0].position, null)
+    assert.equal((await search('海面', scope + '&chapterId=mark-c1')).body.data[0].outdated, true)
+    assert.equal((await search('echo%_', scope)).body.meta.total, 1)
+    assert.equal((await search('%_', scope)).body.meta.total, 1)
+    assert.equal((await search('过期标题', scope)).body.meta.total, 0)
+    assert.equal((await search('灯塔与白帆', '?bookId=b1')).body.meta.total, 0)
+    assert.equal((await search('灯塔与白帆', '', adminToken)).body.meta.total, 0)
+    db.exec("UPDATE chapters SET status='deleted' WHERE id='mark-c1'")
+    assert.equal((await search('海面', scope)).body.meta.total, 1)
+    db.exec("UPDATE books SET visibility='private' WHERE id='mark-search'")
+    assert.equal((await search('海面', scope)).body.meta.total, 0)
+  } finally {
+    db.exec("DELETE FROM books WHERE id='mark-search'")
+    db.close()
+  }
+})
+
 test('私有笔记支持分页检索和版本检查，保留旧列表、书架和编辑契约', async () => {
   const path = '/api/v1/me/notes'
   const search = (q: unknown, suffix = '', owner = token) =>

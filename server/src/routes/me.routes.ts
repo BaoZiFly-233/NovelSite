@@ -147,6 +147,12 @@ export function registerMeRoutes(router: Router): void {
     paginated(ctx.res, result.items, result.page, result.total)
   }, { summary: '我的书签', auth: true, tags: ['me'] })
 
+  router.post('/api/v1/me/bookmarks/search', (ctx) => {
+    const q = searchQuery(ctx, 'INVALID_BOOKMARK_QUERY')
+    const result = listBookmarks(user(ctx).id, query(ctx, 'bookId'), page(ctx, 30), query(ctx, 'chapterId'), q)
+    paginated(ctx.res, result.items, result.page, result.total)
+  }, { summary: '按书名、章节名或摘录检索个人书签（JSON 正文传入 q）', auth: true, tags: ['me'] })
+
   router.post('/api/v1/me/bookmarks', (ctx) => {
     const input = body(ctx)
     return addBookmark(user(ctx), {
