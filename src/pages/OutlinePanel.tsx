@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, FolderInput, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { ChapterPagination } from '@/components/book/ChapterPagination'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useConfirmation } from '@/components/ui/use-confirmation'
@@ -22,6 +23,9 @@ export default function OutlinePanel({ book, books, onBookChange, review, onChan
   const [trash, setTrash] = useState(false)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
+  const [previewPage, setPreviewPage] = useState<number | null>(null)
+  const list = useRef<HTMLOListElement>(null)
+  const focusRow = useRef<number | null>(null)
   const [selected, setSelected] = useState(new Set<string>())
   const [volume, setVolume] = useState('')
   const [before, setBefore] = useState('')
@@ -36,7 +40,11 @@ export default function OutlinePanel({ book, books, onBookChange, review, onChan
     return outline?.chapters.filter(chapter => (chapter.status === 'deleted') === trash &&
       (!keyword || (chapter.volume + ' ' + chapter.title).toLowerCase().includes(keyword))) ?? []
   }, [outline, query, trash])
-  const rows = results.slice(page * pageSize, (page + 1) * pageSize)
+  const preview = previewPage !== null
+  const chapters = useMemo(() => preview ? results.filter(item => selected.has(item.id)) : results, [preview, results, selected])
+  const currentPage = previewPage ?? page
+  const totalPages = Math.ceil(chapters.length / pageSize)
+  const rows = chapters.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
   const allSelected = rows.length > 0 && rows.every(chapter => selected.has(chapter.id))
   const volumes = useMemo(() => Array.from(new Set(visible.map(chapter => chapter.volume).filter(Boolean))), [visible])
   const target = visible.find(chapter => chapter.id === before && !selected.has(chapter.id))
@@ -49,8 +57,27 @@ export default function OutlinePanel({ book, books, onBookChange, review, onChan
     return () => controller.abort()
   }, [path, refresh])
 
-  function reset() {
+  useLayoutEffect(() => {
+    if (focusRow.current === null) return
+    const field = list.current?.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[focusRow.current]
+    focusRow.current = null
+    field?.focus({ preventScroll: true })
+    field?.scrollIntoView({ block: 'center' })
+  }, [currentPage, chapters])
+
+  function locate(index: number) {
+    focusRow.current = index % pageSize
+    setPage(Math.floor(index / pageSize))
+    setPreviewPage(null)
+  }
+
+  function clearSelection() {
+    setPreviewPage(null)
     setSelected(new Set())
+  }
+
+  function reset() {
+    clearSelection()
     setBefore('')
     setPage(0)
     setError('')
@@ -65,6 +92,18 @@ export default function OutlinePanel({ book, books, onBookChange, review, onChan
     if (next.size > outlineLimit) return toast.error(`一次最多选择 ${outlineLimit} 章`)
     if (next.has(before)) setBefore('')
     setSelected(next)
+  }
+
+  function removeFromPreview(index: number) {
+    const item = rows[index]
+    if (selected.size === 1) locate(results.indexOf(item))
+    else {
+      // 删除末项后聚焦前一章，必要时回到上一页。
+      const nextIndex = Math.min(currentPage * pageSize + index, selected.size - 2)
+      focusRow.current = nextIndex % pageSize
+      setPreviewPage(Math.floor(nextIndex / pageSize))
+    }
+    select([item.id], false)
   }
 
   async function apply(change: OutlineChange) {
@@ -118,27 +157,33 @@ export default function OutlinePanel({ book, books, onBookChange, review, onChan
       <div className="flex flex-wrap items-center gap-2">
         {[false, true].map(bin => <Button key={String(bin)} size="sm" aria-pressed={bin === trash} variant={bin === trash ? 'secondary' : 'ghost'} disabled={busy}
           onClick={() => { if (bin !== trash) { reset(); setQuery(''); setTrash(bin) } }}>{bin ? '回收站' : '已发布'} · {bin ? (outline?.chapters.length ?? 0) - visible.length : visible.length}</Button>)}
-        <Input className="min-w-32 flex-1" aria-label="搜索卷章" placeholder="按卷名或章节名查找" value={query} onChange={event => { setQuery(event.target.value); setPage(0); setSelected(new Set()) }} />
+        <Input className="min-w-32 flex-1" aria-label="搜索卷章" placeholder="按卷名或章节名查找" value={query} onChange={event => { setQuery(event.target.value); setPage(0); clearSelection() }} />
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!outline ? !error && <p data-loading-placeholder="" role="status">正在读取目录…</p> : !rows.length ? <p className="py-8 text-center text-sm text-muted-foreground">{query ? '没有匹配的章节' : trash ? '回收站为空' : '暂无已发布章节'}</p> : <>
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={allSelected} disabled={busy} onChange={event => select(rows.map(item => item.id), event.target.checked)} />本页全选</label>
-          {results.length > pageSize && results.length <= outlineLimit && <Button size="xs" variant="ghost" disabled={busy} onClick={() => select(results.map(item => item.id), true)}>选择全部 {results.length} 章</Button>}
-          <Button size="xs" variant="ghost" disabled={busy || !selected.size} onClick={() => setSelected(new Set())}>清除选择</Button>
+          {!preview && <label className="flex items-center gap-2"><input type="checkbox" checked={allSelected} disabled={busy} onChange={event => select(rows.map(item => item.id), event.target.checked)} />本页全选</label>}
+          {!preview && results.length > pageSize && results.length <= outlineLimit && <Button size="xs" variant="ghost" disabled={busy} onClick={() => select(results.map(item => item.id), true)}>选择全部 {results.length} 章</Button>}
+          <Button size="sm" variant={preview ? 'secondary' : 'outline'} aria-pressed={preview} disabled={busy || !selected.size}
+            onClick={() => setPreviewPage(preview ? null : 0)}>仅看已选 · {selected.size}</Button>
+          <Button size="xs" variant="ghost" disabled={busy || !selected.size} onClick={clearSelection}>清除选择</Button>
         </div>
-        <ol data-reveal-list="row" className="max-h-[56svh] divide-y overflow-y-auto overscroll-contain" key={page}>{rows.map(item => <li key={item.id}>
-          <label className="flex cursor-pointer items-center gap-3 rounded-xl px-2 py-3 hover:bg-muted has-checked:bg-primary/10 motion-safe:transition-colors">
-            <input type="checkbox" disabled={busy} aria-label={'选择章节 ' + item.title} className="size-4 shrink-0 accent-primary" checked={selected.has(item.id)} onChange={event => select([item.id], event.target.checked)} />
-            <span className="text-sm text-muted-foreground tabular-nums">{item.index + 1}</span>
-            <span className="min-w-0 flex-1 break-words text-sm">{item.title}</span>
-            <span className="max-w-1/3 truncate text-xs text-muted-foreground" title={item.volume}>{item.volume || '未分卷'}</span>
-          </label>
-        </li>)}</ol>
-        {results.length > pageSize && <div className="flex items-center justify-between text-sm">
-          <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>上一页</Button>{page + 1} / {Math.ceil(results.length / pageSize)}
-          <Button size="sm" variant="outline" disabled={(page + 1) * pageSize >= results.length} onClick={() => setPage(page + 1)}>下一页</Button>
-        </div>}
+        {preview && <p className="text-xs text-muted-foreground">按目录顺序显示已选章节。取消勾选可移除，点击定位可返回对应页。</p>}
+        <ol ref={list} aria-label={preview ? '已选章节' : '卷章列表'} data-reveal-list="row"
+          className="max-h-[56svh] divide-y overflow-y-auto overscroll-contain" key={preview ? 'selected-' + currentPage : currentPage}>
+          {rows.map((item, index) => <li key={item.id} className="flex items-center gap-1">
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-2 py-3 hover:bg-muted has-checked:bg-primary/10 focus-within:inset-ring-2 focus-within:inset-ring-ring motion-safe:transition-colors">
+              <input type="checkbox" disabled={busy} aria-label={'选择章节 ' + item.title} className="size-4 shrink-0 accent-primary" checked={selected.has(item.id)} onChange={event => preview ? removeFromPreview(index) : select([item.id], event.target.checked)} />
+              <span className="text-sm text-muted-foreground tabular-nums">{item.index + 1}</span>
+              <span className="min-w-0 flex-1 break-words text-sm">{item.title}</span>
+              <span className="max-w-1/3 truncate text-xs text-muted-foreground" title={item.volume}>{item.volume || '未分卷'}</span>
+            </label>
+            {preview && <Button size="sm" variant="ghost" disabled={busy} aria-label={'定位章节 ' + item.title} onClick={() => locate(results.indexOf(item))}>定位</Button>}
+          </li>)}
+        </ol>
+        <ChapterPagination key={JSON.stringify([trash, query, preview])} loading={busy}
+          meta={{ page: currentPage + 1, totalPages, hasMore: currentPage + 1 < totalPages }}
+          onPage={value => preview ? setPreviewPage(value - 1) : setPage(value - 1)} />
       </>}
     </div>
     <aside className="min-w-0 space-y-4 rounded-3xl bg-muted/50 p-5 lg:sticky lg:top-24">
