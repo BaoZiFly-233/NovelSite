@@ -90,6 +90,7 @@ Node HTTP request
 | 请求 | 行为 |
 |---|---|
 | `GET /api/v1/me/bookmarks` | 可按 `bookId`、`chapterId` 过滤。按创建时间和 ID 降序，使用 `page`、`pageSize`，每页最多 100 条。返回 `data` 数组与 `meta`。 |
+| `POST /api/v1/me/bookmarks/search` | JSON 正文的 `q` 去除首尾空白后最多 100 个 UTF-16 代码单元，空串返回全部。按本人可见书签的书名、当前章名、摘录进行字面检索，支持 `bookId`、`chapterId` 和分页参数。默认每页 30 条，`meta.total` 仅统计命中项。 |
 | `GET /api/v1/me/library?notes=count&bookmarks=count` | 两个开关独立生效。书签摘要提供 `bookmarkCount`，指定仅计数时 `bookmarks` 为空数组，省略时兼容旧版最近 200 条。 |
 | `POST /api/v1/me/bookmarks` | 传入 `bookId`、`chapterId`、`position`。同账号、同章、同版本、同位置重复请求返回原记录及 `created: false`。只有省略位置的兼容请求才切换旧版章级书签。 |
 | `DELETE /api/v1/me/bookmarks/:id` | 仅移除本人指定记录，级联清理位置。 |
