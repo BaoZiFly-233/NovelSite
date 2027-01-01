@@ -28,6 +28,8 @@
     "typecheck": "react-router typegen && tsc -b",
     "test:browser:notifications": "node scripts/notification-search-smoke.mjs",
     "test:ssr": "node scripts/ssr-smoke.mjs",
+    "test:browser:announcement-search": "node scripts/announcement-navigation-smoke.mjs",
+    "test:announcement-search": "node --test scripts/announcement-search-smoke.mjs",
     "test:browser:search": "node scripts/search-browse-smoke.mjs",
     "test:browser:browse": "node scripts/browse-jump-smoke.mjs",
     "test:browser": "node scripts/browser-smoke.mjs",

@@ -119,6 +119,8 @@ pnpm test:browser
 
 如修改浏览器测试，需要取 screen/snapshot、实际 URL 和请求证据，而不仅是测试脚本打印的“通过”。
 
+在本机 `fixtures` 预览上运行 `pnpm test:browser:announcement-search`，检查慢网继续输入、切换标签、窄屏、重置及返回。`pnpm test:announcement-search` 使用内存样例核对无脚本首屏及跨页结果。
+
 在本机 `fixtures` 预览上运行 `pnpm test:browser:community`。用临时读者创建主题书单，核对标题与简介匹配、特殊字符、SSR 缓存隔离、排序翻页、详情返回、旧锚点、输入法及请求尚未结束时清空搜索。
 
 `scripts/navigation-smoke.mjs` 随主脚本检查主导航正反向、前进后退、滚动后的旧画面尺寸、同页不重播、快速连续切换十次后的选中条位置和请求数量。原生动画与禁用接口后的 WAAPI 分开校验；关闭动效时只检查静态落点。Chromium 中禁用接口不能代替真实 Firefox 或 WebKit 验收。
