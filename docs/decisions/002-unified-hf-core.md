@@ -37,7 +37,7 @@ hf status/logs/down 统一状态、诊断和停止
 ## 实施参考
 
 - `scripts/hf-cli.mjs`、`scripts/hf/core.mjs`、`services.mjs`、`run-state.mjs`、`control-server.mjs`。
-- [CLI 与 Agent](../cli-and-agent.md)、[配置](../configuration.md)。
+- [CLI、调试台与 Agent](../start/cli.md)、[配置](../start/config.md)。
 
 ## 验证要求
 

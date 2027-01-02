@@ -2,7 +2,7 @@
 
 - 状态：Accepted — 项目硬约束整理
 - 范围：HF 预览、数据安全、使用体验
-- 来源：当前用户对默认真实数据预览的明确要求
+- 来源：项目预览数据真实性约束整理（公开工程约束）
 
 ## 背景
 
@@ -38,8 +38,8 @@
 ## 实施参考
 
 - `scripts/hf/snapshots.mjs`、`core.mjs`、`services.mjs`、`config.mjs`。
-- [真实预览与快照](../preview-and-snapshots.md)。
-- [数据与契约](../data-and-contracts.md)。
+- [真实预览与快照](../start/preview.md)。
+- [数据与契约](../system/data.md)。
 
 ## 验证要求
 

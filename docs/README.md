@@ -1,102 +1,74 @@
-# 海风团文档中心
+# 文档地图
 
-这里同时服务使用者与开发 Agent。根目录的 `README.md` 保留为项目图文展示；`AGENTS.md` 是开发任务默认入口。本文档负责导航，不重复各专题的完整步骤。
+这里的文档按**工作场景**分四组，各部分职责不重叠，供维护者、协作者、外部贡献者以及 AI 助手共同使用，不需要从头读到尾。
 
-## 快速入口
+## 第一次来，按这个顺序读
 
-- [准备环境与开始开发](development.md)
-- [运行真实网站预览](preview-and-snapshots.md)
-- [Agent 无界面操作网站](cli-and-agent.md)
-- [新成员理解架构](architecture.md)
-- [修改后应执行哪些检查](testing.md)
-- [查看当前交接状态](handoff.md)
-- [海风团 3.0 任务与验收](roadmap.md)
-- [后续功能与验收清单](../TODO.md)
+1. 看当前待办事项 → 根目录 [TODO](../TODO.md)。
+2. 想让 Agent 安全接管开发 → 根目录 [AGENTS.md](../AGENTS.md)（硬约束 + 任务查表）。
+3. 想在自己电脑上把网站跑起来 → [项目概览与运行方式](start/overview.md)。
 
-所有命令以当前代码实际支持为准。主命令是直接 `hf`，不是默认 `pnpm hf`；pnpm 用于依赖安装、开发和项目测试脚本。
+## 目录结构
 
-## 一、读者与使用
+```text
+docs/
+├── start/        起步与运行：把网站跑起来、看真实数据、调配置、查报错
+├── system/       系统与架构：改页面、接口、数据库、权限前查这里
+├── workflow/     开发与交付：写代码规矩、测试矩阵、部署与备份恢复
+├── decisions/    设计决策（ADR）：长期架构约束（只增不改）
+└── screenshots/  界面截图资源（根 README 与 ui.md 引用，不要改名或删除）
+```
 
-- [真实预览与快照](preview-and-snapshots.md)：启动、同步、只读、离线、回滚、运行副本和控制中心。
-- [CLI 与 Agent](cli-and-agent.md)：公开命令、JSON/JSONL、退出码和错误恢复。
-- [配置](configuration.md)：profile、路径、端口、环境变量和密钥。
-- [排障](troubleshooting.md)：端口、快照、服务、数据、构建、渲染、日志问题的处理。
-- [UI 与内容](ui-and-content.md)：功能导览、界面规范、截图画廊与素材说明。
+### A. 起步与运行（`start/`）
 
-## 二、开发接手
-
-- [架构与代码地图](architecture.md)
-- [开发手册](development.md)
-- [前端与 SSR](frontend.md)
-- [动效实验室与社区组件对比](motion-lab.md)
-- [后端与 API](backend.md)
-- [数据、数据库与契约](data-and-contracts.md)
-- [安全与权限](security-and-permissions.md)
-- [测试与验证](testing.md)
-
-## 三、运行、交付与维护
-
-- [部署与恢复](deployment-and-recovery.md)
-- [贡献流程](contributing.md)
-- [当前交接](handoff.md)
-- [设计决策索引](decisions/README.md)
-- [ADR 模板](decisions/template.md)
-
-## 四、事实来源
-
-文档只解释概念、职责和流程；具体行为以下列文件为实现依据。冲突时先核实当前实现、当前测试和最终需求，不机械相信旧说明或聊天结论。
-
-| 主题 | 事实来源 |
+| 文档 | 什么时候读 |
 |---|---|
-| 真实站点入口 | `hf`、`hf.cmd`、`scripts/hf-cli.mjs`、`package.json` |
-| 快照与服务生命周期 | `scripts/hf/snapshots.mjs`、`services.mjs`、`core.mjs`、`run-state.mjs` |
-| 预览配置与隐私 | `scripts/hf/config.mjs`、`control-server.mjs`、`errors.mjs` |
-| OpenAPI 与业务路径 | 运行中的 `/api/openapi.json`、`server/src/routes/`、`server/src/services/` |
-| SSR 路由和页面元信息 | `app/routes.ts`、`app/routes/`、`app/lib/` |
-| 公共数据契约 | `shared/contracts/`、`src/types/`、服务端 route/service |
-| SQLite 业务结构 | `server/src/db/schema.ts`、`client.ts`、相关服务与迁移逻辑 |
-| UI、字体、动效和阅读器 | `src/index.css`、`src/components/`、`src/hooks/`、`app/root.tsx` |
-| 配置与部署 | `server/src/config.ts`、两级 `.env.example`、`docker-compose.yml`、`deploy/` |
-| 验证方式 | `package.json`、`server/test/`、`scripts/*smoke*` 与验证脚本 |
-| 当前进度和未完成事项 | [交接](handoff.md)，不从已通过的旧检查反推新功能完成 |
+| [项目概览与运行方式](start/overview.md) | 刚接手项目；搞不清 `hf`、`pnpm dev`、`pnpm server:dev`、`pnpm preview:isolated` 的区别 |
+| [真实预览与快照](start/preview.md) | 浏览公开内容、理解只读与运行副本、本机读者账号与快照切换 |
+| [CLI、调试台与 Agent 接口](start/cli.md) | 使用 `hf` 命令、终端调试台、`hf ui` 控制中心，或解析 `--agent` JSON |
+| [配置、环境变量与密钥](start/config.md) | 新增环境变量、配 `DB_FILE`/邮件/2FA 密钥、配 HF profile、端口或目录覆盖 |
+| [排障手册](start/troubleshooting.md) | 端口占用、快照报错、SSR 503、登录串号、样式动效异常或 SQLite locked |
 
-## 五、常用任务路径
+### B. 系统与架构（`system/`）
 
-| 任务 | 最少阅读序列 |
+| 文档 | 什么时候读 |
 |---|---|
-| 修改作品详情 | 架构 → 前端 → 数据契约 → 对应 route/page/service/test |
-| 修改阅读器 | 前端 → UI → 章节 reader contract → 阅读 hooks → 浏览器验证 |
-| 新增 API | 后端 → 数据契约 → 权限 → 服务端测试 → OpenAPI |
-| 修改数据库 | 数据契约 → schema/service → 备份边界 → 迁移和回归测试 |
-| 修改启动器 | 真实预览 → CLI → 配置 → core/snapshot/runtime → Agent 验证 |
-| 修复权限问题 | 安全权限 → 相关 API/UI → 正负权限测试 |
-| 发布上线 | 配置 → 测试 → 部署恢复 → 备份和回滚清单 |
+| [系统架构与代码地图](system/architecture.md) | 理解 SSR、客户端、API、SQLite 和预览工具如何协作，代码该放哪一层 |
+| [前端与 SSR](system/frontend.md) | 改路由 loader、页面渲染、公开缓存、会话恢复、阅读器翻页/位置或动效 |
+| [后端与 API](system/backend.md) | 改 API 路由/服务、SQL 事务、缓存失效、SSE、上传与导入导出、后台任务 |
+| [数据与契约](system/data.md) | 改表结构、草稿/修订/公开投影模型、岗位与书架表、源站增量同步、`shared/contracts` |
+| [安全与权限](system/security.md) | 改登录、2FA、会话、角色与岗位、私有媒体、注销审核或任何权限判断 |
+| [界面、内容导览与素材](system/ui.md) | 查页面入口、主题/字体/控件规范、可访问性要求、截图画廊和素材许可 |
+| [动效实验室](system/motion-lab.md) | 选型或升级 UI 动效组件（Language Lit 等），跑 Storybook 对比 |
 
-## 六、文档约定
+### C. 开发与交付（`workflow/`）
 
-每篇文档都尽量给出目的、边界、工作流和事实源码。命令分为以下类别：
+| 文档 | 什么时候读 |
+|---|---|
+| [开发规范与协作流程](workflow/development.md) | 开始一个任务、公开仓库脱敏、分支与 PR、写文档和准备交付 |
+| [测试与验证](workflow/testing.md) | 决定这次改动要跑哪些检查、跑隔离浏览器测试、解释每项测试证明什么 |
+| [部署、备份与恢复](workflow/deployment.md) | Docker/nginx 上线、业务库备份恢复、把源站新作品合入线上业务库、上线核验 |
 
-- **人类入口**：打开真实网站或控制中心。
-- **Agent 接口**：无交互 JSON/JSONL，适合稳定调用。
-- **开发命令**：用于调试、构建和验证。
-- **生产操作**：可能影响持久化业务数据，必须确认环境和备份。
-- **内部实现**：不作为外部稳定契约，例如 `hf internal-sync`。
+### D. 设计决策（`decisions/`）
 
-### 状态标签
+- [ADR 索引与写法](decisions/README.md)：跨模块、长期影响的决策为什么这样定。
+- 永久待办与当前任务看根目录 [TODO](../TODO.md)，不写进 ADR 里冒充已拍板。
 
-- `已实现`：当前代码支持的流程，引用实际实现或验证。
-- `兼容入口`：用于旧习惯或旧测试，最终共用同一核心。
-- `实验/诊断`：按场景手动启用，不能默认进入普通用户流程。
-- `规划/待测试`：不在已实现章节中冒充可用能力。
+## 事实冲突时信谁？
 
-### 维护纪律
+文档是地图，不是法律。当文档与代码不一致时，按下面的顺序核实，并顺手修正文档：
 
-- 链接使用相对路径，支持离线检索。
-- 不把完整 OpenAPI、schema DDL 或大段代码复制进 Markdown。
-- 不把固定作品数、一次性的测试通过数、实时 PID、过期时间和本机路径写成永久事实。
-- 不记录控制 token、Cookie、Authorization、密码、私有审核材料或生产备份。
-- 功能与文档同一次修改更新；失败和未验证范围必须显式说明。
+1. **数据库结构与约束**：`server/src/db/schema.ts`、`server/src/db/client.ts` 与迁移测试。
+2. **公开接口与权限**：`server/src/routes/*.ts` 的路由 meta、`server/src/lib/http.ts`、对应 `services/*.ts`，以及运行时 `/api/openapi.json`。
+3. **跨端契约**：`shared/contracts/`、调用它的 `app/` 与 `src/`。
+4. **预览与配置**：`scripts/hf/config.mjs`、`scripts/hf/core.mjs`、`scripts/hf/snapshots.mjs`、`server/src/config.ts`。
+5. **测试断言**：`server/test/`、`scripts/*.test.mjs`、`scripts/*smoke.mjs`。
+6. **文档与 TODO**：解释意图和边界；若写错了，直接改正。
 
-## 七、根 README 和截图
+## 维护文档的约定
 
-根 `README.md` 是产品展示入口，不承担架构说明。`docs/screenshots/` 是它引用的图片资源，不属于可删除的旧 Markdown 文档；更新传达信息时不要破坏这些资源路径。[完整界面与素材说明](ui-and-content.md) 另行维护。
+- **一类事只在一个地方讲透**：例如所有环境变量只在 `start/config.md` 列全表，其他文档只链接不复制。
+- **不写会过期的东西**：不写固定测试通过数、实时 PID、本机临时端口、控制 token、密码、Cookie 或私有审核内容。
+- **面向公开读者与团队**：使用中性工程语言，面向所有贡献者公开，不写入私人对话内容、特定个人指向或内部沟通细节。多人协作、任务认领与 PR 规范见[开发规范与协作流程](workflow/development.md)。
+- **ADR 不重写历史**：被推翻的决策写新 ADR 标 `Superseded`，旧 ADR 状态改为 `Superseded by NNN`（正文保留历史）。
+- **链接全部用相对路径**：保证离线 clone 也能点击跳转；为可读性优先保持当前分类目录（`start/`、`system/`、`workflow/`），不随意再移动文件。
