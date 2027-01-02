@@ -148,13 +148,12 @@ export function usePageMotion(pathname: string) {
   const alternate = useRef(false)
   const detailRect = useRef<DOMRect | undefined>(undefined)
   const detailImage = useRef<string | undefined>(undefined)
-  const chapter = useRef<number | undefined>(undefined)
   const mode = useMotionMode()
   const action = useNavigationType()
   const transitioning = useViewTransitionState(pathname)
-  const onCommit = useEffectEvent((from: string, fromKey: string, previousChapter?: number, previousIndex?: number) => {
+  const onCommit = useEffectEvent((from: string, fromKey: string, previousIndex?: number) => {
     const reading = pathname.startsWith('/read/')
-    const turning = isChapterTurn(from, pathname)
+    if (isChapterTurn(from, pathname)) return
     const target = reading ? ref.current?.querySelector('article') ?? ref.current : ref.current
     if (!target || mode === 'off' || hash) return
 
@@ -174,9 +173,8 @@ export function usePageMotion(pathname: string) {
       if (cover?.closest('[inert]') || !startRect || !visible(startRect)) cover = undefined
     }
     const slide = routeSlide(from, pathname, action === 'POP', previousIndex, previous.current.index)
-    const direction = turning ? (previousChapter !== undefined && Number(target.dataset.chapterIndex) < previousChapter ? -1 : 1) : slide.direction
-    const distance = direction * (turning ? 28 : Math.min(128, Math.max(32, window.innerWidth * 0.1)))
-    const duration = (turning ? motionTokens.duration.chapter : slide.duration) * 1000
+    const distance = slide.direction * Math.min(128, Math.max(32, window.innerWidth * 0.1))
+    const duration = slide.duration * 1000
     const root = document.documentElement
     if (transitioning) {
       root.style.setProperty('--route-offset', distance + 'px')
@@ -271,10 +269,7 @@ export function usePageMotion(pathname: string) {
       alternate.current = !alternate.current
       ref.current?.toggleAttribute('data-route-alt', alternate.current)
     }
-    const previousChapter = chapter.current
-    const article = ref.current?.querySelector('article')
-    chapter.current = article?.dataset.chapterIndex ? Number(article.dataset.chapterIndex) : undefined
-    const cleanup = from.pathname !== pathname ? onCommit(from.pathname, from.key, previousChapter, from.index) : undefined
+    const cleanup = from.pathname !== pathname ? onCommit(from.pathname, from.key, from.index) : undefined
     const capture = () => {
       const cover = ref.current?.querySelector<HTMLElement>('[data-detail-cover]')
       if (!cover) return

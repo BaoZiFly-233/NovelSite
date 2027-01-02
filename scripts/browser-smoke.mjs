@@ -321,6 +321,81 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     assert.ok(error < 2, '排版后应保留段落和段内阅读位置')
     console.log('游客续读段落与段内偏移通过')
   }
+  async function checkRapidChapters() {
+    await visit('/read/b1/b1-c1?entry=start')
+    await motion('full')
+    await wait(() => performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/b1-c1/view')))
+    await observe()
+    await page.evaluate(() => {
+      const original = window.fetch
+      const reads = []
+      const views = []
+      const animations = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (frames, options) {
+        if (options?.id === 'reader-turn') animations.push(options.duration)
+        return animate.call(this, frames, options)
+      }
+      const burst = count => {
+        for (let index = 0; index < Math.abs(count); index++) document.body.dispatchEvent(new KeyboardEvent('keydown', {
+          key: count > 0 ? 'ArrowRight' : 'ArrowLeft', bubbles: true, cancelable: true,
+        }))
+      }
+      const probe = window.rapidProbe = { reads, views, animations, burst, offline: false, restore() {
+        window.fetch = original
+        Element.prototype.animate = animate
+      } }
+      window.fetch = function (input, options) {
+        const url = new URL(input.url ?? input, location.href)
+        if (url.pathname.startsWith('/api/v1/chapters/')) {
+          const [, , , , id, action] = url.pathname.split('/')
+          if (action === 'view') views.push(id)
+          if (!action && url.searchParams.get('track') === 'false') {
+            reads.push(id)
+            if (probe.offline) return Promise.reject(new TypeError('offline'))
+          }
+        }
+        return original.call(this, input, options)
+      }
+      burst(20)
+    })
+    try {
+      const landed = number => wait(value => location.pathname === `/read/b1/b1-c${value}` && !document.querySelector('[data-reader-outgoing]')
+        && window.rapidProbe.views.includes(`b1-c${value}`), number)
+      const record = () => page.evaluate(() => {
+        const { reads, views, animations } = window.rapidProbe
+        return { reads, views, animations }
+      })
+      await landed(21)
+      assert.deepEqual(await record(), { reads: ['b1-c21'], views: ['b1-c21'], animations: [160] })
+      await page.evaluate(() => { window.rapidProbe.offline = true; window.rapidProbe.burst(1) })
+      await text('已保留当前页')
+      assert.equal(await page.evaluate(() => location.pathname), '/read/b1/b1-c21')
+      await page.evaluate(() => { window.rapidProbe.offline = false })
+      await button('重试')
+      await landed(22)
+      await page.evaluate(() => {
+        const { burst } = window.rapidProbe
+        const follow = () => {
+          const motion = document.getAnimations().find(animation => animation.id === 'reader-turn')
+          if (!motion) { requestAnimationFrame(follow); return }
+          burst(5)
+          burst(-2)
+        }
+        burst(1)
+        requestAnimationFrame(follow)
+      })
+      await landed(26)
+      const final = await record()
+      assert.deepEqual(final.views, ['b1-c21', 'b1-c22', 'b1-c26'])
+      assert.deepEqual(final.animations, [160, 240, 240, 160])
+      await wait(() => JSON.parse(localStorage.getItem('zhiyuan-guest-progress') ?? '{}').b1?.chapterId === 'b1-c26')
+      assert.equal(await page.evaluate(() => document.querySelectorAll('[data-reader-live]:not([inert])').length), 1)
+      console.log('小说连翻 20 章、加载失败重试、过渡中改向和落点记录通过', final)
+    } finally {
+      await page.evaluate(() => { window.rapidProbe.restore(); delete window.rapidProbe })
+    }
+  }
   async function checkPendingChapter() {
     await visit('/read/b1/b1-c1?entry=start')
     await wait(() => document.querySelector('article[data-chapter-index="0"]') && performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/b1-c1/view')))
@@ -506,10 +581,33 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
       window.transitions = []
       window.entries = []
       window.directions = []
+      window.handoffs = []
       const animate = Element.prototype.animate
       Element.prototype.animate = function (frames, options) {
         if (this.matches('main,article')) window.entries.push([this.tagName, options.duration])
-        if (this.matches('article') && options.duration === 200) window.directions.push(frames[0].transform)
+        if (options?.id === 'reader-turn' && this.matches('[data-reader-live]')) {
+          const old = document.querySelector('[data-reader-outgoing]')
+          const row = { samples: 0, covered: true, replay: false, hidden: !!old?.inert && this.inert }
+          window.handoffs.push(row)
+          window.entries.push(['CHAPTER', options.duration])
+          window.directions.push(frames[0].transform)
+          const watch = new MutationObserver(() => {
+            if (!old?.isConnected) { watch.disconnect(); return }
+            if (!this.hasAttribute('data-reader-incoming')) row.covered = false
+          })
+          watch.observe(this.parentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-reader-incoming'] })
+          const sample = () => {
+            if (!old?.isConnected) return
+            const opacity = Number(getComputedStyle(this).opacity)
+            if (opacity > 0 && opacity < 1) row.samples++
+            const bounds = old?.getBoundingClientRect()
+            row.covered &&= !!old?.isConnected && getComputedStyle(old).opacity === '1' && bounds.top < innerHeight && bounds.bottom > 0
+              && !!old.querySelector('.chapter-nav') && document.querySelectorAll('.chapter-comments').length <= 1
+            row.replay ||= this.getAnimations({ subtree: true }).some(item => item.id === 'hf-reveal')
+            requestAnimationFrame(sample)
+          }
+          requestAnimationFrame(sample)
+        }
         return animate.call(this, frames, options)
       }
       if (!document.startViewTransition) return
@@ -533,7 +631,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     await page.evaluate(async () => { await document.fonts.ready })
     await wait(() => document.querySelector('nav[aria-label="章节导航"] a[rel="next"]')?.getBoundingClientRect().height > 0)
     await click('nav[aria-label="章节导航"] a[rel="next"]')
-    await wait(() => location.pathname === '/read/b1/b1-c2' && document.querySelector('article[data-chapter-index="1"]') && !document.activeViewTransition)
+    await wait(() => location.pathname === '/read/b1/b1-c2' && document.querySelector('article[data-chapter-index="1"]') && !document.querySelector('[data-reader-outgoing]') && !document.activeViewTransition)
     const result = await page.evaluate(async () => ({
       native: await Promise.all(window.transitions), animations: window.entries,
       overflow: document.documentElement.scrollWidth - innerWidth,
@@ -541,13 +639,17 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
     }))
     console.log(mode, fallback ? '无原生接口' : '', result)
     assert.deepEqual(result.native, mode === 'full' && !fallback ? [true, true] : [])
-    const expected = mode === 'off' ? [] : fallback ? [['MAIN', 280], ['ARTICLE', 280], ['ARTICLE', 200]] : [['ARTICLE', 200]]
+    const expected = mode === 'off' ? [] : fallback ? [['MAIN', 280], ['ARTICLE', 280], ['CHAPTER', 240]] : [['CHAPTER', 240]]
     assert.deepEqual(result.animations, expected)
     assert.ok(result.overflow <= 0, `页面横向溢出 ${result.overflow}px`)
     if (mode !== 'full') assert.equal(result.danmaku, false)
     await click('nav[aria-label="章节导航"] a[rel="prev"]')
     await wait(() => location.pathname === '/read/b1/b1-c1' && document.querySelector('article')?.innerText.includes('第一章 山中一日'))
-    assert.deepEqual(await page.evaluate(() => window.directions), mode === 'full' ? ['translateX(28px)', 'translateX(-28px)'] : [])
+    await wait(() => !document.querySelector('[data-reader-outgoing]'))
+    assert.deepEqual(await page.evaluate(() => window.directions), mode === 'full' ? ['translateX(12px)', 'translateX(-12px)'] : [])
+    const handoffs = await page.evaluate(() => window.handoffs)
+    assert.equal(handoffs.length, mode === 'full' ? 2 : 0)
+    for (const turn of handoffs) assert.ok(turn.hidden && turn.covered && turn.samples >= 2 && !turn.replay, JSON.stringify(turn))
     await page.evaluate(() => history.go(-3))
     await wait(() => location.pathname === '/book/b1' && document.querySelector('[data-detail-cover]') && !document.activeViewTransition)
     await page.evaluate(() => history.back())
@@ -638,6 +740,7 @@ export async function smoke(base, name = process.env.SMOKE_TASK_NAME ?? 'NovelSi
   await settings('开启', 'full', true)
   await checkParagraphReveals('full')
   await checkPendingChapter()
+  await checkRapidChapters()
   await visit('/read/b1/b1-c1?entry=start')
   await page.evaluate(async () => {
     await document.fonts.ready

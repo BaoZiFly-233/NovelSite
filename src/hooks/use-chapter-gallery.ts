@@ -20,7 +20,7 @@ export function useChapterGallery(chapterId: string | undefined) {
     trigger.setAttribute('aria-busy', 'true')
     try {
       const [{ createViewer }] = await Promise.all([loadGallery(), image.decode()])
-      const article = trigger.closest('article')
+      const article = trigger.closest('[data-reader-live]:not([inert])')
       if (!article || !image.isConnected || viewer.current) return
       const images = [...article.querySelectorAll<HTMLImageElement>('.reader-illustration img')]
       const index = images.indexOf(image)

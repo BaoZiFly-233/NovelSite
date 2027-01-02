@@ -16,13 +16,15 @@ import {
   Square,
   Sun,
 } from 'lucide-react'
-import { type CSSProperties, Fragment, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, createRef, Fragment, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { assetUrl } from '@/lib/api'
 import { splitChapterTitle } from '@/lib/chapter-title'
 import { RouteLink as Link } from '@/lib/RouteLink'
-import { useLocation, useParams, useSearchParams } from 'react-router'
+import { useLocation, useNavigationType, useParams, useSearchParams } from 'react-router'
 import type { ChapterHit } from '@/lib/chapter-find'
-import { useMotionMode, useRouteNavigate } from '@/lib/route-motion'
+import { useMotionMode } from '@/lib/route-motion'
+import { ReaderBuffer } from '@/components/reader/ReaderBuffer'
+import { prepareImage, useReaderTransition } from '@/hooks/use-reader-transition'
 import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/common/EmptyState'
@@ -112,7 +114,10 @@ export default function ReaderPage() {
   const [searchParams] = useSearchParams()
   const paragraph = searchParams.get('para')
   const noteTarget = paragraph && /^\d+$/.test(paragraph) ? paragraph : null
-  const navigate = useRouteNavigate()
+  const location = useLocation()
+  const historyAction = useNavigationType()
+  const entry = historyAction === 'POP' ? undefined : location.state?.readerEntry
+  const buffer = useRef<ReaderBuffer>(null)
   const motion = useMotionMode()
   const navigation = useContentSnapshot()?.navigation
   const openGallery = useChapterGallery(chapterId)
@@ -185,9 +190,9 @@ export default function ReaderPage() {
   const { pending: locating, jump, items } = useChapterBookmarks(chapter, viewerId, comic)
   const positionTarget = jump
     ? jump.position && jump.position.kind !== 'start' ? String(jump.position.index) : 'start'
-    : target ?? noteTarget ?? (searchParams.get('entry') === 'start' ? 'start' : null)
+    : target ?? noteTarget ?? (searchParams.get('entry') === 'start' ? 'start' : entry ?? null)
   const { progress: readingProgress, barVisible, page, seek, seekText, capture, positionReady } = useReadingPosition(
-    chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady && !locating, jump,
+    chapter, positionTarget, comic ? settings.comicMode : undefined, bookContextReady && !locating, jump, buffer,
   )
   const locationKey = useLocation().key
   const findScope = JSON.stringify([viewerId, bookId, chapterId, chapter?.version])
@@ -200,16 +205,16 @@ export default function ReaderPage() {
   }, [hit, positionReady, seekText])
   const { bookmarked, toggle: toggleBookmark } = useBookmarkToggle(chapter, viewerId, positionReady ? items : undefined, capture, page, jump?.id)
   const pageCount = chapter?.illustrations?.length ?? 0
-  const comicTurn = useRef<ComicTurn>(null)
-  const [waitingFor, setWaitingFor] = useState<number | null>(null)
+  const comicTurn = useMemo(() => chapterId && settings.comicMode === 'single' ? createRef<ComicTurn>() : null, [chapterId, settings.comicMode])
+  const idleTurn = useRef<ComicTurn>(null)
   const commitPage = useCallback((index: number, discuss = false) => {
     seek.current(index)
     setActivePara(discuss ? index : null)
   }, [seek, setActivePara])
-  const seekPage = useCallback((index: number, discuss = false) => {
-    if (comicTurn.current) comicTurn.current.go(index, discuss)
-    else commitPage(index, discuss)
-  }, [commitPage])
+  const { step: turnPage, seekPage, waiting, goChapter, chapterLink } = useReaderTransition({
+    chapter, navigation, page, comic, paged, animate: motion === 'full', smooth: settings.smoothPage !== false,
+    turnRef: comicTurn ?? idleTurn, buffer, seek: commitPage,
+  })
   const [share, setShare] = useState<{ paraIndex: number; text: string } | null>(null)
   const discussionMounted = useOpened(activePara !== null)
   const tocMounted = useOpened(tool === 'toc')
@@ -224,21 +229,26 @@ export default function ReaderPage() {
   useEffect(() => {
     if (!nextId) return
     let requested = false
+    let cancelled = false
     const check = () => {
       if (requested || readingProgress.get() < 70 || !canPrefetch()) return
       requested = true
-      void fetchChapter(nextId).catch(() => undefined)
+      void fetchChapter(nextId).then(payload => {
+        const first = payload.chapter.illustrations?.[0]
+        if (!cancelled && comic && first && canPrefetch()) return prepareImage(first.url)
+      }).catch(() => undefined)
     }
     check()
     const unsubscribe = readingProgress.subscribe(check)
     document.addEventListener('visibilitychange', check)
     window.addEventListener('online', check)
     return () => {
+      cancelled = true
       unsubscribe()
       document.removeEventListener('visibilitychange', check)
       window.removeEventListener('online', check)
     }
-  }, [nextId, readingProgress])
+  }, [comic, nextId, readingProgress])
   const font = findFont(settings.fontId, customFonts)
   useEffect(() => {
     if (comic) return
@@ -247,7 +257,7 @@ export default function ReaderPage() {
   const tts = useTts(chapter?.paragraphs ?? [], settings.ttsRate)
   useEffect(() => {
     if (!settings.ttsFollow || tts.currentIndex === null || tts.paused) return
-    const paragraph = contentRef.current?.querySelector<HTMLElement>(`[data-para="${tts.currentIndex}"]`)
+    const paragraph = contentRef.current?.querySelector<HTMLElement>(`[data-reader-live] [data-para="${tts.currentIndex}"]`)
     if (!paragraph) return
     const bounds = paragraph.getBoundingClientRect()
     if (bounds.top < 64 || bounds.bottom > window.innerHeight - 100) paragraph.scrollIntoView({ block: 'center', behavior: motion === 'full' ? 'smooth' : 'instant' })
@@ -275,39 +285,21 @@ export default function ReaderPage() {
     })
   }, [chapterId, target, linkedPara])
 
-  const goChapter = (id: string) => navigate(`/read/${bookId}/${id}`)
-  const turnPage = (direction: number) => {
-    if (comic) {
-      if (comicTurn.current?.step(direction)) return
-      const index = page + direction
-      if (index < 0 && prev) navigate(`/read/${bookId}/${prev.id}?p=end`)
-      else if (index >= pageCount && next) goChapter(next.id)
-      else if (index >= 0 && index < pageCount) seekPage(index)
-      return
-    }
-    const body = contentRef.current?.querySelector<HTMLElement>('[data-reading-body]')
-    if (!body) return
-    const step = Math.max(120, window.innerHeight - 144)
-    const bottom = window.scrollY + body.getBoundingClientRect().bottom - window.innerHeight + 96
-    if (direction > 0 && window.scrollY >= bottom - 4 && next) { navigate(`/read/${bookId}/${next.id}?entry=start`); return }
-    if (direction < 0 && window.scrollY <= 4 && prev) { navigate(`/read/${bookId}/${prev.id}?p=end`); return }
-    window.scrollBy({ top: direction * step, behavior: motion === 'full' && settings.smoothPage !== false ? 'smooth' : 'instant' })
-  }
+
 
   const toggleNight = useUIStore(state => state.toggleTheme)
 
   // 快捷键
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
+      const el = e.target instanceof HTMLElement ? e.target : null
       if (e.defaultPrevented || e.isComposing || el?.isContentEditable || el?.closest('textarea,input,select,[role="slider"]')) return
       if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[role="dialog"]:not([data-reader-panel="discussion"]), [role="listbox"]')) return
       const k = e.key.toLowerCase()
       if (el?.closest('[data-reader-panel], [role="radiogroup"]') || (!isDesktop && activePara !== null)) return
       if (k === ' ' && el?.closest('button,a')) return
       if ((paged || comic) && (k === 'arrowleft' || k === 'pageup' || k === 'arrowright' || k === 'pagedown' || k === ' ')) { e.preventDefault(); turnPage(k === 'arrowleft' || k === 'pageup' || e.shiftKey ? -1 : 1) }
-      else if (k === 'arrowleft' && prev) goChapter(prev.id)
-      else if (k === 'arrowright' && next) goChapter(next.id)
+      else if (k === 'arrowleft' || k === 'arrowright') { e.preventDefault(); turnPage(k === 'arrowleft' ? -1 : 1) }
       else if (k === 't') openTool('toc')
       else if (k === 's') openTool('settings')
       else if (k === 'n') toggleNight()
@@ -318,7 +310,7 @@ export default function ReaderPage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prev?.id, next?.id, book?.id, chapter?.id, isDark, setActivePara, paged, comic, page, pageCount, motion, settings.smoothPage, openTool, toggleBookmark, activePara, isDesktop])
+  }, [turnPage, prev?.id, next?.id, book?.id, chapter?.id, isDark, setActivePara, paged, comic, page, pageCount, motion, settings.smoothPage, openTool, toggleBookmark, activePara, isDesktop])
 
   if (!book) {
     return (
@@ -373,7 +365,7 @@ export default function ReaderPage() {
   }
 
   return (
-    <div className="reader-root relative min-h-svh" data-theme={paper} data-quiet={quiet || undefined}>
+    <div className="reader-root relative min-h-svh overflow-x-clip" data-theme={paper} data-quiet={quiet || undefined}>
       {/* 阅读进度 */}
       <ReadingProgressBar progress={readingProgress} comic={comic} />
 
@@ -496,6 +488,9 @@ export default function ReaderPage() {
           }}
           className="reader-paper min-w-0 [overflow-wrap:anywhere]"
         >
+          <ReaderBuffer key={book.id} ref={buffer} footer={quiet ? <div className="mt-8 text-center font-sans"><Button variant="ghost" onClick={() => setQuiet(false)}>退出纯净阅读</Button></div> : <ChapterComments key={chapter.id} book={book} chapter={chapter} />}
+            id={chapter.id} index={chapter.index} comic={comic} single={comic && paged}
+            animate={motion === 'full'} rapid={historyAction !== 'POP' && !!location.state?.readerRapid}>
           {comic && paged ? <h1 className="sr-only">{chapter.title}</h1> : <header className="mb-7 pt-4 text-center sm:mb-10 sm:pt-8">
             {book.title !== chapter.title && <Link to={`/book/${book.id}`} className="block font-sans text-xs leading-5 tracking-wide text-balance text-muted-foreground hover:text-primary">{book.title}</Link>}
             {chapter.volume && <p className="mt-2 font-sans text-sm leading-6 font-medium text-balance text-primary">{chapter.volume}</p>}
@@ -515,7 +510,7 @@ export default function ReaderPage() {
             <div className="reader-ornament" aria-hidden="true"><Feather className="size-4" /></div>
           </header>}
 
-          {comic ? <ComicPages key={`${chapter.id}:${settings.comicMode}`} chapter={chapter} page={page} seek={commitPage} turnRef={comicTurn} onWaiting={setWaitingFor} resume={positionTarget === null} stats={stats} active={activePara}
+          {comic ? <ComicPages key={`${chapter.id}:${settings.comicMode}`} chapter={chapter} page={page} turnRef={comicTurn} onStep={turnPage} resume={positionTarget === null} stats={stats} active={activePara}
             quiet={quiet} onSelect={selectParagraph} openGallery={trigger => void openGallery(trigger, seekPage)} /> : <div data-reading-body
               style={{ touchAction: paged ? 'pan-y pinch-zoom' : undefined }}
               onTouchStart={event => {
@@ -564,20 +559,20 @@ export default function ReaderPage() {
           {/* 章节导航 */}
           <nav aria-label={comic ? '漫画导航' : '章节导航'} className="chapter-nav breeze-m3">
             {comic && paged && (page > 0 || prev) ? <MaterialButton type="button" variant="tonal" size="medium" shape="square"
-              aria-busy={waitingFor !== null && waitingFor < page} leadingIcon={waitingFor !== null && waitingFor < page ? <LoaderCircle className="animate-spin" size={18} /> : <ChevronLeft size={18} />} onClick={() => turnPage(-1)}>
+              aria-busy={waiting === -1} leadingIcon={waiting === -1 ? <LoaderCircle className="animate-spin" size={18} /> : <ChevronLeft size={18} />} onClick={() => turnPage(-1)}>
               {page > 0 ? '上一页' : '上一话'}
-            </MaterialButton> : <Link rel={prev ? 'prev' : undefined} to={prev ? `/read/${book.id}/${prev.id}` : `/book/${book.id}`}>
-              <ChevronLeft size={18} />{prev ? comic ? '上一话' : '上一章' : '作品页'}
+            </MaterialButton> : <Link aria-busy={!!prev && waiting === -1} onClick={prev ? event => chapterLink(event, -1) : undefined} rel={prev ? 'prev' : undefined} to={prev ? `/read/${book.id}/${prev.id}` : `/book/${book.id}`}>
+              {waiting === -1 ? <LoaderCircle className="animate-spin" size={18} /> : <ChevronLeft size={18} />}{prev ? comic ? '上一话' : '上一章' : '作品页'}
             </Link>}
             <MaterialButton type="button" variant="tonal" size="medium" shape="square" aria-haspopup="dialog"
               leadingIcon={<List size={20} />} {...preloadOnIntent(loadToc)} onClick={() => openTool('toc')}>目录</MaterialButton>
             {comic && paged && page + 1 < pageCount ? <MaterialButton type="button" variant="filled" size="medium" shape="square"
-              aria-busy={waitingFor !== null && waitingFor > page} trailingIcon={waitingFor !== null && waitingFor > page ? <LoaderCircle className="animate-spin" size={18} /> : <ChevronRight size={18} />} onClick={() => turnPage(1)}>
+              aria-busy={waiting === 1} trailingIcon={waiting === 1 ? <LoaderCircle className="animate-spin" size={18} /> : <ChevronRight size={18} />} onClick={() => turnPage(1)}>
               下一页
-            </MaterialButton> : <Link rel={next ? 'next' : undefined} to={next ? `/read/${book.id}/${next.id}` : `/book/${book.id}`}>
-              {next ? comic ? '下一话' : '下一章' : '返回书页'}<ChevronRight size={18} />
+            </MaterialButton> : <Link aria-busy={!!next && waiting === 1} onClick={next ? event => chapterLink(event, 1) : undefined} rel={next ? 'next' : undefined} to={next ? `/read/${book.id}/${next.id}` : `/book/${book.id}`}>
+              {next ? comic ? '下一话' : '下一章' : '返回书页'}{waiting === 1 ? <LoaderCircle className="animate-spin" size={18} /> : <ChevronRight size={18} />}
             </Link>}
-            {comic && paged ? <span className="chapter-preview comic-position" aria-live="polite">第 {page + 1} 页 / 共 {pageCount} 页{waitingFor !== null && <span className="sr-only">，正在加载第 {waitingFor + 1} 页</span>}</span> : <>
+            {comic && paged ? <span className="chapter-preview comic-position" aria-live="polite">第 {page + 1} 页 / 共 {pageCount} 页{waiting !== null && <span className="sr-only">，正在加载画页</span>}</span> : <>
             <span className="chapter-preview" title={prev?.title}>{prev && <>{prev.volume && prev.volume !== chapter.volume && `${prev.volume} · `}{prev.title}</>}</span>
             <span className="chapter-preview" title={next?.title}>{next ? <>{next.volume && next.volume !== chapter.volume && `${next.volume} · `}{next.title}</> : comic ? '已读至最新一话' : '已读至最新章节'}</span>
             </>}
@@ -588,7 +583,7 @@ export default function ReaderPage() {
             <Link to={`/support?category=chapter&from=/read/${book.id}/${chapter.id}`}>报告本章问题</Link>
             <Link to={`/support?from=/read/${book.id}/${chapter.id}`}>帮助与反馈</Link>
           </div>}
-          {quiet ? <div className="mt-8 text-center font-sans"><Button variant="ghost" onClick={() => setQuiet(false)}>退出纯净阅读</Button></div> : <ChapterComments key={chapter.id} book={book} chapter={chapter} />}
+          </ReaderBuffer>
         </article>
       </div>
 
@@ -621,6 +616,7 @@ export default function ReaderPage() {
         bookId={book.id}
         total={navigation?.total ?? 0}
         currentId={chapter.id}
+        onChapter={goChapter}
       /></Suspense>}
       {settingsMounted && <Suspense fallback={null}><ReaderSettingsPanel comic={comic} open={tool === 'settings'} onOpenChange={open => setTool(open ? 'settings' : null)} tts={comic ? undefined : tts} /></Suspense>}
       <DanmakuLayer chapter={chapter} page={comic ? page : undefined} enabled={!quiet && motion === 'full' && settings.danmaku} opacity={settings.danmakuOpacity} />

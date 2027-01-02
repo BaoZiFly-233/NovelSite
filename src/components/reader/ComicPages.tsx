@@ -1,5 +1,5 @@
 import { Images, MessageCircle } from 'lucide-react'
-import { type CSSProperties, type Ref, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Slider } from '@/components/ui/slider'
@@ -7,7 +7,7 @@ import { assetUrl } from '@/lib/api'
 import { galleryIntent } from '@/hooks/use-chapter-gallery'
 import { canPrefetch } from '@/lib/preload'
 import { useSwipeIntent } from '@/hooks/use-swipe-intent'
-import { useComicTurn, type ComicTurn } from '@/hooks/use-comic-turn'
+import { preparePage, showPage, useComicTurn, type ComicTurn } from '@/hooks/use-comic-turn'
 import { useBookService } from '@/services/book.service'
 import { useReaderService } from '@/services/reader.service'
 import type { ParaStat } from '@/services/social.service'
@@ -49,10 +49,9 @@ export function ComicNavigator({ chapter, page, seek }: PageControls) {
 
 export type { ComicTurn }
 
-interface ComicPagesProps extends PageControls {
+interface ComicPagesProps extends Omit<PageControls, 'seek'> {
   turnRef: Ref<ComicTurn>
-  onWaiting: (index: number | null) => void
-  seek: (index: number, discuss?: boolean) => void
+  onStep: (direction: number) => void
   resume: boolean
   stats: Record<number, ParaStat>
   active: number | null
@@ -61,14 +60,20 @@ interface ComicPagesProps extends PageControls {
   openGallery: (trigger: HTMLButtonElement) => void
 }
 
-export function ComicPages({ chapter, page, seek, stats, active, quiet, onSelect, openGallery, resume, turnRef, onWaiting }: ComicPagesProps) {
+export function ComicPages({ chapter, page, stats, active, quiet, onSelect, openGallery, resume, turnRef, onStep }: ComicPagesProps) {
   const loading = useBookService(state => state.status === 'loading')
   const resolving = resume && loading
   const { comicMode, comicFit, showParaCount } = useReaderService(state => state.settings)
   const single = comicMode === 'single'
-  const { viewport, track, keepImage, swipe } = useComicTurn({
-    turnRef, single, resolving, page, count: chapter.illustrations!.length, seek, onWaiting,
-  })
+  const { viewport, track, carousel } = useComicTurn(page, single)
+  useImperativeHandle(turnRef, () => ({
+    prepare: (index, signal) => preparePage(track.current, index, signal),
+    async show(from, index, duration) {
+      const container = track.current
+      if (!container || !carousel) throw new Error('画页未就绪')
+      await showPage(container, from, index, duration, () => carousel.scrollTo(index, true))
+    },
+  }), [carousel, track])
   const [warmPage, setWarmPage] = useState<number>()
   const warm = warmPage === page
   useEffect(() => {
@@ -94,7 +99,8 @@ export function ComicPages({ chapter, page, seek, stats, active, quiet, onSelect
       if (image) void image.decode().catch(() => undefined)
     }
   }, [page, single, warm, track])
-  const handlers = useSwipeIntent(target => single && comicFit !== 'original' && !!target.closest('.comic-image'), swipe)
+  const keepImage = (index: number) => !single || index === page || (warm && Math.abs(index - page) === 1)
+  const handlers = useSwipeIntent(target => single && comicFit !== 'original' && !!target.closest('.comic-image'), onStep)
 
   return <div className="comic-pages" data-reading-body data-resolving={resolving || undefined} data-mode={comicMode} data-fit={comicFit} ref={viewport} {...handlers}>
     <div className="comic-track" ref={track}>
@@ -103,7 +109,7 @@ export function ComicPages({ chapter, page, seek, stats, active, quiet, onSelect
         <button type="button" className="reader-illustration block w-full cursor-zoom-in" aria-haspopup="dialog"
           style={resolving && page === index ? { '--comic-aspect': `${image.width} / ${image.height}` } as CSSProperties : undefined}
           aria-label={`放大第 ${index + 1} 页`} {...galleryIntent} onClick={event => openGallery(event.currentTarget)}>
-          <img data-gallery-src={assetUrl(image.url)} src={keepImage(index, warm) ? assetUrl(image.url) : undefined}
+          <img data-gallery-src={assetUrl(image.url)} src={keepImage(index) ? assetUrl(image.url) : undefined}
             fetchPriority={index === page ? 'high' : 'low'} alt={image.caption || `${chapter.title} · 第 ${index + 1} 页`} width={image.width} height={image.height}
             draggable={false} loading={!resolving && (single || index === page) ? 'eager' : 'lazy'} decoding="async" />
         </button>

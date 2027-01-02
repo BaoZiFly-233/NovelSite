@@ -1,4 +1,5 @@
-import { publicRequest } from './api'
+import { publicEnvelope, publicRequest } from './api'
+import { chapterPageSize, type DirectoryPage } from './reader-turn'
 import { observeRequest } from './inflight'
 import type { ChapterResponse } from '../../shared/contracts/reader'
 import type { Book, CategoryId } from '@/types'
@@ -32,6 +33,12 @@ export async function chapterForNavigation(bookId: string, id: string, signal: A
   const chapter = cachedChapter(id) ?? (request ? await observeRequest(request, signal).catch(() => undefined) : undefined)
   signal.throwIfAborted()
   return chapter?.book.id === bookId && chapter.chapter.bookId === bookId ? chapter : undefined
+}
+
+export function fetchDirectory(bookId: string, page: number | string, signal: AbortSignal, reverse = false, query = '') {
+  const params = new URLSearchParams({ pageSize: String(chapterPageSize), order: reverse ? 'desc' : 'asc', q: query })
+  params.set(typeof page === 'number' ? 'page' : 'anchor', String(page))
+  return publicEnvelope<DirectoryPage>(`books/${encodeURIComponent(bookId)}/chapters?${params}`, signal)
 }
 
 export async function fetchChapter(id: string): Promise<ChapterResponse> {

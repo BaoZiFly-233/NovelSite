@@ -12,10 +12,11 @@ interface ChapterDirectoryProps {
   currentId?: string
   currentRef: (element: HTMLAnchorElement | null) => void
   onClose?: () => void
+  onChapter?: (id: string) => void
   partial?: boolean
 }
 
-export function ChapterDirectory({ chapters, bookId, currentId, currentRef, onClose, partial }: ChapterDirectoryProps) {
+export function ChapterDirectory({ chapters, bookId, currentId, currentRef, onClose, onChapter, partial }: ChapterDirectoryProps) {
   const groups: ChapterMeta[][] = []
   for (const chapter of chapters) {
     const last = groups.at(-1)
@@ -34,7 +35,8 @@ export function ChapterDirectory({ chapters, bookId, currentId, currentRef, onCl
             aria-current={active ? 'location' : undefined}
             onClick={event => {
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-              if (active) event.preventDefault()
+              if (active || onChapter) event.preventDefault()
+              if (!active) onChapter?.(chapter.id)
               onClose()
             }}>
             {label && <span className="toc-number">{label}</span>}

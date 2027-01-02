@@ -472,9 +472,19 @@ body[data-reader], .reader-root {
 @media (min-width: 768px) {
   .reader-root { background: color-mix(in srgb, var(--reader-bg), var(--reader-fg) 4%); }
   .reader-paper {
+    position: relative;
+    isolation: isolate;
     background: var(--reader-bg);
-    box-shadow: 0 0 0 48px var(--reader-bg), 0 4px 36px 48px #172b400a;
-    clip-path: inset(-24px -44px -48px round 18px);
+  }
+  .reader-paper::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -24px -44px -48px;
+    border-radius: 18px;
+    background: inherit;
+    box-shadow: 0 4px 36px #172b400a;
+    pointer-events: none;
   }
 }
 .reader-paragraph {

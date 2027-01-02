@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type RefObject, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { apiRequest, getApiToken, publicRequest } from '@/lib/api'
 import { queueHistoryWrite, useBookService } from '@/services/book.service'
@@ -61,9 +61,10 @@ function validIndex(index: number | null | undefined, count: number) {
 }
 
 export function useReadingPosition(chapter: Chapter | undefined, target: string | null, comicMode?: 'strip' | 'single', enabled = true,
-  jump?: { key: string; position: BookmarkPosition | null }) {
+  jump?: { key: string; position: BookmarkPosition | null }, buffer?: RefObject<{ enter: () => Promise<void>; settled: () => Promise<boolean> } | null>) {
   const userId = useUserService((state) => state.currentUserId)
-  const ready = useBookService((state) => state.status === 'ready')
+  const status = useBookService((state) => state.status)
+  const ready = status === 'ready'
   const percentRef = useRef(0)
   const listeners = useRef(new Set<() => void>())
   const progress = useMemo<ReadingProgressSource>(() => ({
@@ -124,11 +125,18 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
 
   useEffect(() => {
     publishPercent(0)
-    if (!chapter || !ready || !enabled) return
+    if (!chapter || !enabled || status === 'loading') return
+    if (status === 'error') {
+      void buffer?.current?.enter()
+      return
+    }
     const token = getApiToken()
-    if (!!token !== !!userId) return
+    if (!!token !== !!userId) {
+      void buffer?.current?.enter()
+      return
+    }
     const { bookId, id } = chapter
-    const paragraphs = Array.from(document.querySelectorAll<HTMLElement>('[data-reading-body] .reader-paragraph, [data-reading-body] figure[data-para]'))
+    const paragraphs = Array.from(document.querySelectorAll<HTMLElement>('[data-reader-live] [data-reading-body] :is(.reader-paragraph, figure[data-para])'))
     const readingBody = paragraphs[0]?.closest<HTMLElement>('[data-reading-body]') ?? null
     // 按块缓存段落坐标：content-visibility:auto 或局部排版变化只重建受影响块，
     // 后续块仅平移 block.top/bottom，滚动时不再整章读取布局。
@@ -257,6 +265,8 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
         return textBookmark(paragraphs[found.index]!, found.index, version)
       }
     }
+    let aligned = false
+    let cancelled = false
     let timer = 0
     let frameId = 0
     let pending: ReadProgress | undefined
@@ -324,6 +334,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
     }
     let snappedAt = -1
     const measure = () => {
+      if (!aligned) return
       const current = window.scrollY
       if (suppressBar) {
         previous = current
@@ -368,7 +379,7 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       if (!item) return
       currentPage = index
       if (comicMode === 'single') {
-        if (initial && window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' })
+        if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' })
         item.querySelector('.comic-image')?.scrollTo({ left: 0, top: 0, behavior: 'instant' })
       } else {
         const top = initial && index === 0 && !linked ? 0 : window.scrollY + item.getBoundingClientRect().top - 70
@@ -395,15 +406,23 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       if (comicMode) seekPage(currentPage, true)
       else if (anchor) alignAnchor()
       else window.scrollTo({ top: (saved?.percent ?? 0) / 100 * ensureGeometry().range, behavior: 'instant' })
-      previous = window.scrollY
-      setBarVisible(true)
-      measure()
-      window.addEventListener('scroll', scroll, { passive: true })
+      const commit = () => {
+        if (cancelled) return
+        aligned = true
+        if (anchor && suppressBar) alignAnchor()
+        previous = window.scrollY
+        setBarVisible(true)
+        measure()
+        window.addEventListener('scroll', scroll, { passive: true })
+      }
+      if (buffer?.current) void buffer.current.settled().then(active => { if (active) commit() })
+      else commit()
     })
     const hide = () => { if (document.hidden) flush() }
     document.addEventListener('visibilitychange', hide)
     window.addEventListener('pagehide', flush)
     return () => {
+      cancelled = true
       anchor?.removeAttribute('data-read-anchor')
       seek.current = () => {}
       seekText.current = () => {}
@@ -421,6 +440,6 @@ export function useReadingPosition(chapter: Chapter | undefined, target: string 
       document.removeEventListener('visibilitychange', hide)
       flush()
     }
-  }, [chapter, target, ready, userId, comicMode, enabled, jump])
+  }, [chapter, target, status, userId, comicMode, enabled, jump, buffer])
   return { progress, barVisible, page, seek, seekText, capture, positionReady: ready && enabled }
 }

@@ -22,12 +22,13 @@ interface TocSheetProps {
   bookId: string
   total: number
   currentId: string
+  onChapter: (id: string) => void
   comic?: boolean
   paragraphs?: readonly string[]
   onHit: (hit?: ChapterHit) => void
 }
 
-export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, currentId, comic, paragraphs, onHit }: TocSheetProps) {
+export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, currentId, comic, paragraphs, onHit, onChapter }: TocSheetProps) {
   const [q, setQ] = useState('')
   const viewer = useCurrentUser()
   const [view, setView] = useState<'chapters' | 'bookmarks' | 'find'>('chapters')
@@ -115,7 +116,7 @@ export function TocSheet({ open, onOpenChange, bookTitle, bookId, total, current
           <BookmarkList key={viewer?.id} bookId={bookId} onClose={() => onOpenChange(false)} />
         </ScrollArea> : <ScrollArea key="chapters" className="min-h-0 flex-1">
           <div ref={listRef} className="p-2" aria-busy={result.loading} data-refreshing={result.loading && !!list.length || undefined}>
-            <ChapterDirectory chapters={list} bookId={bookId} currentId={currentId}
+            <ChapterDirectory chapters={list} bookId={bookId} currentId={currentId} onChapter={onChapter}
               partial={!!q.trim() || list.length !== chapterCount} onClose={() => onOpenChange(false)}
               currentRef={element => { currentRef.current = element }} />
             {list.length === 0 && <p data-loading-placeholder={result.loading || undefined} className="py-10 text-center text-xs text-muted-foreground">{result.error ?? (result.value ? '没有找到章节' : '正在加载目录…')}</p>}

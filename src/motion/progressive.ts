@@ -93,10 +93,12 @@ function observeContent() {
   }
 
   function watch(item: HTMLElement, painted: boolean) {
+    if (item.closest('[data-reader-outgoing]')) return
+    if (item.closest('[data-reader-live][data-reader-incoming]')) painted = true
     if (entered.has(item) || item.closest('[data-no-reveal],[contenteditable="true"],[data-loading-placeholder]')) return
     entered.add(item)
     if (item instanceof HTMLImageElement) {
-      if (item.complete || item.naturalWidth || item.fetchPriority === 'high' || item.closest(protectedMedia)) return
+      if (item.complete || item.naturalWidth || item.fetchPriority === 'high' || item.closest(protectedMedia + ',[data-reader-incoming]')) return
       decoding.add(item)
       item.setAttribute('data-image-wait', '')
       return

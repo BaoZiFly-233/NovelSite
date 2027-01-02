@@ -8,7 +8,14 @@ export const motionTokens = {
     flight: 0.32,
     route: 0.28,
     back: 0.26,
-    chapter: 0.2,
+  },
+  reader: {
+    comic: 260,
+    episode: 300,
+    chapter: 240,
+    screen: 220,
+    rapid: 160,
+    jump: 220,
   },
   ease: {
     standard: [0.22, 1, 0.36, 1],
@@ -20,7 +27,8 @@ export const motionTokens = {
     maxStaggerMs: 180,
     stepMs: 35,
     fadeMs: 320,
-    replaceMs: 220,  },
+    replaceMs: 220,
+  },
   carousel: {
     intervalMs: 5500,
     scrollTimeoutMs: 1200,

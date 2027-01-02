@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import { publicEnvelope } from '@/lib/api'
-import type { ChapterMeta } from '@/services/book.service'
-
-interface ChapterPage {
-  data: ChapterMeta[]
-  meta: { page: number; total: number; totalPages: number; hasMore: boolean }
-}
+import { fetchDirectory } from '@/lib/chapter-cache'
+import type { DirectoryPage as ChapterPage } from '@/lib/reader-turn'
 
 export function useChapterPage(bookId: string, page: number | string, reverse: boolean, query = '', enabled = true, initial?: ChapterPage) {
   const key = JSON.stringify([bookId, page, reverse, query])
@@ -17,9 +12,7 @@ export function useChapterPage(bookId: string, page: number | string, reverse: b
     if (!enabled || preset) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams({ pageSize: '100', order: reverse ? 'desc' : 'asc', q: query })
-      params.set(typeof page === 'number' ? 'page' : 'anchor', String(page))
-      void publicEnvelope<ChapterPage>(`books/${encodeURIComponent(bookId)}/chapters?${params}`, controller.signal)
+      void fetchDirectory(bookId, page, controller.signal, reverse, query)
         .then(value => {
           if (!controller.signal.aborted) setResult({ key, bookId, value })
         }).catch((error) => {

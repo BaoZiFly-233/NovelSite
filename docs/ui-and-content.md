@@ -53,7 +53,7 @@
 1. 界面动效为单开关，默认开启。系统减少动态效果时关闭并暂时禁用开关，仍保留用户选择。CSS 读取 `data-motion`，JS 通过 `useMotionMode()` 解析。
 2. 优先 opacity/transform 等低成本属性；无测量不要为每个页面重写 choreography。
 3. 同一元素、同一通道只允许一个动画 owner；新的操作先取消旧动画，旧完成回调不得覆盖新目标。首页轮播由 Embla 控制位移，自动播放按操作 serial 失效。
-4. 阅读翻章只动目标内容，不闪动阅读器整个 chrome、设置或评论。一次导航只有一个过场 owner：有原生 View Transition 快照时只走原生，没有快照时才走手工 fallback；封面共享元素只在导航期间标记。
+4. 同书翻章时保留原来的正文和章末画面，新内容就绪后渐显并稍向左右移动。顶栏、阅读底色和设置保持稳定，快速反向操作抵消尚未交接的目标。其他导航也只使用一套过场：有原生 View Transition 快照时只走原生，没有快照时才走手工 fallback；封面共享元素只在导航期间标记。
 5. 动效关闭时同步停用 slideshow、viewer effects 和 JS choreography，而不仅 CSS duration。Motion 只在需要的页面按需加载，不提高逐路由 bundle 预算。
 6. dialog/drawer/sheet 要有可见标题、focus 管理、Escape，以及关闭后目标恢复。阅读目录在 Drawer 稳定后再定位章节，只滚动目录容器。
 7. 控件的主要文字可理解；图标按钮有 aria-label，不能只有 tooltip 而无键盘名字。
